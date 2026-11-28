@@ -191,6 +191,8 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
             // name the app as the origin, as version 13 of the player library does.
             val options = IFramePlayerOptions.Builder().controls(0).rel(0).ivLoadPolicy(3).ccLoadPolicy(if (captions) 1 else 0)
                 .origin("https://" + context.packageName).build()
+            // Lite mode (older sticks): H.264 instead of VP9/AV1, so it plays smoothly.
+            if (com.titanejstudios.tuner.data.Lite.on) com.titanejstudios.tuner.integrations.YouTubeSmooth.apply(this)
             initialize(object : AbstractYouTubePlayerListener() {
                 override fun onReady(youTubePlayer: YouTubePlayer) {
                     player = youTubePlayer
@@ -468,6 +470,7 @@ private fun PlainYouTubePage(
             keepScreenOn = true
             webViewClient = android.webkit.WebViewClient()
             webChromeClient = android.webkit.WebChromeClient()
+            if (com.titanejstudios.tuner.data.Lite.on) com.titanejstudios.tuner.integrations.YouTubeSmooth.apply(this)
             loadUrl(
                 "https://www.youtube.com/embed/$id?autoplay=1&start=${startAt.toInt()}&controls=0&rel=0&iv_load_policy=3&cc_load_policy=${if (captions) 1 else 0}&playsinline=1&origin=$referrer",
                 mapOf("Referer" to "$referrer/"),
