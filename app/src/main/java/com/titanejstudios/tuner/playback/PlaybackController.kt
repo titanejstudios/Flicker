@@ -46,7 +46,12 @@ class PlaybackController(private val context: Context) {
         val supported: Boolean = true,
     )
 
-    private val primary: ExoPlayer = PlayerFactory.build(context, bufferBytes = 128 * 1024 * 1024, longPause = true)
+    private val primary: ExoPlayer = PlayerFactory.build(
+        context,
+        // Lite mode (sticks short of memory): a smaller buffer – still ~10 s of a 4K film.
+        bufferBytes = if (com.titanejstudios.tuner.data.Lite.on) 48 * 1024 * 1024 else 128 * 1024 * 1024,
+        longPause = true,
+    )
 
     /** The player currently on screen (changes when a standby channel is swapped in). */
     var player: ExoPlayer by mutableStateOf(primary)
@@ -455,7 +460,7 @@ class PlaybackController(private val context: Context) {
             return
         }
         if (standbyUrl == nextUrl) return
-        val sb = standby ?: PlayerFactory.build(context, bufferBytes = 32 * 1024 * 1024, longPause = false).also {
+        val sb = standby ?: PlayerFactory.build(context, bufferBytes = if (com.titanejstudios.tuner.data.Lite.on) 16 * 1024 * 1024 else 32 * 1024 * 1024, longPause = false).also {
             standby = it
             attach(it)
             if (seamlessFps) it.videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS

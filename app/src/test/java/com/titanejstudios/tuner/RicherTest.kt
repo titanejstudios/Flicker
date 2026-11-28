@@ -55,6 +55,8 @@ class RicherTest {
         assertTrue(Lite.isLowMemory(false, 0, 1_450_000_000L)) // Fire TV Stick 4K (1.5 GB)
         assertFalse(Lite.isLowMemory(false, 192, 1_950_000_000L)) // a 2 GB Google TV
         assertTrue(Lite.isLowMemory(true, 0, 0L))
+        assertTrue(Lite.weakModel("Fire TV Stick 4K (1st gen)"))
+        assertFalse(Lite.weakModel("Google TV Streamer"))
         assertTrue(Lite.decide("auto", true))
         assertFalse(Lite.decide("auto", false))
         assertTrue(Lite.decide("on", false))

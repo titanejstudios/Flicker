@@ -1441,8 +1441,19 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 val empty = activeSources().filter { !db.hasChannels(it.id) }
                 if (empty.isNotEmpty()) refresh(empty)
                 else {
+                    // A guide that's out of date (the overnight update failed or the TV was off) or
+                    // running out within a few hours updates straight away, in the background.
+                    val ends = withContext(Dispatchers.IO) { activeSources().associateWith { s -> runCatching { db.guideEnd(listOf(s.id)) }.getOrDefault(0L) } }
+                    val oldGuide = activeSources().filter { t - store.lastGuide(it.id) > 20 * 3600_000L || (ends[it] ?: 0L) < t + 3 * 3600_000L }
                     val stale = activeSources().filter { refreshOnStart && t - store.lastChannels(it.id) > 24 * 3600_000L }
-                    if (stale.isNotEmpty()) refresh(stale, guide = false)
+                    if (oldGuide.isNotEmpty()) {
+                        guideTriedAt = t
+                        AppLog.info("TV guide out of date – updating it now: " + oldGuide.joinToString { it.name })
+                    }
+                    when {
+                        stale.isNotEmpty() -> refresh(stale, guide = oldGuide.isNotEmpty())
+                        oldGuide.isNotEmpty() -> refresh(oldGuide, channels = false)
+                    }
                 }
             }
         }
