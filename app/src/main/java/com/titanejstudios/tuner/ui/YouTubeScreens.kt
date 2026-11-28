@@ -143,6 +143,13 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
         poke()
     }
     fun skip(seconds: Float) = seekTo(position + seconds)
+    /** ◀ ▶ on the remote: add up the presses, show where it'll land, jump once they stop. */
+    fun nudge(seconds: Float) {
+        val base = pendingSeek ?: position
+        pendingSeek = (base + seconds).coerceIn(0f, if (length > 0f) length - 1f else Float.MAX_VALUE)
+        seekToken++
+        poke()
+    }
     /** Next or previous chapter (back to this chapter's start if it's more than 3 seconds in). */
     fun chapterJump(dir: Int) {
         if (chapters.isEmpty()) return
@@ -173,13 +180,27 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
     // player where it was – YouTube only takes that setting when it starts.)
     var startAt by remember(video.id) { mutableFloatStateOf(vm.youtube.resumeAt(video.id)) }
     val captions = vm.ytCaptions
+    val quality = vm.youtube.quality
     fun toggleCaptions() {
         startAt = position
         player = null
         speed = 1f
         vm.toggleYouTubeCaptions()
     }
-    val view = remember(video.id, captions) {
+    // Quality is set as the page loads, so changing it restarts the player where it was.
+    fun changeQuality() {
+        startAt = position
+        player = null
+        speed = 1f
+        vm.youtube.cycleQuality()
+        vm.showNotice("Quality: " + qualityLabel(vm.youtube.quality))
+    }
+    // The end of the video: "Up next" (the list's next video, or more from the channel) with a countdown.
+    var ended by remember(video.id) { mutableStateOf(false) }
+    // ◀ ▶ pressed: where it will jump to (presses add up; it jumps once you stop), with a preview.
+    var pendingSeek by remember(video.id) { mutableStateOf<Float?>(null) }
+    var seekToken by remember { mutableIntStateOf(0) }
+    val view = remember(video.id, captions, quality) {
         YouTubePlayerView(context).apply {
             enableAutomaticInitialization = false
             keepScreenOn = true
@@ -191,8 +212,8 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
             // name the app as the origin, as version 13 of the player library does.
             val options = IFramePlayerOptions.Builder().controls(0).rel(0).ivLoadPolicy(3).ccLoadPolicy(if (captions) 1 else 0)
                 .origin("https://" + context.packageName).build()
-            // Lite mode (older sticks): H.264 instead of VP9/AV1, so it plays smoothly.
-            if (com.titanejstudios.tuner.data.Lite.on) com.titanejstudios.tuner.integrations.YouTubeSmooth.apply(this)
+            // Lite mode (older sticks): H.264 instead of VP9/AV1, so it plays smoothly; and the quality cap.
+            com.titanejstudios.tuner.integrations.YouTubeSmooth.forPlayer(this, quality)
             initialize(object : AbstractYouTubePlayerListener() {
                 override fun onReady(youTubePlayer: YouTubePlayer) {
                     player = youTubePlayer
@@ -202,8 +223,8 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
                 override fun onStateChange(youTubePlayer: YouTubePlayer, state: PlayerConstants.PlayerState) {
                     playing = state == PlayerConstants.PlayerState.PLAYING
                     vm.youTubePlaying(playing)
-                    // The end: the next video in the list (like YouTube's autoplay), or back.
-                    if (state == PlayerConstants.PlayerState.ENDED && !vm.playNextYouTube()) vm.back()
+                    // The end: "Up next" (like YouTube's autoplay).
+                    if (state == PlayerConstants.PlayerState.ENDED) ended = true
                 }
 
                 override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) {
@@ -233,6 +254,12 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
                 }
             }, true, options)
         }
+    }
+    LaunchedEffect(seekToken) {
+        if (pendingSeek == null) return@LaunchedEffect
+        delay(650)
+        pendingSeek?.let { seekTo(it) }
+        pendingSeek = null
     }
     // Keep its place every half minute while it plays.
     LaunchedEffect(video.id) {
@@ -266,7 +293,7 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
         Modifier.fillMaxSize().background(Color.Black)
             .focusRequester(focus)
             .onPreviewKeyEvent { e ->
-                if (failed != null || optionsOpen) return@onPreviewKeyEvent false
+                if (failed != null || optionsOpen || ended) return@onPreviewKeyEvent false
                 val code = e.nativeKeyEvent.keyCode
                 val down = e.type == KeyEventType.KeyDown
                 val up = e.type == KeyEventType.KeyUp
@@ -276,12 +303,13 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
                         if (up) toggle()
                         true
                     }
+                    // Held down: faster the longer it's held.
                     AndroidKey.KEYCODE_DPAD_LEFT, AndroidKey.KEYCODE_MEDIA_REWIND -> {
-                        if (down) skip(-10f)
+                        if (down) nudge(-stepFor(e.nativeKeyEvent.repeatCount, code == AndroidKey.KEYCODE_MEDIA_REWIND))
                         true
                     }
                     AndroidKey.KEYCODE_DPAD_RIGHT, AndroidKey.KEYCODE_MEDIA_FAST_FORWARD -> {
-                        if (down) skip(if (code == AndroidKey.KEYCODE_MEDIA_FAST_FORWARD) 30f else 10f)
+                        if (down) nudge(stepFor(e.nativeKeyEvent.repeatCount, code == AndroidKey.KEYCODE_MEDIA_FAST_FORWARD))
                         true
                     }
                     AndroidKey.KEYCODE_DPAD_DOWN, AndroidKey.KEYCODE_MENU -> {
@@ -320,13 +348,14 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
             video.id,
             startAt,
             captions,
+            quality,
             onCreated = { web.value = it },
             onStatus = { cur, dur, paused ->
                 position = cur
                 if (dur > 0f) length = dur
                 playing = !paused
                 vm.youTubePlaying(!paused)
-                if (dur > 0f && cur >= dur - 0.5f && paused) vm.back()
+                if (dur > 0f && cur >= dur - 0.5f && paused) ended = true
             },
             onGiveUp = {
                 vm.youTubeFailed(video.id, "embed page didn't load")
@@ -374,7 +403,8 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
                 runCatching { optionsFocus.requestFocus() }
             }
         }
-        if (failed == null && (showBar || !playing || optionsOpen)) {
+        if (ended && failed == null) UpNext(vm, video)
+        if (failed == null && !ended && (showBar || !playing || optionsOpen || pendingSeek != null)) {
             Column(
                 Modifier.align(Alignment.BottomStart).fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
@@ -386,6 +416,7 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
                     Text("Chapter ${i + 1} of ${chapters.size}: ${chapters[i].title}", color = Color(0xFFFFD54F), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(8.dp))
+                pendingSeek?.let { target -> SeekPreview(video, target, position, length, chapters) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (player == null) "Loading…" else if (playing) "⏸" else "▶", color = Color.White, fontSize = 18.sp)
                     Spacer(Modifier.width(12.dp))
@@ -416,6 +447,8 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
                         item { PillButton(if (vm.youtube.isLater(video.id)) "🕘 In Watch later" else "🕘 Watch later", { vm.toggleYouTubeLater(video) }, selected = vm.youtube.isLater(video.id), compact = true) }
                         item { PillButton(if (vm.youtube.skipSponsors) "Skip sponsors: on" else "Skip sponsors: off", { vm.youtube.toggleSkipSponsors() }, selected = vm.youtube.skipSponsors, compact = true) }
                         item { PillButton(if (captions) "CC Subtitles: on" else "CC Subtitles: off", { toggleCaptions() }, selected = captions, compact = true) }
+                        item { PillButton("Quality: " + qualityLabel(quality), { changeQuality() }, compact = true) }
+                        if (!vm.youTubeApprovedOnly) item { PillButton("ℹ About this video", { vm.openYouTubeVideo(video) }, compact = true) }
                         item {
                             PillButton("Speed ${if (speed == 1f) "1" else speed.toString().removeSuffix(".0")}×", {
                                 val choices = listOf(1f, 1.5f, 2f, 0.5f)
@@ -442,6 +475,130 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
     }
 }
 
+/** How far one ◀ ▶ press jumps: 10 s, then faster the longer it's held (⏩ ⏪ buttons: 30 s). */
+internal fun stepFor(repeatCount: Int, fastButton: Boolean): Float = when {
+    fastButton -> 30f
+    repeatCount >= 20 -> 60f
+    repeatCount >= 8 -> 30f
+    else -> 10f
+}
+
+/**
+ * Where ◀ ▶ will land: the time, how far that is, the chapter there, and a still from the video
+ * near that point (YouTube keeps three: about a quarter, half and three quarters of the way in).
+ */
+@Composable
+private fun SeekPreview(video: YouTube.Video, target: Float, position: Float, length: Float, chapters: List<YouTube.Chapter>) {
+    val frac = if (length > 0f) (target / length).coerceIn(0f, 1f) else 0f
+    val still = when {
+        frac < 0.375f -> 1
+        frac < 0.625f -> 2
+        else -> 3
+    }
+    val delta = (target - position).toInt()
+    val chapter = chapters.lastOrNull { it.start <= target + 0.5f }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        val w = 220.dp
+        val x = ((maxWidth - w) * frac).coerceAtLeast(0.dp)
+        Column(Modifier.offset(x = x).width(w), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF0B0E12))) {
+                AsyncImage(model = "https://i.ytimg.com/vi/${video.id}/hq$still.jpg", contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+            Text(
+                clock((target * 1000).toLong()) + "   " + (if (delta >= 0) "+" else "−") + clock(kotlin.math.abs(delta) * 1000L),
+                color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp),
+            )
+            chapter?.let { Text(it.title, color = Color(0xFFFFD54F), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+/**
+ * The end of a video: what's next (the rest of the list it came from, else newer videos from its
+ * channel and your recommendations), playing by itself after a countdown. Kids on "only channels I
+ * pick" only get their list.
+ */
+@Composable
+private fun UpNext(vm: TunerViewModel, video: YouTube.Video) {
+    val queued = vm.ytNext
+    var options by remember(video.id) { mutableStateOf<List<YouTube.Video>?>(if (queued != null) listOf(queued) else null) }
+    LaunchedEffect(video.id) {
+        if (options == null) {
+            options = if (vm.youTubeApprovedOnly) emptyList() else vm.youtube.upNextFor(video)
+            if (options.isNullOrEmpty()) vm.back()
+        }
+    }
+    val list = options ?: run {
+        Box(Modifier.fillMaxSize().background(Color(0xCC000000)), contentAlignment = Alignment.Center) {
+            Text("Finding something to watch next…", color = Color.White, fontSize = 16.sp)
+        }
+        return
+    }
+    val next = list.firstOrNull() ?: return
+    var counting by remember(next.id) { mutableStateOf(true) }
+    var left by remember(next.id) { androidx.compose.runtime.mutableIntStateOf(10) }
+    val playFocus = remember { FocusRequester() }
+    fun play(v: YouTube.Video) {
+        val ok = if (queued != null && v.id == queued.id) vm.playNextYouTube() else vm.playYouTubeUpNext(v, list)
+        if (!ok) vm.back()
+    }
+    LaunchedEffect(next.id) {
+        delay(80)
+        runCatching { playFocus.requestFocus() }
+    }
+    LaunchedEffect(next.id, counting) {
+        while (counting && left > 0) {
+            delay(1_000)
+            if (counting) left--
+        }
+        if (counting && left == 0) play(next)
+    }
+    androidx.activity.compose.BackHandler { vm.back() }
+    Box(Modifier.fillMaxSize().background(Color(0xE6000000)), contentAlignment = Alignment.Center) {
+        Column(Modifier.fillMaxWidth(0.86f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Up next", color = TunerColors.TextSecondary, fontSize = 16.sp)
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(300.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF0B0E12))) {
+                    if (next.thumb != null) AsyncImage(model = next.thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+                Spacer(Modifier.width(20.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(next.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(listOf(next.channel, YouTube.age(next.publishedAt)).filter { it.isNotBlank() }.joinToString("  ·  "), color = TunerColors.TextSecondary, fontSize = 14.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PillButton(if (counting) "▶ Play now ($left)" else "▶ Play", { play(next) }, Modifier.focusRequester(playFocus))
+                        if (counting) PillButton("Cancel", {
+                            counting = false
+                        })
+                        PillButton("Back", { vm.back() })
+                    }
+                }
+            }
+            if (list.size > 1) {
+                Spacer(Modifier.height(20.dp))
+                Text("Or watch", color = TunerColors.TextSecondary, fontSize = 14.sp, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    val rest = list.drop(1)
+                    items(rest.size, key = { "un" + rest[it].id }) { i ->
+                        val v = rest[i]
+                        FocusSurface(onClick = { play(v) }, onFocused = { counting = false }, baseColor = TunerColors.Panel, modifier = Modifier.width(220.dp)) { focused ->
+                            Column(Modifier.fillMaxWidth().padding(if (focused) 4.dp else 0.dp)) {
+                                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF0B0E12))) {
+                                    if (v.thumb != null) AsyncImage(model = v.thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                }
+                                Text(v.title, color = Color.White, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(6.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * YouTube's embed page loaded straight into a WebView, sending Flicker's app ID as the referrer
  * (what YouTube asks of apps). Flicker drives the page's video with a little JavaScript.
@@ -452,13 +609,14 @@ private fun PlainYouTubePage(
     id: String,
     startAt: Float,
     captions: Boolean,
+    quality: String,
     onCreated: (WebView) -> Unit,
     onStatus: (Float, Float, Boolean) -> Unit,
     onGiveUp: () -> Unit,
 ) {
     val context = LocalContext.current
     val referrer = "https://" + context.packageName
-    val page = remember(id, captions) {
+    val page = remember(id, captions, quality) {
         WebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -470,7 +628,7 @@ private fun PlainYouTubePage(
             keepScreenOn = true
             webViewClient = android.webkit.WebViewClient()
             webChromeClient = android.webkit.WebChromeClient()
-            if (com.titanejstudios.tuner.data.Lite.on) com.titanejstudios.tuner.integrations.YouTubeSmooth.apply(this)
+            com.titanejstudios.tuner.integrations.YouTubeSmooth.forPlayer(this, quality)
             loadUrl(
                 "https://www.youtube.com/embed/$id?autoplay=1&start=${startAt.toInt()}&controls=0&rel=0&iv_load_policy=3&cc_load_policy=${if (captions) 1 else 0}&playsinline=1&origin=$referrer",
                 mapOf("Referer" to "$referrer/"),
@@ -502,169 +660,12 @@ private fun PlainYouTubePage(
     androidx.compose.runtime.key(page) { AndroidView(factory = { page }, modifier = Modifier.fillMaxSize()) }
 }
 
-// ---------------- The YouTube section ----------------
-
-@Composable
-fun YouTubeScreen(vm: TunerViewModel) {
-    val yt = vm.youtube
-    var typing by remember { mutableStateOf(false) }
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        if (!vm.youTubeAllowed) {
-            vm.back()
-            return@LaunchedEffect
-        }
-        vm.refreshYouTube()
-        delay(80)
-        runCatching { first.requestFocus() }
-    }
-    val narrow = narrowScreen()
-    if (vm.youTubeApprovedOnly) {
-        KidsApprovedYouTube(vm, first, narrow)
-        return
-    }
-    val kids = vm.activeProfile.kids
-    val code = yt.code
-
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(if (narrow) 160.dp else 250.dp),
-        modifier = Modifier.fillMaxSize().skyBackground(),
-        contentPadding = PaddingValues(start = if (narrow) 10.dp else 56.dp, end = if (narrow) 10.dp else 56.dp, bottom = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.padding(top = if (narrow) 12.dp else 28.dp)) {
-                Text("▶ YouTube", fontSize = if (narrow) 26.sp else 32.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PillButton(if (yt.query.isBlank()) "🔍 Search YouTube" else "🔍 ${yt.query}", { typing = true }, Modifier.focusRequester(first), compact = true)
-                    VoiceButton(vm) { yt.search(it, kids) }
-                    if (yt.query.isNotBlank() || yt.results.isNotEmpty()) PillButton("✕ Clear search", { yt.clearSearch() }, compact = true)
-                    run {
-                        when {
-                            yt.signedIn -> {
-                                PillButton(if (yt.loadingFeed) "Updating…" else "↻ Subscriptions", { yt.loadFeed(force = true) }, compact = true)
-                                PillButton("Sign out", { yt.signOut() }, compact = true)
-                            }
-                            yt.canSignIn && code == null -> PillButton("Sign in to YouTube", { yt.signIn() }, compact = true)
-                        }
-                    }
-                }
-                run {
-                    Text(
-                        if (yt.signedIn) "${vm.activeProfile.name}'s YouTube" + (yt.email?.let { " · $it" } ?: "")
-                        else "Each profile signs in to their own YouTube",
-                        color = TunerColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
-                yt.status?.let { Text(it, color = if (it.startsWith("✓")) TunerColors.Accent else TunerColors.Gold, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp)) }
-                if (!yt.canSearch && !yt.signedIn) {
-                    Text(
-                        "YouTube search needs the YOUTUBE_KEY secret (see README › YouTube), or sign in to YouTube.",
-                        color = TunerColors.TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
-                if (code != null) {
-                    Spacer(Modifier.height(10.dp))
-                    YouTubeSignInCode(code.url, code.userCode, narrow) { yt.cancelSignIn() }
-                }
-            }
-        }
-        // Filters, and recent searches when nothing's searched.
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val filters = listOf("" to "Any", "long" to "Long videos", "live" to "● Live now", "week" to "This week")
-                items(filters.size, key = { "flt" + filters[it].first }) { i ->
-                    val (f, label) = filters[i]
-                    PillButton(label, { yt.setFilterAndSearch(f) }, selected = yt.searchFilter == f, compact = true)
-                }
-                if (yt.query.isBlank() && yt.recentSearches.isNotEmpty()) {
-                    items(yt.recentSearches.size, key = { "rs" + yt.recentSearches[it] }) { i ->
-                        val q = yt.recentSearches[i]
-                        PillButton("🕘 $q", { yt.search(q, kids) }, compact = true)
-                    }
-                    item(key = "rs-clear") { PillButton("Clear history", { yt.clearRecentSearches() }, compact = true) }
-                }
-            }
-        }
-        if (yt.searching) item(span = { GridItemSpan(maxLineSpan) }) { Header("Searching…", narrow) }
-        if (yt.results.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) { Header("Results for \"${yt.query}\"", narrow) }
-            items(yt.results.size, key = { "r" + yt.results[it].id }) { i -> VideoCard(vm, yt.results[i], narrow, yt.results) }
-        }
-        val browsing = yt.results.isEmpty()
-        val carryOn = yt.history.filter { it.unfinished }.take(8)
-        if (carryOn.isNotEmpty() && browsing) {
-            val vids = carryOn.map { it.video }
-            item(span = { GridItemSpan(maxLineSpan) }) { Header("Carry on watching", narrow) }
-            items(vids.size, key = { "h" + vids[it].id }) { i -> VideoCard(vm, vids[i], narrow, vids) }
-        }
-        if (yt.later.isNotEmpty() && browsing) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Header("Watch later (${yt.later.size})", narrow)
-                    PillButton("▶ Play all", { yt.later.firstOrNull()?.let { vm.playYouTube(it, yt.later) } }, compact = true)
-                    PillButton("See all", { vm.openYouTubeLater() }, compact = true)
-                }
-            }
-            val vids = yt.later.take(8)
-            items(vids.size, key = { "l" + vids[it].id }) { i -> VideoCard(vm, vids[i], narrow, yt.later) }
-        }
-        if (yt.recommended.isNotEmpty() && browsing) {
-            item(span = { GridItemSpan(maxLineSpan) }) { Header("Recommended for you", narrow) }
-            items(yt.recommended.size, key = { "p" + yt.recommended[it].id }) { i -> VideoCard(vm, yt.recommended[i], narrow, yt.recommended, recommended = true) }
-        }
-        if (yt.signedIn && browsing) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Header(if (yt.feed.isEmpty() && yt.loadingFeed) "Loading your subscriptions…" else "From your subscriptions", narrow)
-            }
-            items(yt.feed.size, key = { "f" + yt.feed[it].id }) { i -> VideoCard(vm, yt.feed[i], narrow, yt.feed) }
-        }
-        if (yt.playlists.isNotEmpty() && browsing) {
-            item(span = { GridItemSpan(maxLineSpan) }) { Header("Your playlists", narrow) }
-            items(yt.playlists.size, key = { "pl" + yt.playlists[it].id }) { i -> PlaylistCard(vm, yt.playlists[i], narrow) }
-        }
-        if (yt.liked.isNotEmpty() && browsing) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Header("Liked videos", narrow)
-                    PillButton("▶ Play all", { yt.liked.firstOrNull()?.let { vm.playYouTube(it, yt.liked) } }, compact = true)
-                }
-            }
-            items(yt.liked.size, key = { "lk" + yt.liked[it].id }) { i -> VideoCard(vm, yt.liked[i], narrow, yt.liked) }
-        }
-        if (!yt.signedIn && browsing) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    "Search for anything, or sign in to YouTube to see your subscriptions, liked videos and playlists. Hold OK on a video for Watch later, its channel and more.",
-                    color = TunerColors.TextSecondary, fontSize = 15.sp,
-                )
-            }
-        }
-        item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(24.dp)) }
-    }
-
-    if (typing) {
-        TextInputDialog(
-            title = "Search YouTube",
-            initial = yt.query,
-            label = "Search",
-            onDismiss = { typing = false },
-        ) {
-            typing = false
-            yt.search(it, kids)
-        }
-    }
-    YouTubeVideoMenu(vm)
-}
-
 /**
  * A kids' profile that only gets the channels a grown-up picked: their newest videos,
  * a button per channel, and no searching.
  */
 @Composable
-private fun KidsApprovedYouTube(vm: TunerViewModel, first: FocusRequester, narrow: Boolean) {
+internal fun KidsApprovedYouTube(vm: TunerViewModel, first: FocusRequester, narrow: Boolean) {
     val yt = vm.youtube
     val channels = vm.activeProfile.ytChannels.map { it.substringBefore('\t') to it.substringAfter('\t', "") }
     var only by remember { mutableStateOf<String?>(null) }
@@ -775,19 +776,28 @@ fun ApprovedChannelsPicker(vm: TunerViewModel, chosen: List<String>, onChange: (
 }
 
 @Composable
-private fun Header(text: String, narrow: Boolean) {
+internal fun Header(text: String, narrow: Boolean) {
     Text(text, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
 }
 
 @Composable
-internal fun VideoCard(vm: TunerViewModel, v: YouTube.Video, narrow: Boolean, queue: List<YouTube.Video> = emptyList(), recommended: Boolean = false) {
+internal fun VideoCard(
+    vm: TunerViewModel,
+    v: YouTube.Video,
+    narrow: Boolean,
+    queue: List<YouTube.Video> = emptyList(),
+    recommended: Boolean = false,
+    /** OK opens the video's page (what it's about, more like it) rather than playing straight away. */
+    details: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
     val watched = vm.youtube.history.firstOrNull { it.video.id == v.id }
     FocusSurface(
         memoryKey = "yt|${v.id}",
-        onClick = { vm.playYouTube(v, queue) },
+        onClick = { if (details && v.live != "live") vm.openYouTubeVideo(v) else vm.playYouTube(v, queue) },
         onLongClick = { vm.openYouTubeMenu(v, recommended) },
         baseColor = TunerColors.Panel,
-        modifier = Modifier.padding(horizontal = if (narrow) 4.dp else 0.dp),
+        modifier = modifier.padding(horizontal = if (narrow) 4.dp else 0.dp),
     ) { focused ->
         Column(Modifier.fillMaxWidth().padding(if (focused) 4.dp else 0.dp)) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF0B0E12))) {
@@ -815,7 +825,7 @@ internal fun VideoCard(vm: TunerViewModel, v: YouTube.Video, narrow: Boolean, qu
             }
             Text(v.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
             Text(
-                listOf(v.channel, YouTube.age(v.publishedAt)).filter { it.isNotBlank() }.joinToString("  ·  "),
+                listOf(v.channel, YouTube.viewsLabel(v.views), YouTube.age(v.publishedAt)).filter { it.isNotBlank() }.joinToString("  ·  "),
                 color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
             )
@@ -824,7 +834,7 @@ internal fun VideoCard(vm: TunerViewModel, v: YouTube.Video, narrow: Boolean, qu
 }
 
 @Composable
-private fun PlaylistCard(vm: TunerViewModel, p: YouTube.Playlist, narrow: Boolean) {
+internal fun PlaylistCard(vm: TunerViewModel, p: YouTube.Playlist, narrow: Boolean) {
     FocusSurface(
         memoryKey = "ytpl|${p.id}",
         onClick = { vm.openYouTubePlaylist(p) },
@@ -846,7 +856,7 @@ private fun PlaylistCard(vm: TunerViewModel, p: YouTube.Playlist, narrow: Boolea
 
 /** 🎤: say what to search for. */
 @Composable
-private fun VoiceButton(vm: TunerViewModel, onHeard: (String) -> Unit) {
+internal fun VoiceButton(vm: TunerViewModel, onHeard: (String) -> Unit) {
     val voice = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
         val heard = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!heard.isNullOrBlank()) onHeard(heard)
@@ -870,6 +880,7 @@ fun YouTubeVideoMenu(vm: TunerViewModel) {
     val yt = vm.youtube
     val items = buildList {
         add(MenuItem("▶ Play") { vm.playYouTube(v) })
+        if (!vm.youTubeApprovedOnly) add(MenuItem("ℹ About this video") { vm.openYouTubeVideo(v) })
         add(MenuItem(if (yt.isLater(v.id)) "Remove from Watch later" else "🕘 Watch later") { vm.toggleYouTubeLater(v) })
         if (!vm.youTubeApprovedOnly && v.channel.isNotBlank()) add(MenuItem("Go to ${v.channel}") { vm.openYouTubeChannel(v) })
         if (yt.history.any { it.video.id == v.id }) add(MenuItem("Remove from what I've watched") { yt.forget(v.id) })
@@ -916,14 +927,14 @@ fun YouTubeListScreen(vm: TunerViewModel) {
             }
         }
         if (yt.listLoading) item(span = { GridItemSpan(maxLineSpan) }) { Header("Loading…", narrow) }
-        items(videos.size, key = { "v" + videos[it].id }) { i -> VideoCard(vm, videos[i], narrow, videos) }
+        items(videos.size, key = { "v" + videos[it].id }) { i -> VideoCard(vm, videos[i], narrow, videos, details = true) }
     }
     YouTubeVideoMenu(vm)
 }
 
 /** The "type this code on google.com/device" panel, with the bold reminder to tick YouTube. */
 @Composable
-private fun YouTubeSignInCode(url: String, userCode: String, narrow: Boolean, onCancel: () -> Unit) {
+internal fun YouTubeSignInCode(url: String, userCode: String, narrow: Boolean, onCancel: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         val qr = remember(url) { PhoneSetupServer.qrCode(url, 300).asImageBitmap() }
         androidx.compose.foundation.Image(qr, contentDescription = "QR code for $url", modifier = Modifier.width(if (narrow) 110.dp else 150.dp).aspectRatio(1f).clip(RoundedCornerShape(10.dp)))

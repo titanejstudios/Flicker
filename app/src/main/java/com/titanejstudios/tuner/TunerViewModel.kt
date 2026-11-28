@@ -109,7 +109,7 @@ enum class Screen {
     Home, Channels, Guide, Player, Search, Movies, Series, SeriesDetail, Settings, SourceEdit, Manage,
     ProfilePicker, ProfileEdit, PhoneSetup, EpgMap, Recordings, MultiView, Sports, Apps, Log,
     WhatsOn, Stats, ShareTv, Catchup, Categories, Plex, Update, SelfTest, PlexLibrary, PlexShow, HomeRows, Languages, Recommendations, Vpn,
-    Link, Downloads, Teams, Remote, Christmas, Cloud, YouTube, YouTubePlayer, YouTubeList, More, Library, Collections,
+    Link, Downloads, Teams, Remote, Christmas, Cloud, YouTube, YouTubePlayer, YouTubeList, YouTubeVideo, More, Library, Collections,
 }
 
 const val FAVOURITES = "★ Favourites"
@@ -488,6 +488,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             youtube.loadFeed(force)
             youtube.loadRecommended(force)
             youtube.loadMine(force)
+            youtube.loadLive(force)
+            if (youtube.trending.isEmpty() || force) youtube.loadTrending(kids = activeProfile.kids)
         }
     }
 
@@ -855,6 +857,21 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     fun openYouTubeLater() {
         youtube.openLater()
+        navigate(Screen.YouTubeList)
+    }
+
+    /** A video's own page: what it's about, more from its channel and videos like it. */
+    fun openYouTubeVideo(v: com.titanejstudios.tuner.integrations.YouTube.Video) {
+        if (!youTubeAllowed) return
+        youtube.openDetails(v, activeProfile.kids)
+        if (screen == Screen.YouTubePlayer) back()
+        navigate(Screen.YouTubeVideo)
+    }
+
+    /** A subscribed channel's picture picked: its videos, and its "new" dot goes. */
+    fun openYouTubeSubscription(c: com.titanejstudios.tuner.integrations.YouTube.Channel) {
+        youtube.markSeen(c.id)
+        youtube.openChannel(c.id, c.title, activeProfile.kids)
         navigate(Screen.YouTubeList)
     }
 
@@ -1718,6 +1735,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         checkNewEpisodes()
         importTraktWatched()
         refreshTeamFixtures()
+        // Live streams on your YouTube channels (checked every 20 minutes at most).
+        if (inForeground && youTubeAllowed && !youTubeApprovedOnly) youtube.loadLive()
         val t = System.currentTimeMillis()
         val newer = activeSources().any { store.lastRefresh(it.id) > epgLoadedAt }
         if (newer) {
@@ -5866,7 +5885,20 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             else -> playback.pause()
         }
         ytVideo = v
+        youtube.markSeen(v.channelId)
         navigate(Screen.YouTubePlayer)
+    }
+
+    /** At the end of a video: play [v] next (from "Up next"), keeping the rest as the list. */
+    fun playYouTubeUpNext(v: com.titanejstudios.tuner.integrations.YouTube.Video, rest: List<com.titanejstudios.tuner.integrations.YouTube.Video>): Boolean {
+        if (timeLeftSeconds() <= 0 || isBedtimeNow()) {
+            timesUp = true
+            return false
+        }
+        ytQueue = rest
+        ytVideo = v
+        youtube.markSeen(v.channelId)
+        return true
     }
 
     /** The video won't play inside other apps (its owner's choice): open it in the YouTube app instead. */

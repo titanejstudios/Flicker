@@ -42,6 +42,8 @@ fun TextInputDialog(
     label: String = "Name",
     password: Boolean = false,
     keyboard: KeyboardType = KeyboardType.Text,
+    /** Suggestions for what's typed so far (shown as buttons under the box), or null for none. */
+    suggest: (suspend (String) -> List<String>)? = null,
     onDismiss: () -> Unit,
     onDone: (String) -> Unit,
 ) {
@@ -74,9 +76,31 @@ fun TextInputDialog(
                 }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
+            if (suggest != null) {
+                var options by remember { mutableStateOf<List<String>>(emptyList()) }
+                LaunchedEffect(text) {
+                    if (text.trim().length < 2) {
+                        options = emptyList()
+                        return@LaunchedEffect
+                    }
+                    delay(300)
+                    options = suggest(text.trim())
+                }
+                if (options.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(options.size, key = { "sg" + options[it] }) { i ->
+                            PillButton("🔍 " + options[i], {
+                                onDone(options[i])
+                                onDismiss()
+                            }, compact = true)
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PillButton("Save", {
+                PillButton(if (suggest != null) "Search" else "Save", {
                     onDone(text.trim())
                     onDismiss()
                 })

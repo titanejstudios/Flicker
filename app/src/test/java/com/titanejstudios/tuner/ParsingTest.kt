@@ -88,4 +88,31 @@ class ParsingTest {
         assertNull(com.titanejstudios.tuner.data.XtreamClient.apiFromM3u("https://example.com/my-list.m3u"))
         assertNull(com.titanejstudios.tuner.data.XtreamClient.apiFromM3u("http://example.com/get.php?type=m3u"))
     }
+
+    @Test
+    fun youTubeViewsSuggestionsAndKeyWords() {
+        val yt = com.titanejstudios.tuner.integrations.YouTube
+        assertEquals("1.2M views", yt.viewsLabel(1_234_567))
+        assertEquals("3K views", yt.viewsLabel(3_000))
+        assertEquals("512 views", yt.viewsLabel(512))
+        assertEquals("", yt.viewsLabel(0))
+        assertEquals(listOf("man utd", "man utd highlights"), yt.parseSuggestions("[\"man u\",[\"man utd\",\"man utd highlights\",\"man utd\"]]"))
+        assertTrue(yt.parseSuggestions("not json").isEmpty())
+        assertEquals("Spice World Movie Trailer", yt.keyWords("Spice World (1997) - The Movie | Official Trailer #spicegirls"))
+    }
+
+    @Test
+    fun youTubeSkipStepsSpeedUpWhenHeld() {
+        assertEquals(10f, com.titanejstudios.tuner.ui.stepFor(0, false), 0f)
+        assertEquals(30f, com.titanejstudios.tuner.ui.stepFor(10, false), 0f)
+        assertEquals(60f, com.titanejstudios.tuner.ui.stepFor(25, false), 0f)
+        assertEquals(30f, com.titanejstudios.tuner.ui.stepFor(0, true), 0f)
+    }
+
+    @Test
+    fun newHomeRowsSlotInAfterTheirNeighbour() {
+        val order = com.titanejstudios.tuner.ui.orderedHomeRows(listOf("Continue", "Sport", "Favourites"))
+        assertEquals(com.titanejstudios.tuner.ui.HomeRow.YouTubeLive, order[order.indexOf(com.titanejstudios.tuner.ui.HomeRow.Sport) + 1])
+        assertEquals(com.titanejstudios.tuner.ui.HomeRow.entries.size, order.size)
+    }
 }

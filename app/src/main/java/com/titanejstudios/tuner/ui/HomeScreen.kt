@@ -96,6 +96,7 @@ enum class HomeRow(val title: String) {
     Continue("Carry on watching"),
     YourShows("Your shows tonight"),
     Sport("Sport on now"),
+    YouTubeLive("Live on your YouTube"),
     Trending("Trending this week"),
     PlexNew("New on Plex"),
     TopPicks("Top picks for you"),
@@ -114,6 +115,20 @@ enum class HomeRow(val title: String) {
     MyList("My list"),
     Apps("Your apps"),
     All("All channels"),
+}
+
+/**
+ * Your saved row order, with any rows added since slotted in after the row they follow in the
+ * list above (not dumped at the bottom).
+ */
+internal fun orderedHomeRows(saved: List<String>): List<HomeRow> {
+    val order = saved.mapNotNull { n -> HomeRow.entries.firstOrNull { it.name == n } }.distinct().toMutableList()
+    for ((i, r) in HomeRow.entries.withIndex()) {
+        if (r in order) continue
+        val before = HomeRow.entries.take(i).lastOrNull { it in order }
+        order.add(if (before == null) 0 else order.indexOf(before) + 1, r)
+    }
+    return order
 }
 
 /** One tile on Home – live TV, Plex, a film, a recording… all drawn the same way. */
@@ -348,7 +363,7 @@ private fun youTubeResumeCard(vm: TunerViewModel, w: com.titanejstudios.tuner.fe
     val left = ((w.length - w.position) / 60f).toInt().coerceAtLeast(1)
     return HomeCard(
         key = "ytr" + v.id,
-        tag = "YOUTUBE", tagBg = Color(0xE6FF0033), tagFg = Color.White,
+        tag = if (v.live == "live") "● LIVE" else "YOUTUBE", tagBg = Color(0xE6FF0033), tagFg = Color.White,
         title = v.title,
         line1 = v.channel,
         line2 = "$left min left",
@@ -549,7 +564,7 @@ fun HomeScreen(vm: TunerViewModel) {
         minute, recent, favourites, allChannels, vm.sportNow, vm.topPicks, vm.plexItems, vm.plexRecent, vm.started, vm.activeProfile.id,
         vm.yourShows, vm.plexFeature.similar, vm.becauseFilms, vm.trending, vm.moodPicks,
         vm.resume, vm.recordings, vm.followedSeries, vm.watchlist, vm.reminders,
-        vm.missed, vm.unfinished, vm.youtube.feed, vm.youtube.history, vm.youtube.recommended,
+        vm.missed, vm.unfinished, vm.youtube.feed, vm.youtube.history, vm.youtube.recommended, vm.youtube.live,
         vm.familyPicks, vm.comingSoon, vm.collections, vm.bookmarks,
     ) {
         buildMap {
@@ -567,6 +582,7 @@ fun HomeScreen(vm: TunerViewModel) {
             put(HomeRow.YourShows, vm.yourShows.let { picks -> val chans = picks.map { it.channel }; picks.map { pk -> pickCard(vm, pk, chans, now) { pickMenu = pk } } })
             put(HomeRow.Missed, vm.missed.map { missedCard(vm, it) })
             if (!vm.activeProfile.kids) put(HomeRow.YouTube, vm.youtube.feed.take(20).map { youTubeCard(vm, it) })
+            if (vm.youTubeAllowed && !vm.youTubeApprovedOnly) put(HomeRow.YouTubeLive, vm.youtube.live.map { youTubeCard(vm, it, "● LIVE ON YOUTUBE") })
             if (vm.youTubeAllowed && !vm.youTubeApprovedOnly) put(HomeRow.YouTubeForYou, vm.youtube.recommended.take(20).map { youTubeCard(vm, it, "FOR YOU") })
             put(HomeRow.Because, buildList {
                 vm.plexFeature.similar.take(20).forEach { add(plexEntryCard(vm, it, "LIKE THIS")) }
@@ -637,8 +653,7 @@ fun HomeScreen(vm: TunerViewModel) {
         java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK).let { it == java.util.Calendar.SATURDAY || it == java.util.Calendar.SUNDAY }
     }
     val rows: List<HomeRow> = run {
-        val saved = vm.homeRowOrder.mapNotNull { n -> HomeRow.entries.firstOrNull { it.name == n } }
-        val order = (saved + HomeRow.entries.filter { it !in saved }).toMutableList()
+        val order = orderedHomeRows(vm.homeRowOrder).toMutableList()
         if (vm.homeSmart) {
             val sportCards = cards[HomeRow.Sport].orEmpty()
             val teamOn = sportCards.any { it.hero.label?.contains("YOUR TEAM") == true }
@@ -1104,8 +1119,7 @@ private fun TileTag(text: String, bg: Color, fg: Color, modifier: Modifier) {
 /** Settings › Home rows: show, hide and reorder Home's rows. */
 @Composable
 fun HomeRowsScreen(vm: TunerViewModel) {
-    val saved = vm.homeRowOrder.mapNotNull { n -> HomeRow.entries.firstOrNull { it.name == n } }
-    val order = saved + HomeRow.entries.filter { it !in saved }
+    val order = orderedHomeRows(vm.homeRowOrder)
     val hidden = vm.homeRowsHidden
     var moving by remember { mutableStateOf<HomeRow?>(null) }
     val first = remember { FocusRequester() }

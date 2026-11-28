@@ -943,6 +943,10 @@ class Store(context: Context) {
     var hideAdult: Boolean
         get() = prefs.getBoolean("hide_adult", true)
         set(value) = prefs.edit().putBoolean("hide_adult", value).apply()
+    /** YouTube picture quality on this device: "auto", "1080" or "720". */
+    var ytQuality: String
+        get() = prefs.getString("youtube_quality", "auto") ?: "auto"
+        set(value) = prefs.edit().putString("youtube_quality", value).apply()
     var ytCaptions: Boolean
         get() = prefs.getBoolean("youtube_captions", false)
         set(value) = prefs.edit().putBoolean("youtube_captions", value).apply()
