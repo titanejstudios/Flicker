@@ -27,9 +27,27 @@ object YouTube {
         val seconds: Int = 0,
         /** "live" or "upcoming" (a premiere or scheduled stream), else null. */
         val live: String? = null,
+        /** Views (0 = not known). */
+        val views: Long = 0L,
     ) {
-        fun with(seconds: Int, live: String?) = Video(id, title, channel, thumb, publishedAt, channelId, seconds, live)
+        fun with(seconds: Int, live: String?) = Video(id, title, channel, thumb, publishedAt, channelId, seconds, live, views)
+        fun withViews(n: Long) = Video(id, title, channel, thumb, publishedAt, channelId, seconds, live, n)
     }
+
+    /** One video's page: its description, views and likes. */
+    class Details(val video: Video, val description: String, val views: Long, val likes: Long)
+
+    /** "1.2M views" / "3.4K views" / "512 views". */
+    fun viewsLabel(n: Long): String = when {
+        n <= 0 -> ""
+        n >= 1_000_000_000 -> String.format(Locale.UK, "%.1fB views", n / 1e9).replace(".0B", "B")
+        n >= 1_000_000 -> String.format(Locale.UK, "%.1fM views", n / 1e6).replace(".0M", "M")
+        n >= 1_000 -> String.format(Locale.UK, "%.1fK views", n / 1e3).replace(".0K", "K")
+        else -> "$n views"
+    }
+
+    /** Topics for the trending row: YouTube's own video categories. */
+    val TOPICS = listOf("" to "Everything", "10" to "Music", "20" to "Gaming", "17" to "Sport", "23" to "Comedy", "24" to "Entertainment", "25" to "News", "28" to "Science & tech")
 
     /** One of your own playlists. */
     class Playlist(val id: String, val title: String, val thumb: String?, val count: Int)
@@ -147,6 +165,108 @@ object YouTube {
         return v to (sn?.optString("description") ?: "")
     }
 
+    /** What's trending in [region] (optionally one topic). No Shorts. 1 unit. */
+    fun trending(categoryId: String, apiKey: String?, access: String?, region: String = "GB"): List<Video> {
+        val cat = if (categoryId.isBlank()) "" else "&videoCategoryId=$categoryId"
+        val o = get("$API/videos?part=snippet,contentDetails,statistics&chart=mostPopular&regionCode=$region&maxResults=40$cat", apiKey, access)
+        val items = o.optJSONArray("items") ?: return emptyList()
+        return (0 until items.length()).mapNotNull { i ->
+            val it = items.optJSONObject(i) ?: return@mapNotNull null
+            val id = it.optString("id").takeIf { v -> v.isNotBlank() } ?: return@mapNotNull null
+            val sec = seconds(it.optJSONObject("contentDetails")?.optString("duration").orEmpty())
+            if (sec in 1..60) return@mapNotNull null
+            video(id, it.optJSONObject("snippet"))?.with(sec, null)?.withViews(it.optJSONObject("statistics")?.optString("viewCount")?.toLongOrNull() ?: 0L)
+        }.filterNot { "#short" in it.title.lowercase() }
+    }
+
+    /** A video's page: description, views, likes. 1 unit. */
+    fun details(id: String, apiKey: String?, access: String?): Details? {
+        val o = get("$API/videos?part=snippet,contentDetails,statistics&id=$id", apiKey, access)
+        val it = o.optJSONArray("items")?.optJSONObject(0) ?: return null
+        val sn = it.optJSONObject("snippet")
+        val st = it.optJSONObject("statistics")
+        val views = st?.optString("viewCount")?.toLongOrNull() ?: 0L
+        val v = video(id, sn)?.with(seconds(it.optJSONObject("contentDetails")?.optString("duration").orEmpty()), sn?.optString("liveBroadcastContent")?.takeIf { l -> l == "live" || l == "upcoming" })
+            ?.withViews(views) ?: return null
+        return Details(v, sn?.optString("description").orEmpty(), views, st?.optString("likeCount")?.toLongOrNull() ?: 0L)
+    }
+
+    /** The channels you subscribe to, with their pictures (signed in). 1 unit per 50. */
+    fun mySubscriptions(access: String, max: Int = 40): List<Channel> {
+        val out = ArrayList<Channel>()
+        var page: String? = null
+        do {
+            val o = get("$API/subscriptions?part=snippet&mine=true&maxResults=50&order=relevance" + (page?.let { "&pageToken=$it" } ?: ""), null, access)
+            o.optJSONArray("items")?.let { a ->
+                for (i in 0 until a.length()) {
+                    val sn = a.optJSONObject(i)?.optJSONObject("snippet") ?: continue
+                    val id = sn.optJSONObject("resourceId")?.optString("channelId")?.takeIf { it.startsWith("UC") } ?: continue
+                    val thumbs = sn.optJSONObject("thumbnails")
+                    val thumb = listOf("medium", "high", "default").firstNotNullOfOrNull { k -> thumbs?.optJSONObject(k)?.optString("url")?.takeIf { u -> u.isNotBlank() } }
+                    out += Channel(id, unescape(sn.optString("title")), thumb)
+                }
+            }
+            page = o.optString("nextPageToken").takeIf { it.isNotBlank() }
+        } while (page != null && out.size < max)
+        return out.distinctBy { it.id }.take(max)
+    }
+
+    /**
+     * Streams live right now on [channelIds] (from each channel's live-streams list, "UULV…").
+     * About 1 unit per channel, plus 1 per 50 to check which are on now.
+     */
+    fun liveNow(channelIds: List<String>, apiKey: String?, access: String?): List<Video> {
+        val found = ArrayList<Video>()
+        for (ch in channelIds) {
+            val o = runCatching { get("$API/playlistItems?part=snippet&maxResults=2&playlistId=UULV${ch.drop(2)}", apiKey, access) }.getOrNull() ?: continue
+            val items = o.optJSONArray("items") ?: continue
+            for (i in 0 until items.length()) {
+                val sn = items.optJSONObject(i)?.optJSONObject("snippet") ?: continue
+                val id = sn.optJSONObject("resourceId")?.optString("videoId")?.takeIf { it.isNotBlank() } ?: continue
+                video(id, sn)?.let { found += it }
+            }
+        }
+        val live = HashSet<String>()
+        for (batch in found.distinctBy { it.id }.chunked(50)) {
+            val o = runCatching { get("$API/videos?part=snippet&id=" + batch.joinToString(",") { it.id }, apiKey, access) }.getOrNull() ?: continue
+            val items = o.optJSONArray("items") ?: continue
+            for (i in 0 until items.length()) {
+                val v = items.optJSONObject(i) ?: continue
+                if (v.optJSONObject("snippet")?.optString("liveBroadcastContent") == "live") live += v.optString("id")
+            }
+        }
+        return found.filter { it.id in live }.distinctBy { it.id }.map { it.with(0, "live") }
+    }
+
+    /** What people search for, starting with [q] (Google's search suggestions for YouTube). */
+    fun suggestions(q: String): List<String> {
+        if (q.isBlank()) return emptyList()
+        val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=en-GB&q=" + URLEncoder.encode(q, "UTF-8")
+        val c = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5_000
+            readTimeout = 5_000
+        }
+        try {
+            if (c.responseCode != 200) return emptyList()
+            return parseSuggestions(c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** ["q", ["one", "two", …]] → the list. */
+    fun parseSuggestions(text: String): List<String> = runCatching {
+        val a = JSONArray(text).getJSONArray(1)
+        (0 until a.length()).map { a.getString(it) }.filter { it.isNotBlank() }.distinct().take(8)
+    }.getOrDefault(emptyList())
+
+    /** The words in a title worth searching on for "more like this" (no brackets, hashtags or filler). */
+    fun keyWords(title: String): String {
+        val filler = setOf("the", "a", "an", "and", "or", "of", "in", "on", "to", "for", "with", "my", "i", "is", "are", "you", "your", "official", "video", "full", "new", "vs", "ft", "feat", "episode", "ep", "part")
+        return title.replace(Regex("[\\[(][^\\])]*[\\])]"), " ").replace(Regex("#\\S+"), " ")
+            .split(Regex("[^\\p{L}\\p{N}']+")).filter { it.length > 1 && it.lowercase() !in filler }.take(5).joinToString(" ")
+    }
+
     private val chapterLine = Regex("^\\s*[\\[(]?((?:\\d{1,2}:)?\\d{1,2}:\\d{2})[\\])]?\\s*[-–—:|]?\\s*(.+)$")
 
     /** Chapters from the "0:00 Intro / 2:15 …" lines in a description (YouTube's own rules: starts at 0:00, at least 3). */
@@ -197,20 +317,9 @@ object YouTube {
     }
 
     /** The newest uploads from every channel you subscribe to, newest first. About 1 unit per channel. */
-    fun subscriptionsFeed(access: String, perChannel: Int = 3, channels: Int = 40): List<Video> {
-        val subs = ArrayList<String>()
-        var page: String? = null
-        do {
-            val o = get("$API/subscriptions?part=snippet&mine=true&maxResults=50&order=relevance" + (page?.let { "&pageToken=$it" } ?: ""), null, access)
-            o.optJSONArray("items")?.let { a ->
-                for (i in 0 until a.length()) {
-                    a.optJSONObject(i)?.optJSONObject("snippet")?.optJSONObject("resourceId")?.optString("channelId")
-                        ?.takeIf { it.startsWith("UC") }?.let { subs += it }
-                }
-            }
-            page = o.optString("nextPageToken").takeIf { it.isNotBlank() }
-        } while (page != null && subs.size < channels)
-        return uploads(subs.take(channels), perChannel, null, access)
+    fun subscriptionsFeed(access: String, perChannel: Int = 3, channels: Int = 40): Pair<List<Channel>, List<Video>> {
+        val subs = mySubscriptions(access, channels)
+        return subs to uploads(subs.map { it.id }, perChannel, null, access)
     }
 
     /** A YouTube channel (for a grown-up to approve for a kids' profile). */
@@ -268,7 +377,7 @@ object YouTube {
 
     fun videoJson(v: Video): JSONObject =
         JSONObject().put("id", v.id).put("t", v.title).put("c", v.channel).put("img", v.thumb).put("at", v.publishedAt).put("cid", v.channelId)
-            .put("s", v.seconds).put("live", v.live)
+            .put("s", v.seconds).put("live", v.live).put("vw", v.views)
 
     fun videoFromJson(o: JSONObject): Video = Video(
         o.getString("id"), o.optString("t"), o.optString("c"),
@@ -276,7 +385,22 @@ object YouTube {
         o.optString("cid").takeIf { it.startsWith("UC") },
         o.optInt("s"),
         o.optString("live").takeIf { it == "live" || it == "upcoming" },
+        o.optLong("vw"),
     )
+
+    fun channelsToJson(list: List<Channel>): String {
+        val a = JSONArray()
+        list.forEach { a.put(JSONObject().put("id", it.id).put("t", it.title).put("img", it.thumb)) }
+        return a.toString()
+    }
+
+    fun channelsFromJson(json: String?): List<Channel> = runCatching {
+        val a = JSONArray(json ?: "[]")
+        (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            Channel(o.getString("id"), o.optString("t"), o.optString("img").takeIf { it.isNotBlank() && it != "null" })
+        }
+    }.getOrDefault(emptyList())
 
     private fun video(id: String, sn: JSONObject?): Video? {
         sn ?: return null

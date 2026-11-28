@@ -231,6 +231,12 @@ class Plex(private val clientId: String) {
     ) {
         val isShow: Boolean get() = type == "show"
 
+        /** The same entry with someone else's progress (a profile that keeps its own, see PlexPrivate). */
+        fun withProgress(offsetMs: Long, isWatched: Boolean, viewedLeaves: Int = viewedLeafCount): Entry = Entry(
+            ratingKey, title, year, image, type, playUrl, offsetMs, durationMs, isWatched, summary, rating, season, episode,
+            leafCount, viewedLeaves, server, library, sectionKey, art, contentRating, showKey, showName, genres, score,
+        )
+
         /** An episode's show, as an entry its page can open. */
         fun showEntry(): Entry? {
             val key = showKey?.takeIf { type == "episode" && it.isNotBlank() } ?: return null

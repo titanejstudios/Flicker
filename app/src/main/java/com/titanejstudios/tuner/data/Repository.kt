@@ -45,7 +45,10 @@ class Repository(private val context: Context, private val store: Store) {
         // Backup guide (remove with the module): free sources fill channels and gaps your provider's guide leaves.
         runCatching { fillFromBackupGuide(src, list) }.onFailure { AppLog.warn("Backup guide failed for ${src.name}", it) }
         val t = System.currentTimeMillis()
-        store.setLastGuide(src.id, t)
+        // Only a guide that actually downloaded counts as fresh: a failed one (no internet yet after
+        // the TV woke, the provider timing out) is tried again rather than left for a day.
+        if (epgError == null) store.setLastGuide(src.id, t)
+        else AppLog.warn("TV guide download failed for ${src.name}: $epgError – will try again")
         store.setLastRefresh(src.id, t)
         return epgError
     }

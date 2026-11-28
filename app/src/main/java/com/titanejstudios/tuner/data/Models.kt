@@ -209,6 +209,11 @@ data class Profile(
     val ytChannels: List<String> = emptyList(),
     /** Kids: the oldest age rating allowed ("U", "PG", "12", "15"; empty = no limit). */
     val maxCertificate: String = "",
+    /**
+     * Whether this profile's Plex watching goes to your Plex account: 1 yes, 0 no (kept in Flicker
+     * only), -1 automatic (the first grown-up profile, unless another is chosen).
+     */
+    val plexReports: Int = -1,
 ) {
     val ytChannelIds: List<String> get() = ytChannels.map { it.substringBefore('\t') }
 }

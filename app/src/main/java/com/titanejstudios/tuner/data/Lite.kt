@@ -35,8 +35,9 @@ object Lite {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
             memoryGb = roundedGb(info.totalMem)
-            reason = why(am.isLowRamDevice, am.memoryClass, info.totalMem)
-            isLowMemory(am.isLowRamDevice, am.memoryClass, info.totalMem)
+            val weak = weakModel(deviceName)
+            reason = if (weak) "this stick runs short of memory with Fire OS" else why(am.isLowRamDevice, am.memoryClass, info.totalMem)
+            weak || isLowMemory(am.isLowRamDevice, am.memoryClass, info.totalMem)
         }.getOrDefault(false)
         on = decide(choice, lowMemoryDevice)
     }
@@ -50,6 +51,12 @@ object Lite {
     /** Android's own low-RAM flag, a small per-app allowance, or under about 1.7 GB in the whole TV (2 GB TVs report a little less). */
     fun isLowMemory(lowRamFlag: Boolean, memoryClassMb: Int, totalBytes: Long): Boolean =
         lowRamFlag || (memoryClassMb in 1..128) || (totalBytes in 1 until 1_700_000_000L)
+
+    /**
+     * Sticks that report enough memory but run out in practice (Fire OS keeps most of it):
+     * the first Fire TV Stick 4K was closed by Android mid-film with only ~170 MB free.
+     */
+    fun weakModel(niceName: String): Boolean = niceName == "Fire TV Stick 4K (1st gen)"
 
     /** Why this device does or doesn't count as low-memory, in plain words. */
     fun why(lowRamFlag: Boolean, memoryClassMb: Int, totalBytes: Long): String = when {

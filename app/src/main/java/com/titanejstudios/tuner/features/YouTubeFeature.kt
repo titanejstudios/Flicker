@@ -183,6 +183,12 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         liked = emptyList()
         playlists = emptyList()
         mineAt = 0L
+        subs = YouTube.channelsFromJson(store.ytData("subs", pid))
+        seen = loadSeen()
+        live = emptyList()
+        liveAt = 0L
+        details = null
+        related = emptyList()
     }
 
     /** Lists synced from another device: read them again. */
@@ -533,6 +539,156 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         }
     }
 
+    // ---------------- Tabs, your channels and their new videos ----------------
+
+    /** Which part of the YouTube section is showing: "home", "subs" or "library". */
+    var tab by mutableStateOf("home")
+
+    /** The channels you subscribe to (for the row of channel pictures). */
+    var subs by mutableStateOf(YouTube.channelsFromJson(store.ytData("subs", startProfile))); private set
+
+    /** When each channel's videos were last looked at: anything newer gets a dot. */
+    private var seen by mutableStateOf(loadSeen())
+
+    private fun loadSeen(): Map<String, Long> = runCatching {
+        val o = org.json.JSONObject(store.ytData("seen", pid) ?: "{}")
+        o.keys().asSequence().associateWith { o.optLong(it) }
+    }.getOrDefault(emptyMap())
+
+    /** [channelId] has uploaded since you last looked. */
+    fun hasNew(channelId: String): Boolean {
+        val since = seen[channelId] ?: store.ytData("seen_base", pid)?.toLongOrNull() ?: return false
+        return feed.any { it.channelId == channelId && it.publishedAt > since }
+    }
+
+    /** You've looked at [channelId]'s videos (or watched one): its dot goes. */
+    fun markSeen(channelId: String?) {
+        if (channelId == null) return
+        seen = seen + (channelId to System.currentTimeMillis())
+        store.saveYtData("seen", pid, org.json.JSONObject(seen as Map<*, *>).toString())
+    }
+
+    // ---------------- Trending in the UK, by topic ----------------
+
+    var trendingTopic by mutableStateOf(""); private set
+    var trending by mutableStateOf<List<YouTube.Video>>(emptyList()); private set
+    var loadingTrending by mutableStateOf(false); private set
+    private val trendingCache = HashMap<String, Pair<Long, List<YouTube.Video>>>()
+
+    fun loadTrending(topic: String = trendingTopic, kids: Boolean = false) {
+        trendingTopic = topic
+        if (!canSearch) return
+        trendingCache[topic]?.takeIf { System.currentTimeMillis() - it.first < 3_600_000L }?.let {
+            trending = it.second
+            return
+        }
+        loadingTrending = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { YouTube.trending(topic, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null) }
+            }
+            loadingTrending = false
+            if (topic != trendingTopic) return@launch
+            r.onSuccess {
+                // Kids' profiles: nothing YouTube marks as for grown-ups gets this far, but keep to family topics.
+                val list = it.filter { v -> keep(v) }.let { l -> if (kids) l.filter { v -> topic != "25" } else l }
+                trendingCache[topic] = System.currentTimeMillis() to list
+                trending = list
+            }.onFailure {
+                trending = emptyList()
+                AppLog.warn("YouTube trending failed", it)
+            }
+        }
+    }
+
+    // ---------------- Live now on your channels ----------------
+
+    var live by mutableStateOf<List<YouTube.Video>>(emptyList()); private set
+    private var liveAt = 0L
+    private var loadingLive = false
+
+    /** Streams live now on the channels you subscribe to (every 20 minutes). */
+    fun loadLive(force: Boolean = false) {
+        if (!signedIn || loadingLive || subs.isEmpty()) return
+        if (!force && System.currentTimeMillis() - liveAt < 20 * 60_000L) return
+        liveAt = System.currentTimeMillis()
+        loadingLive = true
+        val forProfile = pid
+        val ids = subs.map { it.id }.take(40)
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { YouTube.liveNow(ids, null, accessToken() ?: throw GoogleDrive.SignedOut()) }
+            }
+            loadingLive = false
+            if (forProfile != pid) return@launch
+            r.onSuccess { live = it.filter { v -> keep(v) } }.onFailure { AppLog.warn("YouTube live check failed", it) }
+        }
+    }
+
+    // ---------------- A video's page, and what to watch next ----------------
+
+    var details by mutableStateOf<YouTube.Details?>(null); private set
+    var detailsLoading by mutableStateOf(false); private set
+    var related by mutableStateOf<List<YouTube.Video>>(emptyList()); private set
+    var moreFromChannel by mutableStateOf<List<YouTube.Video>>(emptyList()); private set
+    private var detailsJob: Job? = null
+
+    /** Opens [v]'s page: its description and views, more from its channel and videos like it. */
+    fun openDetails(v: YouTube.Video, kids: Boolean) {
+        detailsJob?.cancel()
+        details = YouTube.Details(v, "", v.views, 0L)
+        related = emptyList()
+        moreFromChannel = emptyList()
+        detailsLoading = true
+        detailsJob = scope.launch {
+            val token = withContext(Dispatchers.IO) { if (apiKey == null) runCatching { accessToken() }.getOrNull() else null }
+            val d = withContext(Dispatchers.IO) { runCatching { YouTube.details(v.id, apiKey, token) }.getOrNull() }
+            if (d != null) details = YouTube.Details(if (d.video.thumb == null) v else d.video, d.description, d.views, d.likes)
+            detailsLoading = false
+            val cid = v.channelId ?: d?.video?.channelId
+            if (cid != null) {
+                moreFromChannel = withContext(Dispatchers.IO) {
+                    runCatching { YouTube.uploads(listOf(cid), 12, apiKey, token) }.getOrDefault(emptyList())
+                }.filter { it.id != v.id }
+            }
+            val words = YouTube.keyWords(v.title)
+            if (words.isNotBlank() && canSearch) {
+                related = withContext(Dispatchers.IO) {
+                    runCatching { YouTube.search(words, apiKey, token, strict = kids) }.getOrDefault(emptyList())
+                }.filter { it.id != v.id && keep(it) && (cid == null || it.channelId != cid) }.take(20)
+            }
+        }
+    }
+
+    /**
+     * What to offer when [v] ends and its list has nothing after it: newer videos from its channel
+     * you haven't watched, then your recommendations. One small request.
+     */
+    suspend fun upNextFor(v: YouTube.Video): List<YouTube.Video> = withContext(Dispatchers.IO) {
+        val watched = history.map { it.video.id }.toSet()
+        val fromChannel = v.channelId?.let { cid ->
+            runCatching { YouTube.uploads(listOf(cid), 8, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null) }.getOrDefault(emptyList())
+        }.orEmpty()
+        (fromChannel + recommended).filter { it.id != v.id && it.id !in watched && keep(it) }.distinctBy { it.id }.take(10)
+    }
+
+    /** Search suggestions as you type (empty if Google can't be reached). */
+    suspend fun suggest(q: String): List<String> = withContext(Dispatchers.IO) {
+        runCatching { YouTube.suggestions(q) }.getOrDefault(emptyList())
+    }
+
+    /** Picture quality: "auto", "1080" or "720" (this device). */
+    var quality by mutableStateOf(store.ytQuality); private set
+
+    fun cycleQuality() {
+        quality = when (quality) {
+            "auto" -> "1080"
+            "1080" -> "720"
+            else -> "auto"
+        }
+        store.ytQuality = quality
+    }
+
     // ---------------- Search & subscriptions ----------------
 
     fun search(q: String, kids: Boolean) {
@@ -588,12 +744,22 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
             loadingFeed = false
             // Someone else picked their profile meanwhile: keep it for the profile it was for.
             if (forProfile != pid) {
-                r.onSuccess { store.saveYtFeed(forProfile, YouTube.toJson(it.take(120))) }
+                r.onSuccess { (c, v) ->
+                    store.saveYtFeed(forProfile, YouTube.toJson(v.take(120)))
+                    store.saveYtData("subs", forProfile, YouTube.channelsToJson(c))
+                }
                 return@launch
             }
-            r.onSuccess {
-                feed = it
-                store.saveYtFeed(pid, YouTube.toJson(it.take(120)))
+            r.onSuccess { (c, v) ->
+                feed = v
+                store.saveYtFeed(pid, YouTube.toJson(v.take(120)))
+                if (c.isNotEmpty()) {
+                    subs = c
+                    store.saveYtData("subs", pid, YouTube.channelsToJson(c))
+                }
+                // The first time: what's already there doesn't count as new.
+                if (store.ytData("seen_base", pid) == null) store.saveYtData("seen_base", pid, System.currentTimeMillis().toString())
+                loadLive(force = true)
             }.onFailure {
                 if (it is GoogleDrive.SignedOut) {
                     signOut()

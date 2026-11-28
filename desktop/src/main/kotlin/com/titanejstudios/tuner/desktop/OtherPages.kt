@@ -224,7 +224,7 @@ fun YouTubePage(app: AppState) {
             videos = emptyList()
             return@LaunchedEffect
         }
-        videos = withContext(Dispatchers.IO) { runCatching { YouTube.subscriptionsFeed(a) }.onFailure { problem = it.message }.getOrDefault(emptyList()) }
+        videos = withContext(Dispatchers.IO) { runCatching { YouTube.subscriptionsFeed(a).second }.onFailure { problem = it.message }.getOrDefault(emptyList()) }
     }
     fun search() {
         val q = query.trim()

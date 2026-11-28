@@ -301,6 +301,7 @@ private fun TunerApp(vm: TunerViewModel) {
                 Screen.YouTube -> com.titanejstudios.tuner.ui.YouTubeScreen(vm)
                 Screen.YouTubePlayer -> com.titanejstudios.tuner.ui.YouTubePlayerScreen(vm)
                 Screen.YouTubeList -> com.titanejstudios.tuner.ui.YouTubeListScreen(vm)
+                Screen.YouTubeVideo -> com.titanejstudios.tuner.ui.YouTubeVideoScreen(vm)
                 Screen.More -> com.titanejstudios.tuner.ui.PhoneMoreScreen(vm)
                 Screen.Library -> com.titanejstudios.tuner.ui.LibraryScreen(vm)
                 Screen.Collections -> com.titanejstudios.tuner.ui.CollectionsScreen(vm)
@@ -459,7 +460,7 @@ private fun TunerApp(vm: TunerViewModel) {
 private val PhoneTabs = setOf(
     Screen.Home, Screen.Channels, Screen.Guide, Screen.Movies, Screen.Series, Screen.PlexLibrary, Screen.Search,
     Screen.Settings, Screen.Sports, Screen.WhatsOn, Screen.Recordings, Screen.Catchup, Screen.Apps, Screen.More,
-    Screen.YouTube, Screen.YouTubeList, Screen.Downloads,
+    Screen.YouTube, Screen.YouTubeList, Screen.YouTubeVideo, Screen.Downloads,
 )
 
 private val PullScreens = setOf(Screen.Home, Screen.Channels, Screen.Guide, Screen.Movies, Screen.Series)
@@ -485,7 +486,7 @@ private fun PhoneBottomBar(vm: TunerViewModel) {
     ) {
         items.forEach { (icon, label, target) ->
             val on = vm.screen == target || (target == Screen.Movies && vm.screen == Screen.Series) || (target == Screen.Channels && vm.screen == Screen.Guide) ||
-                (target == Screen.YouTube && vm.screen == Screen.YouTubeList) ||
+                (target == Screen.YouTube && (vm.screen == Screen.YouTubeList || vm.screen == Screen.YouTubeVideo)) ||
                 (target == Screen.More && vm.screen in setOf(Screen.Settings, Screen.Search, Screen.WhatsOn, Screen.Catchup, Screen.Sports, Screen.Recordings, Screen.Apps, Screen.Downloads))
             androidx.compose.foundation.layout.Column(
                 Modifier.weight(1f).fillMaxSize().clickable {
