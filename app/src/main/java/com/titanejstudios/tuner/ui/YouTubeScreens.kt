@@ -84,6 +84,9 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
     var playing by remember(video.id) { mutableStateOf(false) }
     var position by remember(video.id) { mutableFloatStateOf(0f) }
     var length by remember(video.id) { mutableFloatStateOf(0f) }
+    // ◀ ▶ pressed: where it will jump to (presses add up; it jumps once you stop), with a preview.
+    var pendingSeek by remember(video.id) { mutableStateOf<Float?>(null) }
+    var seekToken by remember { mutableIntStateOf(0) }
     var showBar by remember { mutableStateOf(true) }
     var barToken by remember { mutableIntStateOf(0) }
     val focus = remember { FocusRequester() }
@@ -197,9 +200,6 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
     }
     // The end of the video: "Up next" (the list's next video, or more from the channel) with a countdown.
     var ended by remember(video.id) { mutableStateOf(false) }
-    // ◀ ▶ pressed: where it will jump to (presses add up; it jumps once you stop), with a preview.
-    var pendingSeek by remember(video.id) { mutableStateOf<Float?>(null) }
-    var seekToken by remember { mutableIntStateOf(0) }
     val view = remember(video.id, captions, quality) {
         YouTubePlayerView(context).apply {
             enableAutomaticInitialization = false
