@@ -1243,7 +1243,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     /** How many streams the provider allows at once (for the recordings planner); null = unknown. */
     var accountStreams by mutableStateOf<Int?>(null); private set
-    private var accountStreamsLoaded = false
+    private var accountStreamsFor: String? = null
 
     // ---------------- 5.4 ----------------
 
@@ -1948,7 +1948,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         // Picks come from your own country's channels (no shopping, religious, adult or radio
         // either) – unless it's a channel you've watched or made a favourite.
         val mine = (recents + favourites).toHashSet()
-        val chans = allowedAll.filter { c -> c.id in mine || (!WhatsOn.isClutter(c) && !WhatsOn.isWorld(c)) }
+        val all = allowedAll
         val guide = epg
         val rec = recents
         val favs = favourites
@@ -1957,6 +1957,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             val t = System.currentTimeMillis()
             // A copy: viewing keeps updating the real one (on the main thread) while this works in the background.
             val learned = Taste.fromJson(taste.toJson())
+            // Checking tens of thousands of channel names for clutter is slow: never on the screen's thread.
+            val chans = withContext(Dispatchers.Default) { all.filter { c -> c.id in mine || (!WhatsOn.isClutter(c) && !WhatsOn.isWorld(c)) } }
             val result = withContext(Dispatchers.Default) {
                 // Once Tuner has learned a little about you, picks follow your taste (with reasons).
                 val picks = if (learned.isEmpty) HomeFeed.topPicks(chans, guide, rec, favs, t)
@@ -5237,14 +5239,40 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     // ---------------- Recordings planner ----------------
 
-    /** Asks the provider (once) how many streams the account allows, for the planner's clash note. */
+    /**
+     * Asks the provider (once per set of playlists) how many streams the account allows: for the
+     * planner's clash note, and so channel checks can carry on while you watch when there's a spare.
+     * Works for Xtream logins and Xtream-style M3U links. Only when every playlist is on one server
+     * (otherwise the number would be for just one of your accounts).
+     */
     fun loadAccountStreams() {
-        if (accountStreamsLoaded) return
-        accountStreamsLoaded = true
-        val src = sources.filterIsInstance<Source.Xtream>().firstOrNull() ?: return
+        val key = sources.joinToString { it.id }
+        if (accountStreamsFor == key) return
+        accountStreamsFor = key
+        val all = sources
         viewModelScope.launch {
-            accountStreams = withContext(Dispatchers.IO) { XtreamClient.maxConnections(src) }
+            accountStreams = withContext(Dispatchers.IO) {
+                val hosts = all.map { XtreamClient.hostOf(it) }.toSet()
+                if (all.isEmpty() || hosts.size != 1 || hosts.first() == null) return@withContext null
+                all.firstNotNullOfOrNull { src ->
+                    when (src) {
+                        is Source.Xtream -> XtreamClient.maxConnections(src)
+                        is Source.M3u -> XtreamClient.maxConnectionsM3u(src)
+                    }
+                }
+            }
+            AppLog.info("Your account allows ${accountStreams ?: "an unknown number of"} stream(s) at once")
         }
+    }
+
+    /**
+     * A connection to spare for checking channels: the account allows more streams than are in use
+     * (watching counts as one, plus any recordings running). Unknown → no, as before.
+     */
+    internal fun spareStream(): Boolean {
+        val max = accountStreams ?: return false
+        val inUse = (if (mode != null) 1 else 0) + recordings.count { it.status == RecStatus.RECORDING }
+        return max > inUse
     }
 
     // ---------------- Home Assistant: paused / resumed and cinema lights ----------------
@@ -6300,6 +6328,12 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         profilesChanged()
     }
 
+    /** The offline list changed here (a check, a recheck, cleared by hand): share it with the house. */
+    internal fun offlineChanged() {
+        link.tellOthers()
+        cloud.syncSoon()
+    }
+
     /** Profiles were added, edited or deleted here: tell the other devices and houses. */
     private fun profilesChanged() {
         store.setSyncStamp(com.titanejstudios.tuner.integrations.LinkSync.PROFILES, System.currentTimeMillis())
@@ -6338,6 +6372,12 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             AppLog.info("Profiles synced from another device: " + profiles.joinToString { it.name })
         }
         if (com.titanejstudios.tuner.integrations.LinkSync.INTROS in changed) introEnds = store.introEnds
+        if (com.titanejstudios.tuner.integrations.LinkSync.OFFLINE in changed) {
+            deadChannels = store.deadChannels
+            healthCheckedAt = store.healthCheckedAt
+            recomputeVisible()
+            AppLog.info("Offline list from another device in the house: ${deadChannels.size} channel(s)")
+        }
         val lists = changed - "pin" - com.titanejstudios.tuner.integrations.LinkSync.COLLECTIONS - com.titanejstudios.tuner.integrations.LinkSync.INTROS - com.titanejstudios.tuner.integrations.LinkSync.TEAMS -
             com.titanejstudios.tuner.integrations.LinkSync.STARTED - com.titanejstudios.tuner.integrations.LinkSync.PROFILES -
             com.titanejstudios.tuner.integrations.LinkSync.YOUTUBE
