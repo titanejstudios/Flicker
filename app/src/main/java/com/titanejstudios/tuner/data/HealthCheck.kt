@@ -45,10 +45,13 @@ object HealthCheck {
     fun run(
         channels: List<Channel>,
         cancelled: () -> Boolean,
+        /** True while it must wait (you started watching and the account has no stream to spare). */
+        paused: () -> Boolean = { false },
         onProgress: (done: Int, total: Int, dead: Int) -> Unit = { _, _, _ -> },
     ): Set<String> {
         val dead = HashSet<String>()
         channels.forEachIndexed { i, c ->
+            while (paused() && !cancelled()) Thread.sleep(2_000)
             if (cancelled()) return dead
             // Try twice before calling a channel dead – streams are often slow to start.
             if (!isAlive(c.url)) {

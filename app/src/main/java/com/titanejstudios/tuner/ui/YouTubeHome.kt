@@ -504,6 +504,12 @@ fun YouTubeVideoScreen(vm: TunerViewModel) {
         }
         if (yt.moreFromChannel.isNotEmpty()) item(key = "more") { VideoRow(vm, "More from ${v.channel}", yt.moreFromChannel, side, cardW, narrow) }
         if (yt.related.isNotEmpty()) item(key = "like") { VideoRow(vm, "More like this", yt.related, side, cardW, narrow) }
+        else if (yt.canSearch) item(key = "like-ask") {
+            Row(Modifier.padding(horizontal = side), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PillButton(if (yt.loadingRelated) "Looking…" else "🔍 Find more like this", { yt.loadRelated(vm.activeProfile.kids) }, compact = true)
+                if (yt.relatedNone) Text("Nothing similar found", color = TunerColors.TextSecondary, fontSize = 14.sp)
+            }
+        }
     }
     YouTubeVideoMenu(vm)
 }
