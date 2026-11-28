@@ -38,9 +38,9 @@ object PlexPrivate {
 
     fun toJson(map: Map<String, Mark>): JSONObject {
         val o = JSONObject()
-        for (m in map.values.sortedByDescending { it.at }.take(KEEP)) {
+        for ((key, m) in map.entries.sortedByDescending { it.value.at }.take(KEEP)) {
             o.put(
-                m.ratingKey,
+                key,
                 JSONObject().put("p", m.positionMs).put("d", m.durationMs).put("at", m.at).put("w", m.watched)
                     .put("t", m.title).put("s", m.subtitle).put("img", m.image).put("srv", m.server),
             )
