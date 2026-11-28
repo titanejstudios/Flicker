@@ -204,7 +204,7 @@ fun PlexLibraryScreen(vm: TunerViewModel) {
                             modifier = Modifier.weight(1f),
                         ) {
                             items(results.size, key = { results[it].server.machineId + results[it].ratingKey }) { i ->
-                                val e = results[i]
+                                val e = vm.mine(results[i])
                                 PosterCard(
                                     title = e.title,
                                     image = e.image,
@@ -252,7 +252,7 @@ fun PlexLibraryScreen(vm: TunerViewModel) {
                             modifier = Modifier.weight(1f),
                         ) {
                             items(entries.size, key = { entries[it].ratingKey }) { i ->
-                                val e = entries[i]
+                                val e = vm.mine(entries[i])
                                 PosterCard(
                                     title = e.title,
                                     image = e.image,
@@ -294,7 +294,8 @@ fun PlexLibraryScreen(vm: TunerViewModel) {
         )
     }
 
-    menuFor?.let { e ->
+    menuFor?.let { e0 ->
+        val e = vm.mine(e0)
         MenuDialog(
             title = e.title + (e.year?.let { " ($it)" } ?: ""),
             subtitle = e.summary?.take(220),
@@ -374,7 +375,8 @@ private fun plexCaption(e: Plex.Entry): String? = when {
 fun PlexShowScreen(vm: TunerViewModel) {
     val plex = vm.plexFeature
     val show = plex.show ?: return
-    val episodes = plex.showEpisodes
+    // As this profile has them (its own place and ticks, if it keeps them in Flicker).
+    val episodes = remember(plex.showEpisodes, vm.plexPrivate, vm.activeProfile.id) { plex.showEpisodes?.map { vm.mine(it) } }
     val seasons = remember(episodes) { episodes.orEmpty().map { it.season }.distinct().sorted() }
     // The episode you're up to: one you're part-way through, else the first unwatched after the
     // last one you watched, else the first unwatched.

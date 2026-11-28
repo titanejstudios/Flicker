@@ -1385,6 +1385,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var cloudPrompt by mutableStateOf(false); private set
     /** What this profile has started watching (its own Continue watching). */
     var started by mutableStateOf(store.started(store.activeProfileId)); internal set
+    /** This profile's own Plex progress, when it doesn't report to the Plex account (see PlexPrivate). */
+    var plexPrivate by mutableStateOf(com.titanejstudios.tuner.data.PlexPrivate.parse(store.plexPrivate(store.activeProfileId))); internal set
     /** Missed it? Programmes from the last week you'd probably like, ready on catch-up. */
     var missed by mutableStateOf<List<HomeFeed.Pick>>(emptyList()); private set
     /** Programmes you switched off half-way (newest first). */
@@ -1556,6 +1558,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         activeProfile = profiles.firstOrNull { it.id == store.activeProfileId } ?: profiles.first()
         favourites = store.favourites(activeProfile.id)
         favouriteSet = favourites.toSet()
+        plexPrivate = com.titanejstudios.tuner.data.PlexPrivate.parse(store.plexPrivate(activeProfile.id))
         recents = store.recents(activeProfile.id)
         hiddenGroups = store.hiddenGroups
         hiddenChannels = store.hiddenChannels
@@ -2706,6 +2709,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             favouriteSet = favourites.toSet()
             taste = Taste.fromJson(store.taste(p.id))
             started = store.started(p.id)
+            plexPrivate = com.titanejstudios.tuner.data.PlexPrivate.parse(store.plexPrivate(p.id))
             becauseFilms = emptyList()
             becauseFilmOf = null
             recents = store.recents(p.id)
@@ -3542,9 +3546,11 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     internal fun saveResume(syncHome: Boolean) {
         val m = mode as? PlayMode.Vod ?: return
         if (m.contentId.startsWith("plex:")) {
-            // Plex keeps its own place – tell it, rather than Tuner's list.
+            // Plex keeps its own place – tell it, rather than Tuner's list. Profiles that don't
+            // report to the Plex account keep their place in Flicker instead.
             val item = plexPlaying ?: return
-            plexFeature.reportProgress(item, stopped = syncHome, positionMs = playback.positionMs, durationMs = playback.durationMs)
+            if (reportsToPlex()) plexFeature.reportProgress(item, stopped = syncHome, positionMs = playback.positionMs, durationMs = playback.durationMs)
+            else savePlexPrivate(item, playback.positionMs, playback.durationMs, tellOthers = syncHome)
             return
         }
         val pos = playback.positionMs
@@ -4255,8 +4261,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         plexEpisodeQueue = emptyList()
         mode = PlayMode.Vod("plex:" + item.ratingKey, item.title, item.subtitle, item.image, url, null)
         val meta = MediaMetadata.Builder().setTitle(item.title).setArtist(item.subtitle)
-        playback.play(url, live = false, startPositionMs = if (fromStart) 0L else item.viewOffsetMs, metadata = meta.build())
-        (mode as? PlayMode.Vod)?.let { maybeRecap(it, if (fromStart) 0L else item.viewOffsetMs) }
+        val startMs = when {
+            fromStart -> 0L
+            reportsToPlex() -> item.viewOffsetMs
+            else -> plexPrivate[item.ratingKey]?.takeIf { !it.watched }?.positionMs ?: 0L
+        }
+        playback.play(url, live = false, startPositionMs = startMs, metadata = meta.build())
+        (mode as? PlayMode.Vod)?.let { maybeRecap(it, startMs) }
         com.titanejstudios.tuner.data.SafeMode.doing = "Watching ${item.title}" + (item.subtitle?.let { " $it" } ?: "") + " on Plex"
         lookUpPlexPlaying(item)
         sendHa("playing", mapOf("kind" to "plex", "title" to item.title, "subtitle" to item.subtitle))
@@ -4478,6 +4489,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     /** Marks a Plex film, show or episode watched/unwatched, then reloads what's on screen. */
     fun setPlexWatched(entry: Plex.Entry, watched: Boolean) {
+        if (!reportsToPlex()) {
+            setPlexPrivateWatched(entry, watched)
+            return
+        }
         plexFeature.setWatched(entry, watched, { showNotice(it) }) {
             if (screen == Screen.PlexShow) plexFeature.show?.let { plexFeature.openShow(it) }
         }
@@ -4548,7 +4563,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         viewModelScope.launch {
             val e = runCatching { plexFeature.entryFor(item.server, item.ratingKey) }.getOrNull() ?: return@launch
             if ((mode as? PlayMode.Vod)?.contentId != "plex:" + item.ratingKey) return@launch
-            playingPlexEntry = e
+            playingPlexEntry = mine(e)
             if (e.type == "episode" && (plexShowPlaying == null || plexShowFor != item.ratingKey)) {
                 plexShowPlaying = e.showEntry()
                 plexShowFor = item.ratingKey
@@ -4559,6 +4574,11 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     fun togglePlexWatchedPlaying() {
         val e = playingPlexEntry ?: return
         val now = !e.watched
+        if (!reportsToPlex()) {
+            setPlexPrivateWatched(e, now)
+            playingPlexEntry = e.withProgress(0L, now)
+            return
+        }
         plexFeature.setWatched(e, now, { showNotice(it) }) {}
         playingPlexEntry = com.titanejstudios.tuner.integrations.Plex.Entry(
             e.ratingKey, e.title, e.year, e.image, e.type, e.playUrl, e.viewOffsetMs, e.durationMs, now, e.summary, e.rating,
@@ -6427,6 +6447,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         if (com.titanejstudios.tuner.integrations.LinkSync.YOUTUBE in changed) youtube.reload()
         if (lists.isNotEmpty()) applySyncedChanges(lists)
         if (com.titanejstudios.tuner.integrations.LinkSync.STARTED in changed) started = store.started(activeProfile.id)
+        if (com.titanejstudios.tuner.integrations.LinkSync.PLEX_PRIVATE in changed) plexPrivate = com.titanejstudios.tuner.data.PlexPrivate.parse(store.plexPrivate(activeProfile.id))
         if (com.titanejstudios.tuner.integrations.LinkSync.TEAMS in changed) {
             football.reload()
             refreshTeamFixtures(force = true)
@@ -6582,7 +6603,72 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     private fun plexKey(title: String) = "p:" + title.lowercase().trim()
 
     val myPlexItems: List<Plex.Item>
-        get() = if (!ownContinue) plexItems else started.let { s -> plexItems.filter { plexKey(it.title) in s } }
+        get() = when {
+            // Kept in Flicker: this profile's own part-watched films and episodes.
+            !reportsToPlex() -> plexPrivate.values.filter { !it.watched && it.positionMs > 0 }.sortedByDescending { it.at }.take(20).mapNotNull { m ->
+                val srv = plexFeature.servers.firstOrNull { it.machineId == m.server } ?: return@mapNotNull null
+                Plex.Item(m.ratingKey, m.title, m.subtitle, m.image, null, m.positionMs, m.durationMs, srv)
+            }
+            !ownContinue -> plexItems
+            else -> started.let { s -> plexItems.filter { plexKey(it.title) in s } }
+        }
+
+    // ---------------- One Plex account, many profiles ----------------
+
+    /**
+     * Whether [p]'s Plex watching goes to the Plex account. A profile with its own Plex Home user
+     * always does; otherwise the profile set to, or else the first grown-up profile. Everyone else
+     * keeps their place in Flicker, so the account only has its owner's history.
+     */
+    fun reportsToPlex(p: Profile = activeProfile): Boolean {
+        if (store.plexUserOf(p.id) != null) return true
+        return when (p.plexReports) {
+            1 -> true
+            0 -> false
+            else -> profiles.none { it.plexReports == 1 } && p.id == profiles.firstOrNull { !it.kids }?.id
+        }
+    }
+
+    /** "Your Plex account" (1), "Just in Flicker" (0) or automatic (-1) for a profile. */
+    fun setPlexReports(profileId: String, value: Int) {
+        profiles = profiles.map { if (it.id == profileId) it.copy(plexReports = value) else it }
+        store.profiles = profiles
+        profiles.firstOrNull { it.id == activeProfile.id }?.let { activeProfile = it }
+        profilesChanged()
+    }
+
+    /** [e] as this profile has it: its own place and watched tick when it keeps them in Flicker. */
+    fun mine(e: Plex.Entry): Plex.Entry {
+        if (reportsToPlex()) return e
+        if (e.isShow) return e.withProgress(0L, false, viewedLeaves = 0)
+        val m = plexPrivate[e.ratingKey]
+        return e.withProgress(m?.takeIf { !it.watched }?.positionMs ?: 0L, m?.watched == true)
+    }
+
+    private fun savePlexPrivate(item: Plex.Item, positionMs: Long, durationMs: Long, tellOthers: Boolean) {
+        val m = com.titanejstudios.tuner.data.PlexPrivate.mark(
+            item.ratingKey, positionMs, durationMs, item.title, item.subtitle, item.image, item.server.machineId,
+        ) ?: return
+        plexPrivate = plexPrivate + (item.ratingKey to m)
+        store.setPlexPrivate(activeProfile.id, com.titanejstudios.tuner.data.PlexPrivate.toJson(plexPrivate).toString())
+        if (tellOthers) {
+            link.tellOthers()
+            cloud.syncSoon()
+        }
+    }
+
+    private fun setPlexPrivateWatched(e: Plex.Entry, watched: Boolean) {
+        val m = com.titanejstudios.tuner.data.PlexPrivate.Mark(
+            e.ratingKey, 0L, e.durationMs, System.currentTimeMillis(), watched,
+            if (e.type == "episode") (e.showName ?: e.title) else e.title,
+            if (e.type == "episode") "S${e.season} E${e.episode} · ${e.title}" else e.year, e.image, e.server.machineId,
+        )
+        plexPrivate = plexPrivate + (e.ratingKey to m)
+        store.setPlexPrivate(activeProfile.id, com.titanejstudios.tuner.data.PlexPrivate.toJson(plexPrivate).toString())
+        showNotice((if (watched) "✓ Marked watched" else "Marked unwatched") + " for ${activeProfile.name}")
+        link.tellOthers()
+        cloud.syncSoon()
+    }
 
     val myResume: Map<String, ResumeEntry>
         get() = if (!ownContinue) resume else started.let { s -> resume.filter { (id, e) -> "v:$id" in s || (e.seriesId != null && "s:${e.seriesId}" in s) } }

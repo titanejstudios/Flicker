@@ -136,6 +136,7 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                 ytApprovedOnly = youtube && ytOnly,
                 ytChannels = ytChannels,
                 maxCertificate = maxCert,
+                plexReports = vm.profiles.firstOrNull { it.id == existing?.id }?.plexReports ?: -1,
             )
         )
     }
@@ -248,6 +249,7 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                 }
                 if (existing != null && vm.plexLinked) {
                     item { PlexUserPicker(vm, existing.id) }
+                    item { PlexHistoryChoice(vm, existing.id) }
                 }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -295,6 +297,28 @@ fun ProfileEditScreen(vm: TunerViewModel) {
     }
 }
 
+
+/**
+ * With one Plex account: whether this profile's watching goes to it, or stays in Flicker (its own
+ * Continue watching and watched ticks, synced between your devices, and nothing on the account).
+ */
+@Composable
+private fun PlexHistoryChoice(vm: TunerViewModel, profileId: String) {
+    val p = vm.profiles.firstOrNull { it.id == profileId } ?: return
+    if (vm.plexUserNameOf(profileId).isNotEmpty()) return // its own Plex Home user keeps its own history
+    val on = vm.reportsToPlex(p)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "Plex history – " + (if (on) "goes to your Plex account" else "kept in Flicker, just for ${p.name}") + (if (p.plexReports == -1) " (automatic)" else ""),
+            color = TunerColors.TextSecondary, fontSize = 16.sp,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton("Your Plex account", { vm.setPlexReports(profileId, 1) }, selected = p.plexReports == 1, compact = true)
+            PillButton("Just in Flicker", { vm.setPlexReports(profileId, 0) }, selected = p.plexReports == 0, compact = true)
+            PillButton("Automatic", { vm.setPlexReports(profileId, -1) }, selected = p.plexReports == -1, compact = true)
+        }
+    }
+}
 
 /** Which Plex Home user this profile watches as (their own Continue watching and watched list). */
 @Composable

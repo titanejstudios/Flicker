@@ -24,6 +24,8 @@ object LinkSync {
     const val TASTE = "taste"
     /** Which channels are offline (shared only within one house: same playlist, same provider). */
     const val OFFLINE = "offline"
+    /** Each profile's own Plex progress (profiles that don't report to the Plex account). */
+    const val PLEX_PRIVATE = "plexpriv"
     private const val DONE = "done"
 
     /** Remembers that [contentId] was finished (keeps the newest 200). */
@@ -64,6 +66,12 @@ object LinkSync {
             if (keys.isNotEmpty()) started.put(p.name.lowercase().trim(), JSONArray(keys.toList()))
         }
         sections.put(STARTED, started)
+        val plexPriv = JSONObject()
+        for (p in store.profiles) {
+            val o = runCatching { JSONObject(store.plexPrivate(p.id) ?: "{}") }.getOrDefault(JSONObject())
+            if (o.length() > 0) plexPriv.put(p.name.lowercase().trim(), o)
+        }
+        sections.put(PLEX_PRIVATE, plexPriv)
         // Each profile's YouTube in Flicker: what it watched (newest 60) and its Watch later list.
         val yt = JSONObject()
         for (p in store.profiles) {
@@ -296,6 +304,19 @@ object LinkSync {
                 if (!mine.containsAll(theirs)) {
                     store.setStarted(p.id, (mine + theirs).toList().takeLast(300).toSet())
                     changed += STARTED
+                }
+            }
+        }
+
+        // Plex progress kept in Flicker: merged item by item (the newer wins).
+        sections.optJSONObject(PLEX_PRIVATE)?.let { o ->
+            for (p in store.profiles) {
+                val theirs = o.optJSONObject(p.name.lowercase().trim()) ?: continue
+                val mine = com.titanejstudios.tuner.data.PlexPrivate.parse(store.plexPrivate(p.id))
+                val merged = com.titanejstudios.tuner.data.PlexPrivate.merge(mine, com.titanejstudios.tuner.data.PlexPrivate.parse(theirs.toString()))
+                if (merged.size != mine.size || merged.any { (k, v) -> mine[k]?.at != v.at }) {
+                    store.setPlexPrivate(p.id, com.titanejstudios.tuner.data.PlexPrivate.toJson(merged).toString())
+                    changed += PLEX_PRIVATE
                 }
             }
         }

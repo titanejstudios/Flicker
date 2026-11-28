@@ -115,4 +115,33 @@ class ParsingTest {
         assertEquals(com.titanejstudios.tuner.ui.HomeRow.YouTubeLive, order[order.indexOf(com.titanejstudios.tuner.ui.HomeRow.Sport) + 1])
         assertEquals(com.titanejstudios.tuner.ui.HomeRow.entries.size, order.size)
     }
+
+    @Test
+    fun plexProgressKeptInFlicker() {
+        val pp = com.titanejstudios.tuner.data.PlexPrivate
+        assertNull(pp.mark("1", 10_000, 3_600_000, "Film", null, null, "srv", now = 5))
+        val half = pp.mark("1", 1_800_000, 3_600_000, "Film", null, null, "srv", now = 5)!!
+        assertFalse(half.watched)
+        assertEquals(1_800_000L, half.positionMs)
+        val done = pp.mark("1", 3_500_000, 3_600_000, "Film", null, null, "srv", now = 9)!!
+        assertTrue(done.watched)
+        assertEquals(0L, done.positionMs)
+        // Newer wins when two devices both have it; round trip through JSON keeps everything.
+        val merged = pp.merge(mapOf("1" to half), mapOf("1" to done, "2" to half))
+        assertTrue(merged["1"]!!.watched)
+        assertEquals(2, merged.size)
+        val back = pp.parse(pp.toJson(merged).toString())
+        assertEquals(setOf("1", "2"), back.keys)
+        assertTrue(back["1"]!!.watched)
+        assertEquals("srv", back["2"]!!.server)
+    }
+
+    @Test
+    fun profilePlexChoiceSurvivesSync() {
+        val p = com.titanejstudios.tuner.data.Profile("p1", "Hannah", plexReports = 0)
+        val back = com.titanejstudios.tuner.data.Store.profilesFromJson(com.titanejstudios.tuner.data.Store.profilesToJson(listOf(p)))
+        assertEquals(0, back.single().plexReports)
+        val old = com.titanejstudios.tuner.data.Store.profilesFromJson(org.json.JSONArray("[{\"id\":\"a\",\"name\":\"Mark\"}]"))
+        assertEquals(-1, old.single().plexReports)
+    }
 }

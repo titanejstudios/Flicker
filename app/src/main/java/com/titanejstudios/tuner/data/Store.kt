@@ -985,6 +985,10 @@ class Store(context: Context) {
         set(value) = prefs.edit().putString("unfinished", value).apply()
 
     /** What a profile has started watching ("p:<plex title>", "v:<film or episode id>") – its own Continue watching. */
+    /** A profile's own Plex progress (see PlexPrivate). */
+    fun plexPrivate(profileId: String): String? = prefs.getString("plexpriv_$profileId", null)
+    fun setPlexPrivate(profileId: String, json: String) = prefs.edit().putString("plexpriv_$profileId", json).apply()
+
     fun started(profileId: String): Set<String> = prefs.getStringSet("started_$profileId", emptySet())?.toSet() ?: emptySet()
     fun setStarted(profileId: String, keys: Set<String>) = prefs.edit().putStringSet("started_$profileId", keys).apply()
 
@@ -1156,6 +1160,7 @@ class Store(context: Context) {
                         .put("groups", JSONArray(it.allowedGroups.toList())).put("limit", it.dailyLimitMinutes)
                         .put("bedtime", it.bedtimeMinutes).put("colour", it.colour).put("icon", it.icon).put("yt", it.youtube)
                         .put("yt_only", it.ytApprovedOnly).put("yt_ch", JSONArray(it.ytChannels)).put("cert", it.maxCertificate)
+                        .put("plex_rep", it.plexReports)
                 )
             }
             return arr
@@ -1177,6 +1182,7 @@ class Store(context: Context) {
                 ytApprovedOnly = o.optBoolean("yt_only"),
                 ytChannels = o.optJSONArray("yt_ch")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
                 maxCertificate = o.optString("cert"),
+                plexReports = o.optInt("plex_rep", -1),
             )
         }
         const val DEFAULT_UPDATE_REPO = "titanejstudios/Flicker"
