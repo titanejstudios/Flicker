@@ -424,7 +424,7 @@ private fun Rocker(label: String, up: () -> Unit, down: () -> Unit) {
  * middle for OK. Holding a direction keeps moving.
  */
 @Composable
-private fun DPad(size: Dp, onKey: (Int) -> Unit) {
+private fun DPad(diameter: Dp, onKey: (Int) -> Unit) {
     val view = LocalView.current
     val send by rememberUpdatedState(onKey)
     val scope = rememberCoroutineScope()
@@ -433,7 +433,7 @@ private fun DPad(size: Dp, onKey: (Int) -> Unit) {
     val lit = Color(0x55FFFFFF)
     val accent = TunerColors.Accent
     Box(
-        Modifier.size(size).clip(CircleShape).background(ring).pointerInput(Unit) {
+        Modifier.size(diameter).clip(CircleShape).background(ring).pointerInput(Unit) {
             val halfW = size.width / 2f
             val halfH = size.height / 2f
             detectTapGestures(onPress = { pos ->
