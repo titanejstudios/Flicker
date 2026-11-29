@@ -486,7 +486,8 @@ fun SettingsScreen(vm: TunerViewModel) {
                 SettingRow(
                     "🪶 Lite mode",
                     // On a TV the row has one line, so just what it found; phones also get the explanation.
-                    subtitle = com.titanejstudios.tuner.data.Lite.summary(vm.liteChoice) + if (vm.isPhone) "\nFor older sticks with little memory: fewer pictures held at once, the guide read a few hours at a time" else "",
+                    subtitle = (if (!vm.liteOn) com.titanejstudios.tuner.data.Lite.adviceReason(com.titanejstudios.tuner.data.Lite.lowMemoryDevice, com.titanejstudios.tuner.data.Lite.reason, com.titanejstudios.tuner.data.Lite.freeAtStartMb, false, false)?.let { "Suggested: $it " } ?: "" else "") +
+                        com.titanejstudios.tuner.data.Lite.summary(vm.liteChoice) + if (vm.isPhone) "\nFor older sticks with little memory: fewer pictures held at once, the guide read a few hours at a time" else "",
                     detail = run {
                         when (vm.liteChoice) {
                             "on" -> "On"
@@ -815,6 +816,14 @@ fun SettingsScreen(vm: TunerViewModel) {
             }
 
             section("Help")
+            item {
+                SettingRow(
+                    "⏱ Speed on this TV",
+                    subtitle = "Typical times from the last 20 of each (slow ones go in the problem log)",
+                    detail = com.titanejstudios.tuner.data.Timings.summary(),
+                    onClick = {},
+                )
+            }
             item {
                 SettingRow(
                     "Check everything",

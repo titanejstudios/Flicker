@@ -85,6 +85,11 @@ private data class PendingFocus(val channelId: String, val toLast: Boolean)
 
 @Composable
 fun GuideScreen(vm: TunerViewModel) {
+    // How long the guide takes to open (until its first frame is drawn).
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        androidx.compose.runtime.withFrameNanos { }
+        com.titanejstudios.tuner.data.Timings.end(com.titanejstudios.tuner.data.Timings.GUIDE)
+    }
     val narrow = narrowScreen()
     WINDOW = if (narrow) 3600_000L else 2 * 3600_000L
     CHANNEL_COL = if (narrow) 64.dp else 230.dp

@@ -10,10 +10,12 @@ import com.titanejstudios.tuner.data.AppLog
 class TunerApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
+        com.titanejstudios.tuner.data.Timings.appStartedAt = android.os.SystemClock.elapsedRealtime()
         // Safe mode must know about earlier crashes before anything else starts.
         com.titanejstudios.tuner.data.SafeMode.onAppStart(this)
         AppLog.init(this)
         com.titanejstudios.tuner.data.Lite.init(this)
+        com.titanejstudios.tuner.data.Timings.init(this)
         // After Lite (it uses the memory check).
         runCatching { com.titanejstudios.tuner.subtitles.LiveSubtitles.init(this) }
         // Writes down what Flicker was doing if the screen stops responding.
@@ -21,6 +23,7 @@ class TunerApplication : Application(), ImageLoaderFactory {
         com.titanejstudios.tuner.ui.ProfilePhotos.dir = java.io.File(filesDir, "avatars")
         if (com.titanejstudios.tuner.data.SafeMode.active) AppLog.info("Started in safe mode")
         AppLog.info("Device: " + com.titanejstudios.tuner.data.Lite.summary())
+        AppLog.info("Speed (typical): " + com.titanejstudios.tuner.data.Timings.summary())
         logHowItLastClosed()
         // Older Android (Fire OS 6/7) keeps no record of why: Flicker's own note tells us.
         com.titanejstudios.tuner.data.SafeMode.endedWhileOpen(updatedAt())?.let { what ->
@@ -47,6 +50,8 @@ class TunerApplication : Application(), ImageLoaderFactory {
             }
             AppLog.warn("Android: $what (Flicker using ${(rt.totalMemory() - rt.freeMemory()) / 1_048_576} MB + ${android.os.Debug.getNativeHeapAllocatedSize() / 1_048_576} MB native, while: ${com.titanejstudios.tuner.data.SafeMode.doing})")
         }
+        // Worth suggesting Lite mode next time Flicker opens.
+        if (level >= TRIM_MEMORY_RUNNING_LOW) com.titanejstudios.tuner.data.Lite.noteRanLow()
         // Pictures are the easiest thing to give back; they reload when needed.
         if (level >= TRIM_MEMORY_RUNNING_LOW) runCatching { coil.Coil.imageLoader(this).memoryCache?.clear() }
     }

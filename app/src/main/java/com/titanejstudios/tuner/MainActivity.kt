@@ -106,6 +106,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // How long Flicker takes to show its first picture.
+        window.decorView.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                window.decorView.viewTreeObserver.removeOnPreDrawListener(this)
+                com.titanejstudios.tuner.data.Timings.sinceStart(com.titanejstudios.tuner.data.Timings.START)
+                return true
+            }
+        })
         setContent {
             TunerTheme {
                 // Settings › Text size: everything's text scaled up (on top of the device's own setting).
@@ -349,6 +357,19 @@ private fun TunerApp(vm: TunerViewModel) {
                         MenuItem("Show the problem log") { vm.dismissCrashNotice(showLog = true) },
                     ),
                     onDismiss = { vm.dismissCrashNotice(showLog = false) },
+                )
+            }
+            // A TV short of memory with Lite mode off: suggest it (once, unless it runs low again).
+            if (vm.crashNotice == null && vm.cloud.foundPlaylists == null && vm.sources.isNotEmpty()) vm.liteAdvice?.let { why ->
+                MenuDialog(
+                    title = "🪶 Turn on Lite mode?",
+                    subtitle = "$why Lite mode keeps fewer pictures in memory and reads the TV guide a few hours at a time, " +
+                        "so Flicker is smoother and less likely to be closed by the TV. You can change it any time in Settings › Quick settings.",
+                    items = listOf(
+                        MenuItem("✓ Turn on Lite mode", "Flicker restarts to put it fully in place") { vm.answerLiteAdvice(true) },
+                        MenuItem("Not now", "asked again only if the TV runs low on memory") { vm.answerLiteAdvice(false) },
+                    ),
+                    onDismiss = { vm.answerLiteAdvice(false) },
                 )
             }
             if (vm.themePickerOpen) com.titanejstudios.tuner.ui.ThemePickerDialog(vm)

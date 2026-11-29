@@ -66,6 +66,11 @@ object SafeMode {
         prefs?.edit()?.remove("hb_at")?.apply()
     }
 
+    /** The same, written straight away (Flicker is about to restart itself). */
+    fun cleanStopNow() {
+        prefs?.edit()?.remove("hb_at")?.commit()
+    }
+
     /** At start: was Flicker ended while it was on screen last time? Returns a description, once. */
     fun endedWhileOpen(updatedAt: Long = 0L): String? {
         val p = prefs ?: return null

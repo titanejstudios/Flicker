@@ -229,6 +229,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     fun navigate(to: Screen) {
+        if (to == Screen.Guide && screen != Screen.Guide) com.titanejstudios.tuner.data.Timings.begin(com.titanejstudios.tuner.data.Timings.GUIDE)
         // Kids get their own small Settings page; everything else needs a grown-up.
         if (to == Screen.Settings) grownUpSettings = false
         if (activeProfile.kids && !grownUpSettings && to in grownUpScreens) {
@@ -975,6 +976,38 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     /** Lite mode: "auto", "on" or "off" (data/Lite.kt). */
     var liteChoice by mutableStateOf(com.titanejstudios.tuner.data.Lite.choice); private set
+
+    /** "Turn on Lite mode?" – why, when this TV looks short of memory and Lite is off (checked at start). */
+    var liteAdvice by mutableStateOf(runCatching { com.titanejstudios.tuner.data.Lite.advice() }.getOrNull()); private set
+
+    /** Lite mode suggested at start: [yes] turns it on and restarts Flicker so it's fully in place. */
+    fun answerLiteAdvice(yes: Boolean) {
+        liteAdvice = null
+        if (!yes) {
+            com.titanejstudios.tuner.data.Lite.declineAdvice()
+            AppLog.info("Lite mode suggested – not now")
+            return
+        }
+        com.titanejstudios.tuner.data.Lite.set(app, "on")
+        liteChoice = "on"
+        AppLog.info("Lite mode turned on when suggested: " + com.titanejstudios.tuner.data.Lite.summary())
+        restartFlicker()
+    }
+
+    /** Closes and reopens Flicker (for settings read only at start). */
+    fun restartFlicker() {
+        runCatching { saveResume(syncHome = true) }
+        val intent = app.packageManager.getLaunchIntentForPackage(app.packageName)?.apply {
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        } ?: return
+        // Reopens a moment after this one has gone.
+        val pending = android.app.PendingIntent.getActivity(app, 7_301, intent, android.app.PendingIntent.FLAG_CANCEL_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+        (app.getSystemService(android.content.Context.ALARM_SERVICE) as android.app.AlarmManager)
+            .set(android.app.AlarmManager.RTC, System.currentTimeMillis() + 600, pending)
+        // Not a crash: Flicker closing itself on purpose.
+        com.titanejstudios.tuner.data.SafeMode.cleanStopNow()
+        Runtime.getRuntime().exit(0)
+    }
     val liteOn: Boolean get() = com.titanejstudios.tuner.data.Lite.decide(liteChoice, com.titanejstudios.tuner.data.Lite.lowMemoryDevice)
 
     fun cycleLite() {
@@ -1683,6 +1716,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         allChannels = list
         recomputeVisible()
         initialLoadDone = true
+        com.titanejstudios.tuner.data.Timings.sinceStart(com.titanejstudios.tuner.data.Timings.READY)
         handlePendingLink()
         handleStartup()
         publishFavouritesRow()
