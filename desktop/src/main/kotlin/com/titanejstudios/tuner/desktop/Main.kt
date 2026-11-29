@@ -54,6 +54,7 @@ import kotlinx.coroutines.delay
 private var startInTray = false
 
 fun main(args: Array<String>) {
+    PcSpeed.appStartedAt = System.currentTimeMillis()
     startInTray = "--tray" in args
     // Finding the TV on the Wi-Fi (multicast) fails on Windows when Java tries IPv6 first.
     System.setProperty("java.net.preferIPv4Stack", "true")
@@ -123,6 +124,8 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
     remember {
         currentTheme = Themes.firstOrNull { it.name == config.theme } ?: Themes[0]
         uiScale = config.textScale
+        PcSpeed.init(config)
+        if (PcLite.on(config.lite)) ImageCache.limit = 120
     }
     // The window as you left it (size, place, maximised).
     val windowState = rememberWindowState(
@@ -281,7 +284,13 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
             androidx.compose.runtime.CompositionLocalProvider(
                 androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density * uiScale, d.fontScale),
             ) {
-                LaunchedEffect(Unit) { mainWindowRef[0] = window }
+                LaunchedEffect(Unit) {
+                    mainWindowRef[0] = window
+                    androidx.compose.runtime.withFrameNanos { }
+                    PcSpeed.sinceStart(PcSpeed.START)
+                    com.titanejstudios.tuner.data.AppLog.info("Speed (typical): " + PcSpeed.summary() + " · Lite " + PcLite.label(config.lite))
+                    app.checkLite()
+                }
                 Shell(app, false, ::toggleFullScreen)
             }
         }
@@ -391,6 +400,7 @@ private fun Shell(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Un
             modifier = Modifier.align(Alignment.TopEnd).padding(28.dp).clip(RoundedCornerShape(14.dp)).background(Ink.copy(alpha = 0.85f)).padding(horizontal = 22.dp, vertical = 8.dp),
         )
         app.timesUp?.let { why -> TimesUp(app, why) }
+        if (app.liteSuggest) LiteSuggestion(app)
         app.timeRequest?.let { r -> TimeRequestDialog(app, r) }
         app.previously?.let { (title, plot) ->
             if (app.watching != null && !app.mini) Column(
@@ -638,6 +648,25 @@ private fun TimeRequestDialog(app: AppState, r: AppState.TimeRequest) {
                 Pill("+30 min") { app.answerTimeRequest(30) }
                 Pill("+1 hour") { app.answerTimeRequest(60) }
                 Pill("Not now") { app.answerTimeRequest(0) }
+            }
+        }
+    }
+}
+
+/** On a PC short of memory with Lite mode switched off: suggest it. */
+@Composable
+private fun LiteSuggestion(app: AppState) {
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
+        Column(Modifier.width(560.dp).clip(RoundedCornerShape(16.dp)).background(Panel).padding(26.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("🪶 Turn on Lite mode?", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "This PC has ${"%.0f".format(PcLite.memoryGb)} GB of memory. Lite mode keeps fewer pictures in memory and skips the moving preview " +
+                    "when you point at a channel, so Flicker runs more smoothly. You can change it any time in Settings › Quick settings.",
+                color = Soft, fontSize = 15.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Pill("✓ Turn on Lite mode", selected = true) { app.answerLite(true) }
+                Pill("Not now") { app.answerLite(false) }
             }
         }
     }

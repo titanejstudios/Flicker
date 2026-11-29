@@ -210,10 +210,24 @@ fun SettingsPage(app: AppState) {
     var managing by remember { mutableStateOf(false) }
     var addingProfile by remember { mutableStateOf(false) }
     var logVersion by remember { mutableStateOf(0) }
+    var query by remember { mutableStateOf("") }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Text("Settings", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold) }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Settings", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+                Spacer(Modifier.width(24.dp))
+                // Search: shows only the sections whose name or contents match.
+                OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Search settings") }, modifier = Modifier.width(360.dp))
+                if (query.isNotBlank()) {
+                    Spacer(Modifier.width(8.dp))
+                    Pill("✕") { query = "" }
+                }
+            }
+        }
+        if (query.isBlank()) item { PcQuickSettings(app) }
+        with(PcSettingsScope(this, query)) {
 
-        item { SectionTitle("Sync with your TV") }
+        section("Sync with your TV")
         item {
             Card {
                 val code = app.signInCode
@@ -259,7 +273,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Playlists") }
+        section("Playlists")
         item {
             Card {
                 val version = app.listsVersion
@@ -286,7 +300,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Channels") }
+        section("Channels")
         item {
             Card {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -330,7 +344,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("This PC") }
+        section("This PC")
         item {
             Card {
                 val v = app.listsVersion
@@ -427,7 +441,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Plex") }
+        section("Plex")
         item {
             Card {
                 if (app.plexLinked) {
@@ -439,7 +453,7 @@ fun SettingsPage(app: AppState) {
         }
 
         if (app.config.profiles.isNotEmpty()) {
-            item { SectionTitle("Profiles") }
+            section("Profiles")
             item {
                 Card {
                     Text("From your TV – changes here go back to it. Kids' profiles see only their channels.", color = Soft, fontSize = 13.sp)
@@ -468,7 +482,7 @@ fun SettingsPage(app: AppState) {
         }
 
         if (!app.kids) {
-            item { SectionTitle("Home") }
+            section("Home")
             item {
                 Card {
                     val v = app.listsVersion
@@ -491,7 +505,7 @@ fun SettingsPage(app: AppState) {
         }
 
         if (app.traktAvailable && !app.kids) {
-            item { SectionTitle("Trakt") }
+            section("Trakt")
             item {
                 Card {
                     val code = app.traktCode
@@ -518,7 +532,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Reminders") }
+        section("Reminders")
         item {
             Card {
                 val v = app.listsVersion
@@ -532,7 +546,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Backup") }
+        section("Backup")
         item {
             Card {
                 Text("Save all of Flicker's settings to a file (playlists, profiles, lists, groups, recordings list), or put them back.", color = Soft, fontSize = 13.sp)
@@ -543,7 +557,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Problem log") }
+        section("Problem log")
         item {
             Card {
                 val lines = remember(logVersion) {
@@ -567,7 +581,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Phone remote and Watch on…") }
+        section("Phone remote and Watch on…")
         item {
             Card {
                 Text(
@@ -584,7 +598,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Updates") }
+        section("Updates")
         item {
             Card {
                 Text("Flicker for Windows ${Keys.VERSION}", color = Color.White, fontSize = 15.sp)
@@ -594,7 +608,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Keys") }
+        section("Keys")
         item {
             Card {
                 Text(
@@ -604,7 +618,7 @@ fun SettingsPage(app: AppState) {
                 )
             }
         }
-        item { SectionTitle("Subtitles online") }
+        section("Subtitles online")
         item {
             Card {
                 var key by remember { mutableStateOf(app.config.openSubtitlesKey ?: "") }
@@ -625,6 +639,79 @@ fun SettingsPage(app: AppState) {
         app.config.save()
         adding = false
         app.reload()
+    }
+        }
+    }
+
+/**
+ * The settings people change most, at the top of Settings on this PC.
+ */
+@Composable
+private fun PcQuickSettings(app: AppState) {
+    Card {
+        Text("⭐ Quick settings", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
+            Pill("⬆ Check for an update (${Keys.VERSION})") { app.checkForUpdate(manual = true) }
+            Pill("↻ Reload channels and guide") { app.reload() }
+            Pill(app.checking?.let { "■ Stop · $it" } ?: "🩺 Check which channels are offline") { if (app.checking != null) app.stopChecking() else app.checkChannels() }
+            Pill("↻ Sync with the TV now") { app.syncSoon(0) }
+            Pill("🪶 Lite mode: " + PcLite.label(app.config.lite)) { app.cycleLite() }
+        }
+        Text("Speed on this PC: " + PcSpeed.summary(), color = Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+        app.profile?.let { p ->
+            Text(
+                "Plex history for ${p.name}: " + (if (app.reportsToPlex(p)) "goes to your Plex account" else "kept in Flicker, just for ${p.name}") + " (set on the TV in Settings › Profiles)",
+                color = Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+/** Settings search: only the sections whose name (or what's in them) matches what you type. */
+class PcSettingsScope(private val inner: androidx.compose.foundation.lazy.LazyListScope, private val query: String) :
+    androidx.compose.foundation.lazy.LazyListScope by inner {
+    private var current = ""
+    private val q = query.trim().lowercase()
+    private val visible: Boolean get() = q.isEmpty() || (current + " " + (KEYWORDS[current] ?: "")).lowercase().contains(q)
+
+    fun section(title: String) {
+        current = title
+        if (visible) inner.item(key = "section|$title") { SectionTitle(title) }
+    }
+
+    override fun item(key: Any?, contentType: Any?, content: @Composable androidx.compose.foundation.lazy.LazyItemScope.() -> Unit) {
+        if (visible) inner.item(key, contentType, content)
+    }
+
+    override fun items(
+        count: Int,
+        key: ((index: Int) -> Any)?,
+        contentType: (index: Int) -> Any?,
+        itemContent: @Composable androidx.compose.foundation.lazy.LazyItemScope.(index: Int) -> Unit,
+    ) {
+        if (visible) inner.items(count, key, contentType, itemContent)
+    }
+
+    companion object {
+        /** What's in each section, for search. */
+        val KEYWORDS = mapOf(
+            "Sync with your TV" to "google sign in account sync playlists profiles favourites",
+            "Playlists" to "m3u xtream add playlist provider reload guide epg",
+            "Channels" to "offline check hide channels groups numbers health",
+            "This PC" to "audio subtitles language text size theme tray start windows lite deinterlace night mode volume lip sync speed",
+            "Plex" to "plex server sign in films",
+            "Profiles" to "kids profile pin parental limit bedtime",
+            "Home" to "home rows",
+            "Trakt" to "trakt scrobble",
+            "Reminders" to "reminders notifications",
+            "Backup" to "backup restore export",
+            "Problem log" to "log problems crash help",
+            "Phone remote and Watch on…" to "phone remote watch on tv link",
+            "Updates" to "update version install",
+            "Keys" to "keys api youtube tmdb",
+            "Subtitles online" to "subtitles opensubtitles",
+        )
     }
 }
 

@@ -471,6 +471,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         playingChannel = c
         catchupOf = null
         page = Page.Live
+        PcSpeed.begin(PcSpeed.ZAP)
         player.play(c.url)
         player.setVolume(config.volume)
         pickLanguages()
@@ -1305,6 +1306,40 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     /** The video's in its own window (mini player or the other screen). */
     val videoElsewhere: Boolean get() = mini || secondScreen != null
 
+    // ---------------- Lite mode (older PCs short of memory) ----------------
+
+    /** "Turn on Lite mode?" – shown once at start on a PC short of memory where Lite is off. */
+    var liteSuggest by mutableStateOf(false)
+
+    fun cycleLite() {
+        config.lite = when (config.lite) {
+            "auto" -> "on"
+            "on" -> "off"
+            else -> "auto"
+        }
+        ImageCache.limit = if (PcLite.on(config.lite)) 120 else 400
+        config.save()
+        say("Lite mode: " + PcLite.label(config.lite))
+    }
+
+    fun answerLite(yes: Boolean) {
+        liteSuggest = false
+        if (yes) {
+            config.lite = "on"
+            ImageCache.limit = 120
+        }
+        config.save()
+    }
+
+    /** At start: on a PC short of memory, say Lite mode is on – or suggest it, if it was switched off. */
+    fun checkLite() {
+        if (!PcLite.lowMemory() || config.liteAsked) return
+        config.liteAsked = true
+        config.save()
+        if (config.lite == "off") liteSuggest = true
+        else if (config.lite == "auto") say("Lite mode is on – this PC has ${"%.0f".format(PcLite.memoryGb)} GB of memory (Settings › Quick settings to change)")
+    }
+
     // ---------------- Hover preview (Live TV, when nothing's playing) ----------------
 
     var previewing by mutableStateOf<Channel?>(null)
@@ -1312,7 +1347,8 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
 
     fun hoverChannel(c: Channel?) {
         previewJob?.cancel()
-        if (c == null || playingChannel != null || watching != null) return
+        // Lite mode: no moving preview (it plays a second stream).
+        if (c == null || playingChannel != null || watching != null || PcLite.on(config.lite)) return
         previewJob = scope.launch {
             delay(1_200)
             if (playingChannel != null || watching != null) return@launch

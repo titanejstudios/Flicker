@@ -75,6 +75,11 @@ class Player {
             override fun finished(mediaPlayer: uk.co.caprica.vlcj.player.base.MediaPlayer?) {
                 javax.swing.SwingUtilities.invokeLater { finishedCb?.invoke() }
             }
+
+            // The first picture of a channel (for "Changing channel" in Speed on this PC).
+            override fun videoOutput(mediaPlayer: uk.co.caprica.vlcj.player.base.MediaPlayer?, newCount: Int) {
+                if (newCount > 0) PcSpeed.end(PcSpeed.ZAP)
+            }
         })
         c.videoSurfaceComponent().addMouseListener(object : java.awt.event.MouseAdapter() {
             override fun mouseClicked(e: java.awt.event.MouseEvent) {

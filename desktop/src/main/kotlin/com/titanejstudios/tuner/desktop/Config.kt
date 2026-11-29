@@ -167,6 +167,18 @@ class Config {
         set(v) { more.put("ytSeen", JSONObject(v as Map<*, *>)) }
     var youtubeSeenBase: Long get() = more.optLong("ytSeenBase"); set(v) { more.put("ytSeenBase", v) }
 
+    /** Lite mode: "auto", "on" or "off"; and whether it's been suggested. */
+    var lite: String get() = more.optString("lite").ifBlank { "auto" }; set(v) { more.put("lite", v) }
+    var liteAsked: Boolean get() = more.optBoolean("liteAsked"); set(v) { more.put("liteAsked", v) }
+
+    /** The last few timings of [kind] (see PcSpeed). */
+    fun speedOf(kind: String): List<Long> = more.optJSONObject("speed")?.optJSONArray(kind)?.let { a -> (0 until a.length()).map { a.optLong(it) } } ?: emptyList()
+    fun setSpeedOf(kind: String, list: List<Long>) {
+        val o = more.optJSONObject("speed") ?: JSONObject()
+        o.put(kind, org.json.JSONArray(list))
+        more.put("speed", o)
+    }
+
     /** The house this PC belongs to (the TV's name for it). */
     var house: String get() = more.optString("house").ifBlank { "Home" }; set(v) { more.put("house", v) }
     var offlineChangedAt: Long get() = more.optLong("offlineChangedAt"); set(v) { more.put("offlineChangedAt", v) }

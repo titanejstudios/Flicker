@@ -18,8 +18,12 @@ import java.net.URL
 
 /** Channel logos and pictures from the web, kept in memory once loaded. */
 object ImageCache {
+    /** How many pictures are kept (smaller in Lite mode). */
+    @Volatile var limit = 400
+
     private val cache = object : LinkedHashMap<String, ImageBitmap?>(400, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap?>?) = size > 400
+        // Lite mode (older PCs short of memory): fewer pictures kept.
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap?>?) = size > limit
     }
 
     fun cached(url: String): ImageBitmap? = synchronized(cache) { cache[url] }
