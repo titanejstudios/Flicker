@@ -434,8 +434,10 @@ private fun DPad(size: Dp, onKey: (Int) -> Unit) {
     val accent = TunerColors.Accent
     Box(
         Modifier.size(size).clip(CircleShape).background(ring).pointerInput(Unit) {
+            val halfW = size.width / 2f
+            val halfH = size.height / 2f
             detectTapGestures(onPress = { pos ->
-                val key = padKey(pos.x - this.size.width / 2f, pos.y - this.size.height / 2f, this.size.width / 2f)
+                val key = padKey(pos.x - halfW, pos.y - halfH, halfW)
                 pressedKey = key
                 view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 send(key)
