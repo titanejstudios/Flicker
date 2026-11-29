@@ -359,6 +359,18 @@ private fun TunerApp(vm: TunerViewModel) {
                     onDismiss = { vm.dismissCrashNotice(showLog = false) },
                 )
             }
+            // The VPN from another device in the house: use it here too?
+            vm.cloud.vpnFound?.let { o ->
+                MenuDialog(
+                    title = "🔒 Use the VPN from ${o.from}?",
+                    subtitle = "${o.from} has a VPN set up in Flicker. Use the same servers and settings here? It won't switch on until you turn it on in Settings › VPN.",
+                    items = listOf(
+                        MenuItem("✓ Use it here", "the same servers, chosen server and kill switch") { vm.useVpnFromHouse() },
+                        MenuItem("No thanks", "asked again only if it changes on ${o.from}") { vm.cloud.declineVpn() },
+                    ),
+                    onDismiss = { vm.cloud.declineVpn() },
+                )
+            }
             // A TV short of memory with Lite mode off: suggest it (once, unless it runs low again).
             if (vm.crashNotice == null && vm.cloud.foundPlaylists == null && vm.sources.isNotEmpty()) vm.liteAdvice?.let { why ->
                 MenuDialog(

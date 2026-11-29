@@ -1017,6 +1017,20 @@ class Store(context: Context) {
     var vpnEnabled: Boolean
         get() = prefs.getBoolean("vpn_enabled", false)
         set(value) = prefs.edit().putBoolean("vpn_enabled", value).apply()
+    /** When this device's VPN set-up last changed (for sharing it with the house), and when one was turned down. */
+    var vpnChangedAt: Long
+        get() = prefs.getLong("vpn_changed_at", 0L)
+        set(value) = prefs.edit().putLong("vpn_changed_at", value).apply()
+    var vpnDeclinedAt: Long
+        get() = prefs.getLong("vpn_declined_at", 0L)
+        set(value) = prefs.edit().putLong("vpn_declined_at", value).apply()
+
+    /** This device's VPN set-up as JSON (servers with their keys, chosen server, kill switch) – encrypted before it's shared. */
+    fun vpnJson(): String? {
+        val servers = vpnServers?.takeIf { it.length > 2 } ?: return null
+        return JSONObject().put("servers", JSONArray(servers)).put("active", vpnActive).put("kill", vpnKillSwitch).toString()
+    }
+
     var vpnKillSwitch: Boolean
         get() = prefs.getBoolean("vpn_kill_switch", false)
         set(value) = prefs.edit().putBoolean("vpn_kill_switch", value).apply()
