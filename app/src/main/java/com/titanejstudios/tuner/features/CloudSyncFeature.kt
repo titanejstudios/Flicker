@@ -93,11 +93,23 @@ class CloudSyncFeature(
     fun declineVpn() {
         val o = vpnFound ?: return
         vpnFound = null
+        lookingForVpn = false
         store.vpnDeclinedAt = o.at
     }
 
     fun clearVpnFound() {
         vpnFound = null
+        lookingForVpn = false
+    }
+
+    /** "Get the VPN from another device": looks now, whatever was decided before. */
+    var lookingForVpn by mutableStateOf(false); private set
+    private var vpnAsked = false
+
+    fun findVpn() {
+        vpnAsked = true
+        lookingForVpn = true
+        syncNow()
     }
 
     /** "Not now": not asked again until they change on another device. */
@@ -338,15 +350,30 @@ class CloudSyncFeature(
         }
         // The VPN from another device in the house: offered (never switched on by itself) when it's
         // newer than this device's and different, and hasn't been turned down.
-        bestVpn?.let { b ->
-            if (b.at > store.vpnChangedAt && b.at > store.vpnDeclinedAt && vpnFound == null) {
+        // A device with no VPN of its own is always offered one; asking from Settings › VPN also
+        // offers it whatever was decided before.
+        val asked = vpnAsked
+        vpnAsked = false
+        val b = bestVpn
+        if (b == null) {
+            if (asked) AppLog.info("VPN: no other device in the house \"$house\" has shared one yet (it needs this update, and to have synced)")
+        } else if (vpnFound == null) {
+            val mineNone = store.vpnJson() == null
+            val newer = b.at > store.vpnChangedAt && b.at > store.vpnDeclinedAt
+            if (asked || mineNone && b.at > store.vpnDeclinedAt || newer) {
                 val plain = com.titanejstudios.tuner.data.SyncCrypto.decrypt(b.data(), store.gdriveEmail)
-                if (plain != null && plain != store.vpnJson()) {
-                    vpnFound = VpnOffer(b.from, plain, b.at)
-                    AppLog.info("Found the VPN set-up from ${b.from} – asking whether to use it")
+                    ?: com.titanejstudios.tuner.data.SyncCrypto.decrypt(b.data(), "")
+                when {
+                    plain == null -> AppLog.warn("VPN from ${b.from}: couldn't unlock it (a different Google account?)")
+                    plain == store.vpnJson() -> if (asked) AppLog.info("VPN from ${b.from}: the same as this device's already")
+                    else -> {
+                        vpnFound = VpnOffer(b.from, plain, b.at)
+                        AppLog.info("Found the VPN set-up from ${b.from} – asking whether to use it")
+                    }
                 }
-            }
+            } else if (asked) AppLog.info("VPN from ${b.from}: this device's is newer")
         }
+        if (asked && vpnFound == null) scope.launch { lookingForVpn = false }
         // Playlists: a device with none is offered them ("Playlist found – import it?"); otherwise a
         // newer change from another device is added in (playlists are never removed this way).
         bestSources?.let { arr ->
@@ -389,7 +416,7 @@ class CloudSyncFeature(
                 // The VPN set-up (with its key), encrypted with your Google account, for devices in this house.
                 .apply {
                     val vpn = store.vpnJson()
-                    if (vpn != null && email.isNotBlank()) {
+                    if (vpn != null) {
                         // Set up before this was shared: dated now, so other devices can be offered it.
                         if (store.vpnChangedAt == 0L) store.vpnChangedAt = now
                         put("vpn", JSONObject().put("at", store.vpnChangedAt).put("data", com.titanejstudios.tuner.data.SyncCrypto.encrypt(vpn, email)))

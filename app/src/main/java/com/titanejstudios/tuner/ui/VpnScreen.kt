@@ -81,6 +81,12 @@ fun VpnScreen(vm: TunerViewModel) {
             if (v.servers.isEmpty()) {
                 Text("None yet – add one from your phone.", color = TunerColors.TextSecondary, fontSize = 15.sp)
             }
+            // The VPN set up on another TV or phone in this house (Google sync).
+            if (vm.cloud.signedIn) {
+                Spacer(Modifier.height(8.dp))
+                PillButton(if (vm.cloud.lookingForVpn) "Looking…" else "🔒 Get the VPN from another device", { vm.cloud.findVpn() }, compact = true)
+                Spacer(Modifier.height(8.dp))
+            }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(v.servers.size, key = { v.servers[it].name }) { i ->
                     val s = v.servers[i]

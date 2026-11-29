@@ -3,6 +3,8 @@ package com.titanejstudios.tuner.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,16 +55,23 @@ fun TextInputDialog(
         delay(60)
         runCatching { focus.requestFocus() }
     }
+    // With the on-screen keyboard up there's only the top half of the screen: a smaller box, at the
+    // top, that scrolls – so the typing box is never squashed out of sight (it was on Google TV).
+    val keyboardUp = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
     ModalLayer(onDismiss) {
         Column(
-            Modifier.fillMaxWidth(0.94f).widthIn(max = 620.dp).background(TunerColors.Panel, RoundedCornerShape(16.dp)).padding(24.dp)
+            Modifier.align(if (keyboardUp) androidx.compose.ui.Alignment.TopCenter else androidx.compose.ui.Alignment.Center)
+                .padding(top = if (keyboardUp) 12.dp else 0.dp)
+                .fillMaxWidth(0.94f).widthIn(max = 620.dp).background(TunerColors.Panel, RoundedCornerShape(16.dp))
+                .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(if (keyboardUp) 16.dp else 24.dp)
         ) {
-            Text(title, color = TunerColors.TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            hint?.let {
+            Text(title, color = TunerColors.TextPrimary, fontSize = if (keyboardUp) 18.sp else 24.sp, fontWeight = FontWeight.Bold)
+            if (!keyboardUp) hint?.let {
                 Spacer(Modifier.height(4.dp))
                 Text(it, color = TunerColors.TextSecondary, fontSize = 14.sp)
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(if (keyboardUp) 8.dp else 14.dp))
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
