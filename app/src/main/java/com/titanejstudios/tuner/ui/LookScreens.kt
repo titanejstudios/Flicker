@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -107,7 +108,9 @@ fun StartUpScreen(status: String?) {
                     androidx.compose.animation.core.infiniteRepeatable(tween(1_200, easing = LinearEasing)),
                     label = "x",
                 )
-                Box(Modifier.fillMaxWidth(0.35f).height(4.dp).padding(start = (130 * x).dp).clip(RoundedCornerShape(2.dp)).background(TunerColors.Accent))
+                // A 70 dp bar sliding all the way across (it starts off the left edge and leaves off the
+                // right). It used to be squeezed by padding instead, so it shrank away half-way along.
+                Box(Modifier.width(70.dp).height(4.dp).offset(x = (-70 + 270 * x).dp).clip(RoundedCornerShape(2.dp)).background(TunerColors.Accent))
             }
             Text(status ?: "Loading your channels…", color = Color(0xFF8FA3D4), fontSize = 15.sp)
         }
