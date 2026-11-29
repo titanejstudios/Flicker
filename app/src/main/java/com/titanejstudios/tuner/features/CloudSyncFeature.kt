@@ -82,6 +82,24 @@ class CloudSyncFeature(
         onSynced(setOf(Store.PLAYLISTS))
     }
 
+    /** A VPN set-up on another device in this house: (that device's name, the set-up, when it changed). */
+    class VpnOffer(val from: String, val json: String, val at: Long) {
+        /** While it's still encrypted (as read from the file), [json] holds the encrypted text. */
+        fun data(): String = json
+    }
+    var vpnFound by mutableStateOf<VpnOffer?>(null); private set
+
+    /** "No thanks": not asked again until it changes on the other device. */
+    fun declineVpn() {
+        val o = vpnFound ?: return
+        vpnFound = null
+        store.vpnDeclinedAt = o.at
+    }
+
+    fun clearVpnFound() {
+        vpnFound = null
+    }
+
     /** "Not now": not asked again until they change on another device. */
     fun declineFound() {
         val (_, at) = foundPlaylists ?: return
@@ -269,6 +287,7 @@ class CloudSyncFeature(
         // The newest playlists and guide settings from your other devices (see after the loop).
         var bestSources: org.json.JSONArray? = null
         var bestSourcesAt = 0L
+        var bestVpn: VpnOffer? = null
         var bestGuide: JSONObject? = null
         for (id in all.keys().asSequence().toList()) {
             val d = all.optJSONObject(id) ?: continue
@@ -291,6 +310,13 @@ class CloudSyncFeature(
             // Backup guide (remove with the module): the newest settings win.
             d.optJSONObject("guide")?.optJSONObject("backup")?.let { b -> if (backupGuideImport(b)) changed += Store.GUIDE_SETTINGS }
             val theirHouse = d.optString("house", "Home")
+            // The VPN: only from devices in this house (encrypted with your Google account).
+            d.optJSONObject("vpn")?.let { v ->
+                val vAt = v.optLong("at")
+                if (theirHouse.equals(house, true) && vAt > (bestVpn?.at ?: 0L)) {
+                    v.optString("data").takeIf { it.isNotBlank() }?.let { bestVpn = VpnOffer(d.optString("name"), it, vAt) }
+                }
+            }
             val snap0 = d.optJSONObject("snapshot")
             val names = snap0?.optJSONObject("sections")?.optJSONObject(LinkSync.PROFILES)?.optJSONArray("list")
                 ?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("name") } }.orEmpty()
@@ -308,6 +334,17 @@ class CloudSyncFeature(
                 store.pin = d.optString("pin").takeIf { it.isNotBlank() && it != "null" }
                 store.pinAt = theirPinAt
                 changed += "pin"
+            }
+        }
+        // The VPN from another device in the house: offered (never switched on by itself) when it's
+        // newer than this device's and different, and hasn't been turned down.
+        bestVpn?.let { b ->
+            if (b.at > store.vpnChangedAt && b.at > store.vpnDeclinedAt && vpnFound == null) {
+                val plain = com.titanejstudios.tuner.data.SyncCrypto.decrypt(b.data(), store.gdriveEmail)
+                if (plain != null && plain != store.vpnJson()) {
+                    vpnFound = VpnOffer(b.from, plain, b.at)
+                    AppLog.info("Found the VPN set-up from ${b.from} – asking whether to use it")
+                }
             }
         }
         // Playlists: a device with none is offered them ("Playlist found – import it?"); otherwise a
@@ -349,6 +386,15 @@ class CloudSyncFeature(
                 // Flicker on a PC signs in once and has the same channels (same ids).
                 .put("sources", runCatching { store.cloudSourcesJson(email) }.getOrDefault(org.json.JSONArray()))
                 .put("sources_at", store.syncStamp(Store.PLAYLISTS))
+                // The VPN set-up (with its key), encrypted with your Google account, for devices in this house.
+                .apply {
+                    val vpn = store.vpnJson()
+                    if (vpn != null && email.isNotBlank()) {
+                        // Set up before this was shared: dated now, so other devices can be offered it.
+                        if (store.vpnChangedAt == 0L) store.vpnChangedAt = now
+                        put("vpn", JSONObject().put("at", store.vpnChangedAt).put("data", com.titanejstudios.tuner.data.SyncCrypto.encrypt(vpn, email)))
+                    }
+                }
                 .put(
                     "guide",
                     JSONObject().put("at", store.syncStamp(Store.GUIDE_SETTINGS))

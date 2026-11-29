@@ -57,7 +57,29 @@ class VpnFeature(private val context: Context, private val store: Store, private
         val arr = JSONArray()
         servers.forEach { arr.put(JSONObject().put("name", it.name).put("text", it.text)) }
         store.vpnServers = arr.toString()
+        store.vpnChangedAt = System.currentTimeMillis()
     }
+
+    /**
+     * The VPN set-up from another device in the house ([json] from Store.vpnJson there, already
+     * decrypted): its servers, chosen server and kill switch. Not switched on – that's up to you.
+     */
+    fun importFrom(json: String, at: Long): Boolean = runCatching {
+        val o = JSONObject(json)
+        val arr = o.getJSONArray("servers")
+        val list = (0 until arr.length()).map { val s = arr.getJSONObject(it); Server(s.getString("name"), s.getString("text")) }
+        if (list.isEmpty()) return false
+        servers = list
+        save()
+        store.vpnChangedAt = at
+        val pick = o.optString("active").takeIf { n -> list.any { it.name == n } } ?: list.first().name
+        active = pick
+        store.vpnActive = pick
+        killSwitch = o.optBoolean("kill")
+        store.vpnKillSwitch = killSwitch
+        if (enabled) connect()
+        true
+    }.getOrDefault(false)
 
     /** Adds a WireGuard config (from the phone page). Returns an error to show, or null. */
     fun add(name: String, text: String): String? {
@@ -90,12 +112,14 @@ class VpnFeature(private val context: Context, private val store: Store, private
     fun choose(name: String?) {
         active = name
         store.vpnActive = name
+        store.vpnChangedAt = System.currentTimeMillis()
         if (enabled && name != null) connect()
     }
 
     fun toggleKillSwitch() {
         killSwitch = !killSwitch
         store.vpnKillSwitch = killSwitch
+        store.vpnChangedAt = System.currentTimeMillis()
     }
 
     fun turnOn() {

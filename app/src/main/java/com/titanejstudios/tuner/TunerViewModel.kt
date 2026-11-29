@@ -931,6 +931,16 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         restartFlicker()
     }
 
+    /** "Use it here": the VPN set-up from another device in the house. */
+    fun useVpnFromHouse() {
+        val o = cloud.vpnFound ?: return
+        cloud.clearVpnFound()
+        if (vpn.importFrom(o.json, o.at)) {
+            showNotice("VPN set up from ${o.from} – turn it on in Settings › VPN")
+            AppLog.info("VPN set-up copied from ${o.from}")
+        } else showNotice("Couldn't read the VPN set-up from ${o.from}")
+    }
+
     /** Closes and reopens Flicker (for settings read only at start). */
     fun restartFlicker() {
         runCatching { saveResume(syncHome = true) }
