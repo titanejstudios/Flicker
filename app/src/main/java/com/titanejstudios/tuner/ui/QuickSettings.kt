@@ -1,5 +1,7 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.reportsToPlex
+import com.titanejstudios.tuner.setPlexReports
 import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.cancelHealthCheck
 import com.titanejstudios.tuner.runHealthCheck

@@ -1,5 +1,7 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.reportsToPlex
+import com.titanejstudios.tuner.setPlexReports
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
