@@ -1,0 +1,45 @@
+# Publishes a release when a pull request with a version in its title is merged
+# (e.g. "v6.7.9: new YouTube"), using the "## Release notes" part of its description.
+# It tags the merge and starts "Build Flicker" on that tag, which builds the signed APK and the
+# Windows installer and publishes them as the release – the same as pushing a tag by hand.
+# A pull request without a version in its title is merged as normal, with no release.
+name: Release on merge
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: write
+  pull-requests: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Tag the release and build it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pr=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" -q '.[0] // empty')
+          if [ -z "$pr" ]; then echo "Not a pull request merge – no release"; exit 0; fi
+          title=$(echo "$pr" | jq -r '.title')
+          echo "$pr" | jq -r '.body // ""' > body.md
+          ver=$(echo "$title" | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
+          if [ -z "$ver" ]; then echo "No version in \"$title\" – no release"; exit 0; fi
+          if git rev-parse -q --verify "refs/tags/$ver" > /dev/null; then echo "$ver is already released"; exit 0; fi
+          # The "## Release notes" section, up to the next heading or the Claude Code footer.
+          awk '/^## Release notes/{f=1; next} /^## /{f=0} /^🤖/{f=0} f' body.md | sed -e '/./,$!d' > notes.md
+          [ -s notes.md ] || echo "$title" > notes.md
+          cat notes.md
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            tag -a "$ver" -F notes.md "${{ github.sha }}"
+          git push origin "$ver"
+          # Tags pushed from here don't start other workflows by themselves, so start the build on it.
+          gh workflow run build.yml --ref "$ver"
+          echo "Started the $ver release build"

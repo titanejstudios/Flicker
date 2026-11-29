@@ -49,6 +49,7 @@ android {
         targetSdk = 35
         versionCode = versionCodeFor(tunerVersion)
         versionName = tunerVersion
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TMDB_KEY", "\"$tmdbDefaultKey\"")
         buildConfigField("String", "GOOGLE_CLIENT_ID", "\"$googleClientId\"")
         buildConfigField("String", "GOOGLE_CLIENT_SECRET", "\"$googleClientSecret\"")
@@ -155,6 +156,10 @@ dependencies {
     // Installs the baseline profile (src/main/baseline-prof.txt) on the TV, so screens are ready ahead.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     testImplementation("junit:junit:4.13.2")
+    // The virtual-TV test (smoke.yml): androidTest only, nothing in the app itself.
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core-ktx:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     // TV-size layout tests: draws screens at 1920×1080 on the build computer, checks nothing is cut
     // off or squashed, and saves a picture of each (in the build's "tv-screenshots").
     testImplementation("org.robolectric:robolectric:4.14.1")

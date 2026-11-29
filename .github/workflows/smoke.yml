@@ -1,0 +1,66 @@
+# Flicker on a virtual Android TV with a 10,000-channel playlist (app/src/androidTest/…/SmokeTest.kt):
+# goes through the main screens, switches profile and deletes the playlist, and fails if the
+# screen stops responding or anything crashes. Runs on pull requests (about 15 minutes).
+name: Test on a virtual TV
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Let the virtual TV use the processor's speed-up
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build first (so the virtual TV isn't waiting)
+        run: |
+          for attempt in 1 2 3; do
+            if gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest; then exit 0; fi
+            echo "Build failed (attempt $attempt) – waiting a minute and trying again"
+            sleep 60
+          done
+          exit 1
+
+      - name: Run the test on a virtual TV
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          ram-size: 3072M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: |
+            adb logcat -c || true
+            gradle --no-daemon :app:connectedDebugAndroidTest || (adb logcat -d -s FlickerSmoke:* Flicker:* AndroidRuntime:E > smoke-logcat.txt; exit 1)
+            adb logcat -d -s FlickerSmoke:* > smoke-logcat.txt || true
+
+      - name: Show what happened
+        if: always()
+        run: cat smoke-logcat.txt 2>/dev/null | tail -80 || true
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: smoke-test
+          path: |
+            app/build/reports/androidTests/
+            smoke-logcat.txt

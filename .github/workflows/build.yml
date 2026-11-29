@@ -2,6 +2,7 @@
 #  - Every push: runs the tests and builds app-release.apk (download it from the run's "Artifacts").
 #  - Push a tag like v5.4.1: also publishes a GitHub release with the APK, which Tuner's
 #    Settings › Update Tuner › "Check now" can install on the TV.
+#  - Merging a pull request with a version in its title does that for you (release-on-merge.yml).
 #
 # One-off set-up (see README › "Automatic builds on GitHub"): add your PC's debug key as the secret
 # DEBUG_KEYSTORE_BASE64, so GitHub's APKs install over the ones you built yourself.
@@ -119,12 +120,23 @@ jobs:
           name: test-report
           path: app/build/reports/tests/
 
+      # Release notes written in the tag (a release made on merge puts them there); otherwise GitHub's own list.
+      - name: Release notes from the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME" || true
+          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" | sed '/^-----BEGIN PGP/,$d' > release-notes.md
+          if [ -s release-notes.md ] && [ "$(git cat-file -t "$GITHUB_REF_NAME")" = "tag" ]; then
+            echo "NOTES_PATH=release-notes.md" >> "$GITHUB_ENV"
+          fi
+
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: app/build/outputs/apk/release/app-release.apk
-          generate_release_notes: true
+          body_path: ${{ env.NOTES_PATH }}
+          generate_release_notes: ${{ env.NOTES_PATH == '' }}
 
   # Flicker for Windows: built on a Windows machine (installers can only be made there).
   # A separate build, so a problem here never stops the TV app.

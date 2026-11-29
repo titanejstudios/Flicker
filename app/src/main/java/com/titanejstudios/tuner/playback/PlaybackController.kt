@@ -278,6 +278,10 @@ class PlaybackController(private val context: Context) {
                 }
             }
 
+            override fun onRenderedFirstFrame() {
+                if (p === player) com.titanejstudios.tuner.data.Timings.end(com.titanejstudios.tuner.data.Timings.ZAP)
+            }
+
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 if (p === player) {
                     nightMode.apply(audioSessionId, nightModeOn, speechOn)
@@ -343,6 +347,8 @@ class PlaybackController(private val context: Context) {
     ) {
         handler.removeCallbacksAndMessages(null)
         endPriming()
+        // Channel changes: timed to the first frame of video.
+        if (live) com.titanejstudios.tuner.data.Timings.begin(com.titanejstudios.tuner.data.Timings.ZAP)
         streamKey = key
         hadTrouble = false
         extraSubtitle = null

@@ -9,6 +9,7 @@ import com.titanejstudios.tuner.integrations.OpenSubtitles
 import com.titanejstudios.tuner.integrations.Tmdb
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -153,5 +154,17 @@ class ParsingTest {
         val grouped = com.titanejstudios.tuner.ui.SettingsGroups.all.flatMap { it.sections }.toSet()
         assertEquals(emptySet<String>(), titles - grouped)
         assertEquals("quick", com.titanejstudios.tuner.ui.SettingsGroups.all.first().key)
+    }
+
+    @Test
+    fun liteAdviceAndTimings() {
+        val lite = com.titanejstudios.tuner.data.Lite
+        assertNotNull(lite.adviceReason(true, "under 2 GB of memory", 900, false, false))
+        assertNotNull(lite.adviceReason(false, "enough memory", 300, false, false))
+        assertNotNull(lite.adviceReason(false, "enough memory", 2000, false, true))
+        assertNull(lite.adviceReason(false, "enough memory", 2000, false, false))
+        assertEquals(3L, com.titanejstudios.tuner.data.Timings.median(listOf(9, 1, 3)))
+        assertEquals(5L, com.titanejstudios.tuner.data.Timings.median(listOf(4, 6, 100, 1)))
+        assertEquals("1.5 s", com.titanejstudios.tuner.data.Timings.seconds(1_500))
     }
 }

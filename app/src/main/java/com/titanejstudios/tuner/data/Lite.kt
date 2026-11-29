@@ -27,14 +27,22 @@ object Lite {
 
     private const val PREFS = "lite"
 
+    /** Memory free in the whole TV when Flicker started (MB), and Android's own "low" flag then. */
+    @Volatile var freeAtStartMb: Long = 0L; private set
+    @Volatile private var lowAtStart = false
+    @Volatile private var prefs: android.content.SharedPreferences? = null
+
     fun init(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        this.prefs = prefs
         choice = prefs.getString("mode", "auto") ?: "auto"
         deviceName = runCatching { niceName(android.os.Build.MANUFACTURER.orEmpty(), android.os.Build.MODEL.orEmpty()) }.getOrDefault("This device")
         lowMemoryDevice = runCatching {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
             memoryGb = roundedGb(info.totalMem)
+            freeAtStartMb = info.availMem / 1_048_576
+            lowAtStart = info.lowMemory
             val weak = weakModel(deviceName)
             reason = if (weak) "this stick runs short of memory with Fire OS" else why(am.isLowRamDevice, am.memoryClass, info.totalMem)
             weak || isLowMemory(am.isLowRamDevice, am.memoryClass, info.totalMem)
@@ -44,8 +52,40 @@ object Lite {
 
     fun set(context: Context, mode: String) {
         choice = mode
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("mode", mode).apply()
+        // Written straight away: Flicker may restart itself next.
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("mode", mode).commit()
         on = decide(mode, lowMemoryDevice)
+    }
+
+    /** Android told Flicker the TV is low on memory: worth suggesting Lite mode next time. */
+    fun noteRanLow() {
+        prefs?.edit()?.putLong("ran_low_at", System.currentTimeMillis())?.apply()
+    }
+
+    /**
+     * Why this device should use Lite mode, if it should and it's off: checked when Flicker starts.
+     * Asked once; after "Not now", only asked again if the TV runs low on memory after that.
+     */
+    fun advice(): String? {
+        val p = prefs ?: return null
+        if (on) return null
+        val declined = p.getLong("declined_at", 0L)
+        val ranLow = p.getLong("ran_low_at", 0L)
+        val why = adviceReason(lowMemoryDevice, reason, freeAtStartMb, lowAtStart, ranLow > 0L) ?: return null
+        if (declined > 0L && ranLow <= declined) return null
+        return why
+    }
+
+    /** The plain-words reason to suggest Lite mode, or null if this TV seems fine. */
+    fun adviceReason(lowDevice: Boolean, deviceReason: String, freeMb: Long, lowFlag: Boolean, ranLow: Boolean): String? = when {
+        lowDevice -> "This TV is short of memory ($deviceReason)."
+        ranLow -> "This TV ran low on memory while Flicker was open."
+        lowFlag || (freeMb in 1 until 450) -> "This TV only had $freeMb MB of memory free when Flicker started."
+        else -> null
+    }
+
+    fun declineAdvice() {
+        prefs?.edit()?.putLong("declined_at", System.currentTimeMillis())?.apply()
     }
 
     /** Android's own low-RAM flag, a small per-app allowance, or under about 1.7 GB in the whole TV (2 GB TVs report a little less). */

@@ -1,5 +1,12 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.openYouTubeMenu
+import com.titanejstudios.tuner.closeYouTubeMenu
+import com.titanejstudios.tuner.sendYouTubeToTv
+import com.titanejstudios.tuner.toggleYouTubeLater
+import com.titanejstudios.tuner.openYouTubeChannel
+import com.titanejstudios.tuner.openYouTubePlaylist
+import com.titanejstudios.tuner.openYouTubeVideo
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.foundation.background
@@ -95,7 +102,11 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
         barToken++
     }
     // Plan B: YouTube's own embed page, loaded directly with Flicker named as the referrer.
-    var plainPage by remember(video.id) { mutableStateOf(false) }
+    // Also plan A on sticks that need smoother playback but whose web viewer is too old to add it
+    // to the usual player (the plain page gets it added as it loads).
+    var plainPage by remember(video.id) {
+        mutableStateOf(com.titanejstudios.tuner.integrations.YouTubeSmooth.needed && !com.titanejstudios.tuner.integrations.YouTubeSmooth.canAddToFrames)
+    }
     // Neither way worked: say why, and offer the YouTube app (only if you ask – it has its own sign-in).
     var failed by remember(video.id) { mutableStateOf<String?>(null) }
     val web = remember(video.id) { mutableStateOf<WebView?>(null) }
@@ -626,9 +637,18 @@ private fun PlainYouTubePage(
             isFocusableInTouchMode = false
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             keepScreenOn = true
-            webViewClient = android.webkit.WebViewClient()
+            val smooth = com.titanejstudios.tuner.integrations.YouTubeSmooth.scriptFor(quality)
+            // Older web viewers: the script goes into YouTube's page as Flicker fetches it.
+            val addOnLoad = smooth != null && !com.titanejstudios.tuner.integrations.YouTubeSmooth.forPlayer(this, quality)
+            webViewClient = object : android.webkit.WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView?, request: android.webkit.WebResourceRequest?): android.webkit.WebResourceResponse? {
+                    if (addOnLoad && request != null && request.isForMainFrame) {
+                        com.titanejstudios.tuner.integrations.YouTubeSmooth.intercept(request, smooth!!)?.let { return it }
+                    }
+                    return super.shouldInterceptRequest(view, request)
+                }
+            }
             webChromeClient = android.webkit.WebChromeClient()
-            com.titanejstudios.tuner.integrations.YouTubeSmooth.forPlayer(this, quality)
             loadUrl(
                 "https://www.youtube.com/embed/$id?autoplay=1&start=${startAt.toInt()}&controls=0&rel=0&iv_load_policy=3&cc_load_policy=${if (captions) 1 else 0}&playsinline=1&origin=$referrer",
                 mapOf("Referer" to "$referrer/"),

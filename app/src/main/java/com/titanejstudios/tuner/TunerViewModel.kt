@@ -229,6 +229,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     fun navigate(to: Screen) {
+        if (to == Screen.Guide && screen != Screen.Guide) com.titanejstudios.tuner.data.Timings.begin(com.titanejstudios.tuner.data.Timings.GUIDE)
         // Kids get their own small Settings page; everything else needs a grown-up.
         if (to == Screen.Settings) grownUpSettings = false
         if (activeProfile.kids && !grownUpSettings && to in grownUpScreens) {
@@ -809,71 +810,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     /** The hold-OK menu on a YouTube video. */
-    var ytMenu by mutableStateOf<com.titanejstudios.tuner.integrations.YouTube.Video?>(null); private set
-    var ytMenuRecommended by mutableStateOf(false); private set
-
-    fun openYouTubeMenu(v: com.titanejstudios.tuner.integrations.YouTube.Video, recommended: Boolean) {
-        ytMenuRecommended = recommended
-        ytMenu = v
-    }
-
-    fun closeYouTubeMenu() {
-        ytMenu = null
-    }
-
-    /** From the phone: play this YouTube video on the TV. */
-    fun sendYouTubeToTv(v: com.titanejstudios.tuner.integrations.YouTube.Video) {
-        watchOnTv(
-            JSONObject().put("kind", "youtube").put("id", v.id).put("title", v.title).put("channel", v.channel)
-                .put("thumb", v.thumb).put("cid", v.channelId).put("pos", youtube.resumeAt(v.id).toDouble())
-        )
-    }
-
-    fun toggleYouTubeLater(v: com.titanejstudios.tuner.integrations.YouTube.Video) {
-        val adding = !youtube.isLater(v.id)
-        youtube.toggleLater(v)
-        youtube.refreshLaterPage()
-        showNotice(if (adding) "Added to Watch later" else "Removed from Watch later")
-        link.tellOthers()
-        cloud.syncSoon()
-    }
-
-    /** A channel's page (newest videos, or most popular). Kids on "only channels I pick" stay on theirs. */
-    fun openYouTubeChannel(v: com.titanejstudios.tuner.integrations.YouTube.Video) {
-        val cid = v.channelId
-        if (youTubeApprovedOnly || cid == null) {
-            if (cid == null && !youTubeApprovedOnly) moreFromYouTubeChannel(v)
-            return
-        }
-        youtube.openChannel(cid, v.channel, activeProfile.kids)
-        if (screen == Screen.YouTubePlayer) back()
-        navigate(Screen.YouTubeList)
-    }
-
-    fun openYouTubePlaylist(p: com.titanejstudios.tuner.integrations.YouTube.Playlist) {
-        youtube.openPlaylist(p)
-        navigate(Screen.YouTubeList)
-    }
-
-    fun openYouTubeLater() {
-        youtube.openLater()
-        navigate(Screen.YouTubeList)
-    }
-
-    /** A video's own page: what it's about, more from its channel and videos like it. */
-    fun openYouTubeVideo(v: com.titanejstudios.tuner.integrations.YouTube.Video) {
-        if (!youTubeAllowed) return
-        youtube.openDetails(v, activeProfile.kids)
-        if (screen == Screen.YouTubePlayer) back()
-        navigate(Screen.YouTubeVideo)
-    }
-
-    /** A subscribed channel's picture picked: its videos, and its "new" dot goes. */
-    fun openYouTubeSubscription(c: com.titanejstudios.tuner.integrations.YouTube.Channel) {
-        youtube.markSeen(c.id)
-        youtube.openChannel(c.id, c.title, activeProfile.kids)
-        navigate(Screen.YouTubeList)
-    }
+    var ytMenu by mutableStateOf<com.titanejstudios.tuner.integrations.YouTube.Video?>(null); internal set
+    var ytMenuRecommended by mutableStateOf(false); internal set
 
     /** The real YouTube Kids app, if it's on this device (it keeps its own kids' profiles and parent settings). */
     val youTubeKidsPackage: String?
@@ -975,6 +913,38 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     /** Lite mode: "auto", "on" or "off" (data/Lite.kt). */
     var liteChoice by mutableStateOf(com.titanejstudios.tuner.data.Lite.choice); private set
+
+    /** "Turn on Lite mode?" – why, when this TV looks short of memory and Lite is off (checked at start). */
+    var liteAdvice by mutableStateOf(runCatching { com.titanejstudios.tuner.data.Lite.advice() }.getOrNull()); private set
+
+    /** Lite mode suggested at start: [yes] turns it on and restarts Flicker so it's fully in place. */
+    fun answerLiteAdvice(yes: Boolean) {
+        liteAdvice = null
+        if (!yes) {
+            com.titanejstudios.tuner.data.Lite.declineAdvice()
+            AppLog.info("Lite mode suggested – not now")
+            return
+        }
+        com.titanejstudios.tuner.data.Lite.set(app, "on")
+        liteChoice = "on"
+        AppLog.info("Lite mode turned on when suggested: " + com.titanejstudios.tuner.data.Lite.summary())
+        restartFlicker()
+    }
+
+    /** Closes and reopens Flicker (for settings read only at start). */
+    fun restartFlicker() {
+        runCatching { saveResume(syncHome = true) }
+        val intent = app.packageManager.getLaunchIntentForPackage(app.packageName)?.apply {
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        } ?: return
+        // Reopens a moment after this one has gone.
+        val pending = android.app.PendingIntent.getActivity(app, 7_301, intent, android.app.PendingIntent.FLAG_CANCEL_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+        (app.getSystemService(android.content.Context.ALARM_SERVICE) as android.app.AlarmManager)
+            .set(android.app.AlarmManager.RTC, System.currentTimeMillis() + 600, pending)
+        // Not a crash: Flicker closing itself on purpose.
+        com.titanejstudios.tuner.data.SafeMode.cleanStopNow()
+        Runtime.getRuntime().exit(0)
+    }
     val liteOn: Boolean get() = com.titanejstudios.tuner.data.Lite.decide(liteChoice, com.titanejstudios.tuner.data.Lite.lowMemoryDevice)
 
     fun cycleLite() {
@@ -1683,6 +1653,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         allChannels = list
         recomputeVisible()
         initialLoadDone = true
+        com.titanejstudios.tuner.data.Timings.sinceStart(com.titanejstudios.tuner.data.Timings.READY)
         handlePendingLink()
         handleStartup()
         publishFavouritesRow()
@@ -6400,7 +6371,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     /** Profiles were added, edited or deleted here: tell the other devices and houses. */
-    private fun profilesChanged() {
+    internal fun profilesChanged() {
         store.setSyncStamp(com.titanejstudios.tuner.integrations.LinkSync.PROFILES, System.currentTimeMillis())
         link.tellOthers()
         cloud.syncSoon()
@@ -6616,61 +6587,6 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
 
     // ---------------- One Plex account, many profiles ----------------
-
-    /**
-     * Whether [p]'s Plex watching goes to the Plex account. A profile with its own Plex Home user
-     * always does; otherwise the profile set to, or else the first grown-up profile. Everyone else
-     * keeps their place in Flicker, so the account only has its owner's history.
-     */
-    fun reportsToPlex(p: Profile = activeProfile): Boolean {
-        if (store.plexUserOf(p.id) != null) return true
-        return when (p.plexReports) {
-            1 -> true
-            0 -> false
-            else -> profiles.none { it.plexReports == 1 } && p.id == profiles.firstOrNull { !it.kids }?.id
-        }
-    }
-
-    /** "Your Plex account" (1), "Just in Flicker" (0) or automatic (-1) for a profile. */
-    fun setPlexReports(profileId: String, value: Int) {
-        profiles = profiles.map { if (it.id == profileId) it.copy(plexReports = value) else it }
-        store.profiles = profiles
-        profiles.firstOrNull { it.id == activeProfile.id }?.let { activeProfile = it }
-        profilesChanged()
-    }
-
-    /** [e] as this profile has it: its own place and watched tick when it keeps them in Flicker. */
-    fun mine(e: Plex.Entry): Plex.Entry {
-        if (reportsToPlex()) return e
-        if (e.isShow) return e.withProgress(0L, false, viewedLeaves = 0)
-        val m = plexPrivate[e.ratingKey]
-        return e.withProgress(m?.takeIf { !it.watched }?.positionMs ?: 0L, m?.watched == true)
-    }
-
-    private fun savePlexPrivate(item: Plex.Item, positionMs: Long, durationMs: Long, tellOthers: Boolean) {
-        val m = com.titanejstudios.tuner.data.PlexPrivate.mark(
-            item.ratingKey, positionMs, durationMs, item.title, item.subtitle, item.image, item.server.machineId,
-        ) ?: return
-        plexPrivate = plexPrivate + (item.ratingKey to m)
-        store.setPlexPrivate(activeProfile.id, com.titanejstudios.tuner.data.PlexPrivate.toJson(plexPrivate).toString())
-        if (tellOthers) {
-            link.tellOthers()
-            cloud.syncSoon()
-        }
-    }
-
-    private fun setPlexPrivateWatched(e: Plex.Entry, watched: Boolean) {
-        val m = com.titanejstudios.tuner.data.PlexPrivate.Mark(
-            e.ratingKey, 0L, e.durationMs, System.currentTimeMillis(), watched,
-            if (e.type == "episode") (e.showName ?: e.title) else e.title,
-            if (e.type == "episode") "S${e.season} E${e.episode} · ${e.title}" else e.year, e.image, e.server.machineId,
-        )
-        plexPrivate = plexPrivate + (e.ratingKey to m)
-        store.setPlexPrivate(activeProfile.id, com.titanejstudios.tuner.data.PlexPrivate.toJson(plexPrivate).toString())
-        showNotice((if (watched) "✓ Marked watched" else "Marked unwatched") + " for ${activeProfile.name}")
-        link.tellOthers()
-        cloud.syncSoon()
-    }
 
     val myResume: Map<String, ResumeEntry>
         get() = if (!ownContinue) resume else started.let { s -> resume.filter { (id, e) -> "v:$id" in s || (e.seriesId != null && "s:${e.seriesId}" in s) } }
