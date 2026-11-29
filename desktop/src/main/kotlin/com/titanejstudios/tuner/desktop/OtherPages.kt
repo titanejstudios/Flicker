@@ -201,69 +201,6 @@ fun PlexPage(app: AppState) {
 
 // ---------------- YouTube ----------------
 
-/**
- * YouTube: what your profile's subscriptions have posted, and search (with the YouTube sign-in
- * from your TV, or the built-in key). Videos open in your browser – YouTube doesn't allow
- * playing them inside other apps on a PC.
- */
-@Composable
-fun YouTubePage(app: AppState) {
-    val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf("") }
-    var videos by remember { mutableStateOf<List<YouTube.Video>?>(null) }
-    var heading by remember { mutableStateOf("From your subscriptions") }
-    var problem by remember { mutableStateOf<String?>(null) }
-    val token = app.config.youtubeTokens[app.profile?.name?.lowercase()?.trim()]
-    val key = Keys.YOUTUBE_KEY.ifBlank { null }
-
-    suspend fun access(): String? = token?.let { t -> withContext(Dispatchers.IO) { runCatching { app.sync.drive.refresh(t).access }.getOrNull() } }
-
-    LaunchedEffect(token, app.profileId) {
-        val a = access()
-        if (a == null) {
-            videos = emptyList()
-            return@LaunchedEffect
-        }
-        videos = withContext(Dispatchers.IO) { runCatching { YouTube.subscriptionsFeed(a).second }.onFailure { problem = it.message }.getOrDefault(emptyList()) }
-    }
-    fun search() {
-        val q = query.trim()
-        if (q.isEmpty()) return
-        heading = "Results for \"$q\""
-        videos = null
-        scope.launch {
-            val a = if (key == null) access() else null
-            videos = withContext(Dispatchers.IO) {
-                runCatching { YouTube.withoutShorts(YouTube.search(q, key, a), key, a) }.onFailure { problem = it.message }.getOrDefault(emptyList())
-            }
-        }
-    }
-    Column(Modifier.fillMaxSize().padding(24.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("YouTube", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-            Spacer(Modifier.width(20.dp))
-            OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Search YouTube") }, modifier = Modifier.width(420.dp))
-            Spacer(Modifier.width(10.dp))
-            Pill("Search", selected = true) { search() }
-        }
-        if (token == null && key == null) {
-            Text(
-                "Sign in to YouTube in Flicker on your TV (on this profile) – after the next sync, your subscriptions and search show here.",
-                color = Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp),
-            )
-        }
-        problem?.let { Text(it, color = Gold, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
-        SectionTitle(heading)
-        val list = videos
-        if (list == null) Text("Loading…", color = Soft, fontSize = 15.sp)
-        else LazyVerticalGrid(GridCells.Adaptive(260.dp), contentPadding = PaddingValues(bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(list, key = { it.id }) { v ->
-                WideTile(v.title, v.thumb, v.channel, width = 260.dp) { openInBrowser("https://www.youtube.com/watch?v=${v.id}") }
-            }
-        }
-    }
-}
-
 // ---------------- Settings ----------------
 
 @Composable
@@ -273,10 +210,24 @@ fun SettingsPage(app: AppState) {
     var managing by remember { mutableStateOf(false) }
     var addingProfile by remember { mutableStateOf(false) }
     var logVersion by remember { mutableStateOf(0) }
+    var query by remember { mutableStateOf("") }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Text("Settings", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold) }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Settings", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+                Spacer(Modifier.width(24.dp))
+                // Search: shows only the sections whose name or contents match.
+                OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Search settings") }, modifier = Modifier.width(360.dp))
+                if (query.isNotBlank()) {
+                    Spacer(Modifier.width(8.dp))
+                    Pill("✕") { query = "" }
+                }
+            }
+        }
+        if (query.isBlank()) item { PcQuickSettings(app) }
+        with(PcSettingsScope(this, query)) {
 
-        item { SectionTitle("Sync with your TV") }
+        section("Sync with your TV")
         item {
             Card {
                 val code = app.signInCode
@@ -322,7 +273,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Playlists") }
+        section("Playlists")
         item {
             Card {
                 val version = app.listsVersion
@@ -349,7 +300,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Channels") }
+        section("Channels")
         item {
             Card {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -379,7 +330,7 @@ fun SettingsPage(app: AppState) {
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Pill("☰ Manage groups and channels", selected = true) { managing = true }
-                    Pill(app.checking ?: "🩺 Check my channels") { app.checkChannels() }
+                    Pill(app.checking?.let { "■ Stop · $it" } ?: "🩺 Check my channels") { if (app.checking != null) app.stopChecking() else app.checkChannels() }
                     val mv = app.manageVersion
                     Pill(if (app.config.hideOffline) "✓ Hide channels that don't answer" else "Hide channels that don't answer") { app.setHideOffline(!app.config.hideOffline) }
                     if (app.config.offline.isNotEmpty()) Pill("Clear the list (${app.config.offline.size})") { app.clearOffline() }
@@ -393,7 +344,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("This PC") }
+        section("This PC")
         item {
             Card {
                 val v = app.listsVersion
@@ -490,7 +441,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Plex") }
+        section("Plex")
         item {
             Card {
                 if (app.plexLinked) {
@@ -502,7 +453,7 @@ fun SettingsPage(app: AppState) {
         }
 
         if (app.config.profiles.isNotEmpty()) {
-            item { SectionTitle("Profiles") }
+            section("Profiles")
             item {
                 Card {
                     Text("From your TV – changes here go back to it. Kids' profiles see only their channels.", color = Soft, fontSize = 13.sp)
@@ -531,7 +482,7 @@ fun SettingsPage(app: AppState) {
         }
 
         if (!app.kids) {
-            item { SectionTitle("Home") }
+            section("Home")
             item {
                 Card {
                     val v = app.listsVersion
@@ -554,7 +505,7 @@ fun SettingsPage(app: AppState) {
         }
 
         if (app.traktAvailable && !app.kids) {
-            item { SectionTitle("Trakt") }
+            section("Trakt")
             item {
                 Card {
                     val code = app.traktCode
@@ -581,7 +532,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Reminders") }
+        section("Reminders")
         item {
             Card {
                 val v = app.listsVersion
@@ -595,7 +546,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Backup") }
+        section("Backup")
         item {
             Card {
                 Text("Save all of Flicker's settings to a file (playlists, profiles, lists, groups, recordings list), or put them back.", color = Soft, fontSize = 13.sp)
@@ -606,7 +557,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Problem log") }
+        section("Problem log")
         item {
             Card {
                 val lines = remember(logVersion) {
@@ -630,7 +581,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Phone remote and Watch on…") }
+        section("Phone remote and Watch on…")
         item {
             Card {
                 Text(
@@ -647,7 +598,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Updates") }
+        section("Updates")
         item {
             Card {
                 Text("Flicker for Windows ${Keys.VERSION}", color = Color.White, fontSize = 15.sp)
@@ -657,7 +608,7 @@ fun SettingsPage(app: AppState) {
             }
         }
 
-        item { SectionTitle("Keys") }
+        section("Keys")
         item {
             Card {
                 Text(
@@ -667,7 +618,7 @@ fun SettingsPage(app: AppState) {
                 )
             }
         }
-        item { SectionTitle("Subtitles online") }
+        section("Subtitles online")
         item {
             Card {
                 var key by remember { mutableStateOf(app.config.openSubtitlesKey ?: "") }
@@ -679,6 +630,7 @@ fun SettingsPage(app: AppState) {
                 }
             }
         }
+        } // settings search
     }
     editing?.let { p -> ProfileEditor(app, p) { editing = null } }
     if (managing) ManageChannels(app) { managing = false }
@@ -688,6 +640,78 @@ fun SettingsPage(app: AppState) {
         app.config.save()
         adding = false
         app.reload()
+    }
+}
+
+/**
+ * The settings people change most, at the top of Settings on this PC.
+ */
+@Composable
+private fun PcQuickSettings(app: AppState) {
+    Card {
+        Text("⭐ Quick settings", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
+            Pill("⬆ Check for an update (${Keys.VERSION})") { app.checkForUpdate(manual = true) }
+            Pill("↻ Reload channels and guide") { app.reload() }
+            Pill(app.checking?.let { "■ Stop · $it" } ?: "🩺 Check which channels are offline") { if (app.checking != null) app.stopChecking() else app.checkChannels() }
+            Pill("↻ Sync with the TV now") { app.syncSoon(0) }
+            Pill("🪶 Lite mode: " + PcLite.label(app.config.lite)) { app.cycleLite() }
+        }
+        Text("Speed on this PC: " + PcSpeed.summary(), color = Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+        app.profile?.let { p ->
+            Text(
+                "Plex history for ${p.name}: " + (if (app.reportsToPlex(p)) "goes to your Plex account" else "kept in Flicker, just for ${p.name}") + " (set on the TV in Settings › Profiles)",
+                color = Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+/** Settings search: only the sections whose name (or what's in them) matches what you type. */
+class PcSettingsScope(private val inner: androidx.compose.foundation.lazy.LazyListScope, private val query: String) :
+    androidx.compose.foundation.lazy.LazyListScope by inner {
+    private var current = ""
+    private val q = query.trim().lowercase()
+    private val visible: Boolean get() = q.isEmpty() || (current + " " + (KEYWORDS[current] ?: "")).lowercase().contains(q)
+
+    fun section(title: String) {
+        current = title
+        if (visible) inner.item(key = "section|$title") { SectionTitle(title) }
+    }
+
+    override fun item(key: Any?, contentType: Any?, content: @Composable androidx.compose.foundation.lazy.LazyItemScope.() -> Unit) {
+        if (visible) inner.item(key, contentType, content)
+    }
+
+    override fun items(
+        count: Int,
+        key: ((index: Int) -> Any)?,
+        contentType: (index: Int) -> Any?,
+        itemContent: @Composable androidx.compose.foundation.lazy.LazyItemScope.(index: Int) -> Unit,
+    ) {
+        if (visible) inner.items(count, key, contentType, itemContent)
+    }
+
+    companion object {
+        /** What's in each section, for search. */
+        val KEYWORDS = mapOf(
+            "Sync with your TV" to "google sign in account sync playlists profiles favourites",
+            "Playlists" to "m3u xtream add playlist provider reload guide epg",
+            "Channels" to "offline check hide channels groups numbers health",
+            "This PC" to "audio subtitles language text size theme tray start windows lite deinterlace night mode volume lip sync speed",
+            "Plex" to "plex server sign in films",
+            "Profiles" to "kids profile pin parental limit bedtime",
+            "Home" to "home rows",
+            "Trakt" to "trakt scrobble",
+            "Reminders" to "reminders notifications",
+            "Backup" to "backup restore export",
+            "Problem log" to "log problems crash help",
+            "Phone remote and Watch on…" to "phone remote watch on tv link",
+            "Updates" to "update version install",
+            "Keys" to "keys api youtube tmdb",
+            "Subtitles online" to "subtitles opensubtitles",
+        )
     }
 }
 

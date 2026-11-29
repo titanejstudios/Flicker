@@ -13,6 +13,8 @@ class PcProfile(
     val limitMinutes: Int = 0, val bedtime: Int = -1,
     /** The TV's avatar colour (-1 = automatic) and picture (an emoji, or empty for the first letter). */
     val colour: Int = -1, val icon: String = "",
+    /** Plex history: 1 your Plex account, 0 kept in Flicker, -1 automatic (set on the TV). */
+    val plexReports: Int = -1,
 )
 
 /** A film or episode saved to the PC to watch without the internet. */
@@ -158,6 +160,38 @@ class Config {
     var offline: Set<String> get() = moreSet("offline"); set(v) { more.put("offline", JSONArray(v.toList())) }
     var hideOffline: Boolean get() = more.optBoolean("hideOffline"); set(v) { more.put("hideOffline", v) }
     var offlineCheckedAt: Long get() = more.optLong("offlineAt"); set(v) { more.put("offlineAt", v) }
+    /** When the offline list last changed (here or on another device in the house): the newest wins. */
+    /** YouTube: when each profile last looked at each channel ("profile|channelId"), and when this started. */
+    var youtubeSeen: Map<String, Long>
+        get() = more.optJSONObject("ytSeen")?.let { o -> o.keys().asSequence().associateWith { o.optLong(it) } } ?: emptyMap()
+        set(v) { more.put("ytSeen", JSONObject(v as Map<*, *>)) }
+    var youtubeSeenBase: Long get() = more.optLong("ytSeenBase"); set(v) { more.put("ytSeenBase", v) }
+
+    /** Lite mode: "auto", "on" or "off"; and whether it's been suggested. */
+    var lite: String get() = more.optString("lite").ifBlank { "auto" }; set(v) { more.put("lite", v) }
+    var liteAsked: Boolean get() = more.optBoolean("liteAsked"); set(v) { more.put("liteAsked", v) }
+
+    /** The last few timings of [kind] (see PcSpeed). */
+    fun speedOf(kind: String): List<Long> = more.optJSONObject("speed")?.optJSONArray(kind)?.let { a -> (0 until a.length()).map { a.optLong(it) } } ?: emptyList()
+    fun setSpeedOf(kind: String, list: List<Long>) {
+        val o = more.optJSONObject("speed") ?: JSONObject()
+        o.put(kind, org.json.JSONArray(list))
+        more.put("speed", o)
+    }
+
+    /** The house this PC belongs to (the TV's name for it). */
+    var house: String get() = more.optString("house").ifBlank { "Home" }; set(v) { more.put("house", v) }
+    var offlineChangedAt: Long get() = more.optLong("offlineChangedAt"); set(v) { more.put("offlineChangedAt", v) }
+
+    /** Plex progress kept in Flicker for profiles that don't report to the Plex account, by profile name. */
+    fun plexPrivate(profileName: String): Map<String, com.titanejstudios.tuner.data.PlexPrivate.Mark> =
+        com.titanejstudios.tuner.data.PlexPrivate.parse(more.optJSONObject("plexPrivate")?.optJSONObject(profileName.lowercase().trim())?.toString())
+    fun setPlexPrivate(profileName: String, marks: Map<String, com.titanejstudios.tuner.data.PlexPrivate.Mark>) {
+        val all = more.optJSONObject("plexPrivate") ?: JSONObject()
+        all.put(profileName.lowercase().trim(), com.titanejstudios.tuner.data.PlexPrivate.toJson(marks))
+        more.put("plexPrivate", all)
+    }
+    val plexPrivateAll: JSONObject get() = more.optJSONObject("plexPrivate") ?: JSONObject()
 
     // Picture and sound.
     var nightMode: Boolean get() = more.optBoolean("nightMode"); set(v) { more.put("nightMode", v) }
@@ -301,6 +335,7 @@ class Config {
         PcProfile(
             id, o.optString("name"), o.optBoolean("kids"), groups?.let { g -> (0 until g.length()).map { g.getString(it) }.toSet() } ?: emptySet(),
             o.optInt("limit"), o.optInt("bedtime", -1), o.optInt("colour", -1), o.optString("icon"),
+            o.optInt("plex_rep", -1),
         )
     }
 

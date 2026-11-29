@@ -243,7 +243,11 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
 
     var checking by mutableStateOf<String?>(null)
 
-    /** Tries each channel (favourites first, then [group] or all) and notes the ones that don't answer. */
+    /**
+     * Tries each channel (favourites first, then [group] or all) and notes the ones that don't answer.
+     * One at a time: most providers allow only one or two connections, and trying several at once
+     * gets them refused – marking working channels offline. Waits while something's playing here.
+     */
     fun checkChannels(group: String? = null) {
         if (checking != null) return
         val favs = favourites
@@ -251,27 +255,32 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         if (list.isEmpty()) return
         checking = "Checking 0 of ${list.size}…"
         scope.launch {
-            val dead = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-            val done = java.util.concurrent.atomic.AtomicInteger()
-            withContext(Dispatchers.IO) {
-                list.chunked(8).forEach { batch ->
-                    batch.map { c ->
-                        launch {
-                            if (!answers(c.url)) dead += c.id
-                            val n = done.incrementAndGet()
-                            if (n % 8 == 0) scope.launch { checking = "Checking $n of ${list.size}…" }
-                        }
-                    }.forEach { it.join() }
+            val dead = HashSet<String>()
+            var done = 0
+            for (c in list) {
+                if (checking == null) break
+                // Something playing on this PC: wait (it would be competing for the connection).
+                while ((playingChannel != null || watching != null) && checking != null) {
+                    checking = "Paused while you watch · $done of ${list.size}"
+                    delay(2_000)
                 }
+                if (!withContext(Dispatchers.IO) { answers(c.url) }) dead += c.id
+                done++
+                checking = "Checking $done of ${list.size} · ${dead.size} offline"
             }
-            val checkedIds = list.map { it.id }.toSet()
+            val checkedIds = list.take(done).map { it.id }.toSet()
             config.offline = (config.offline - checkedIds) + dead
             config.offlineCheckedAt = System.currentTimeMillis()
+            config.offlineChangedAt = System.currentTimeMillis()
             manageVersion++
-            changed(sync = false)
+            changed(sync = true)
             checking = null
-            say(if (dead.isEmpty()) "All ${list.size} channels answered ✓" else "${dead.size} of ${list.size} channels didn't answer")
+            say(if (dead.isEmpty()) "All $done channels answered ✓" else "${dead.size} of $done channels didn't answer")
         }
+    }
+
+    fun stopChecking() {
+        checking = null
     }
 
     private fun answers(url: String): Boolean = runCatching {
@@ -292,7 +301,10 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
 
     fun setHideOffline(on: Boolean) = managed { config.hideOffline = on }
 
-    fun clearOffline() = managed { config.offline = emptySet() }
+    fun clearOffline() = managed {
+        config.offline = emptySet()
+        config.offlineChangedAt = System.currentTimeMillis()
+    }
 
     /** Recently watched channels, newest first. */
     val recentChannels: List<Channel>
@@ -459,6 +471,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         playingChannel = c
         catchupOf = null
         page = Page.Live
+        PcSpeed.begin(PcSpeed.ZAP)
         player.play(c.url)
         player.setVolume(config.volume)
         pickLanguages()
@@ -541,9 +554,59 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         )
     }
 
+    // ---------------- One Plex account, many profiles ----------------
+
+    /**
+     * Whether this PC's profile tells Plex what it watched (like the TV): the one set to, or else the
+     * first grown-up profile. Everyone else's Plex progress stays in Flicker (synced with the TV).
+     * No profile chosen on this PC: it reports.
+     */
+    fun reportsToPlex(p: PcProfile? = profile): Boolean {
+        if (p == null) return true
+        return when (p.plexReports) {
+            1 -> true
+            0 -> false
+            else -> config.profiles.none { it.plexReports == 1 } && p.id == config.profiles.firstOrNull { !it.kids }?.id
+        }
+    }
+
+    /** Continue on Plex: Plex's own list for the owner, this profile's own for everyone else. */
+    val myPlexDeck: List<Plex.Item>
+        get() {
+            val p = profile
+            if (reportsToPlex(p) || p == null) return plexDeck
+            val servers = plexDeck.map { it.server }.distinctBy { it.machineId }
+            return config.plexPrivate(p.name).values.filter { !it.watched && it.positionMs > 0 }.sortedByDescending { it.at }.take(20).mapNotNull { m ->
+                val srv = servers.firstOrNull { it.machineId == m.server } ?: plexPlayingServer?.takeIf { it.machineId == m.server } ?: return@mapNotNull null
+                Plex.Item(m.ratingKey, m.title, m.subtitle, m.image, null, m.positionMs, m.durationMs, srv)
+            }
+        }
+
+    /** Tells Plex (the owner) or this profile's own record (everyone else) where you got to. */
+    private fun savePlexProgress(w: Watching, stopped: Boolean) {
+        val server = plexPlayingServer ?: return
+        val key = w.id.removePrefix("plex:")
+        val pos = player.positionMs
+        val dur = player.durationMs
+        if (dur <= 0L) return
+        if (reportsToPlex()) {
+            val item = Plex.Item(key, w.title, w.subtitle, w.poster, w.url, pos, dur, server)
+            scope.launch(Dispatchers.IO) { runCatching { plex.timeline(item, if (stopped) "stopped" else "playing", pos, dur) } }
+            return
+        }
+        val p = profile ?: return
+        val m = com.titanejstudios.tuner.data.PlexPrivate.mark(key, pos, dur, w.title, w.subtitle, w.poster, server.machineId) ?: return
+        config.setPlexPrivate(p.name, config.plexPrivate(p.name) + (key to m))
+        changed(stopped)
+    }
+
     /** Saves where you got to (every few seconds while playing, and when you stop). */
     fun saveProgress(sync: Boolean = false) {
         val w = watching ?: return
+        if (w.id.startsWith("plex:")) {
+            savePlexProgress(w, stopped = sync)
+            return
+        }
         if (!w.resumable) return
         val pos = player.positionMs
         val dur = player.durationMs
@@ -1243,6 +1306,40 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     /** The video's in its own window (mini player or the other screen). */
     val videoElsewhere: Boolean get() = mini || secondScreen != null
 
+    // ---------------- Lite mode (older PCs short of memory) ----------------
+
+    /** "Turn on Lite mode?" – shown once at start on a PC short of memory where Lite is off. */
+    var liteSuggest by mutableStateOf(false)
+
+    fun cycleLite() {
+        config.lite = when (config.lite) {
+            "auto" -> "on"
+            "on" -> "off"
+            else -> "auto"
+        }
+        ImageCache.limit = if (PcLite.on(config.lite)) 120 else 400
+        config.save()
+        say("Lite mode: " + PcLite.label(config.lite))
+    }
+
+    fun answerLite(yes: Boolean) {
+        liteSuggest = false
+        if (yes) {
+            config.lite = "on"
+            ImageCache.limit = 120
+        }
+        config.save()
+    }
+
+    /** At start: on a PC short of memory, say Lite mode is on – or suggest it, if it was switched off. */
+    fun checkLite() {
+        if (!PcLite.lowMemory() || config.liteAsked) return
+        config.liteAsked = true
+        config.save()
+        if (config.lite == "off") liteSuggest = true
+        else if (config.lite == "auto") say("Lite mode is on – this PC has ${"%.0f".format(PcLite.memoryGb)} GB of memory (Settings › Quick settings to change)")
+    }
+
     // ---------------- Hover preview (Live TV, when nothing's playing) ----------------
 
     var previewing by mutableStateOf<Channel?>(null)
@@ -1250,7 +1347,8 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
 
     fun hoverChannel(c: Channel?) {
         previewJob?.cancel()
-        if (c == null || playingChannel != null || watching != null) return
+        // Lite mode: no moving preview (it plays a second stream).
+        if (c == null || playingChannel != null || watching != null || PcLite.on(config.lite)) return
         previewJob = scope.launch {
             delay(1_200)
             if (playingChannel != null || watching != null) return@launch
@@ -2658,7 +2756,13 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
             playingChannel = null
             watching = Watching("plex:$ratingKey", title, subtitle, image, url, null, resumable = false)
             plexPlayingServer = server
-            player.play(url, if (fromStart) 0L else offsetMs)
+            // Profiles that keep their own Plex progress start from their own place.
+            val start = when {
+                fromStart -> 0L
+                reportsToPlex() -> offsetMs
+                else -> profile?.let { p -> config.plexPrivate(p.name)[ratingKey]?.takeIf { !it.watched }?.positionMs } ?: 0L
+            }
+            player.play(url, start)
             player.setVolume(config.volume)
         }
     }

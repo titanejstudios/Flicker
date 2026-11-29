@@ -203,6 +203,31 @@ jobs:
           done
           exit 1
 
+      # Opens the built app on this Windows machine and checks it starts, shows its window
+      # (it logs "Speed (typical)" after the first frame) and is still running a minute later.
+      - name: Open the Windows app and check it starts
+        shell: pwsh
+        run: |
+          gradle --no-daemon -p desktop createDistributable
+          $exe = Get-ChildItem -Recurse desktop/build/compose/binaries -Filter Flicker.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { Get-ChildItem -Recurse desktop/build/compose/binaries -Depth 4 | Select-Object -First 40 FullName; throw "No Flicker.exe was built" }
+          Write-Host "Opening $($exe.FullName)"
+          $log = Join-Path $env:USERPROFILE ".tuner\flicker.log"
+          if (Test-Path $log) { Remove-Item $log }
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          $shown = $false
+          for ($i = 0; $i -lt 30 -and -not $p.HasExited; $i++) {
+            Start-Sleep -Seconds 2
+            if ((Test-Path $log) -and (Select-String -Path $log -Pattern "Speed \(typical\)" -Quiet)) { $shown = $true; break }
+          }
+          Start-Sleep -Seconds 20
+          if (Test-Path $log) { Get-Content $log -Tail 40 }
+          if ($p.HasExited) { throw "Flicker closed by itself (exit code $($p.ExitCode))" }
+          Stop-Process -Id $p.Id -Force
+          if (-not $shown) { throw "Flicker didn't show its window within a minute" }
+          if (Select-String -Path $log -Pattern "CRASH|Exception in thread" -Quiet) { throw "Something went wrong while it was open (see the log above)" }
+          Write-Host "Flicker opened and kept running ✓"
+
       - name: Keep the installer (download from this run's Artifacts)
         uses: actions/upload-artifact@v5
         with:

@@ -238,8 +238,9 @@ fun HomePage(app: AppState) {
                         }
                 }
                 "plexdeck" -> {
-                        if (app.plexDeck.isNotEmpty() && !app.kids) row(app, "Continue on Plex") {
-                            items(app.plexDeck, key = { it.ratingKey }) { p ->
+                        val deck = app.myPlexDeck
+                        if (deck.isNotEmpty() && !app.kids) row(app, "Continue on Plex") {
+                            items(deck, key = { it.ratingKey }) { p ->
                                 WideTile(p.title, p.image, p.subtitle, progress = if (p.durationMs > 0) p.viewOffsetMs.toFloat() / p.durationMs else null, width = 260.dp) {
                                     app.playPlex(p.ratingKey, p.title, p.subtitle, p.image, p.playUrl, p.server, p.viewOffsetMs)
                                 }
