@@ -730,6 +730,10 @@ fun PlayerScreen(vm: TunerViewModel) {
                         MenuItem("📐 Picture size", vm.pictureModeLabel) { vm.cyclePictureMode(); overlay = Overlay.PictureSound },
                         MenuItem("👄 Sound timing (lip sync)", vm.lipSyncLabel()) { overlay = Overlay.LipSync },
                         MenuItem("ℹ Stream info", if (showStats) "On" else "Off") { showStats = !showStats },
+                        MenuItem("⚡ Test my connection", "is it fast enough for this channel?") {
+                            overlay = Overlay.None
+                            vm.speedTestOpen = true
+                        },
                     ),
                     onDismiss = { overlay = Overlay.None },
                 )

@@ -1308,6 +1308,9 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
 
     // ---------------- Lite mode (older PCs short of memory) ----------------
 
+    /** The speed test is open. */
+    var speedTestOpen by mutableStateOf(false)
+
     /** "Turn on Lite mode?" – shown once at start on a PC short of memory where Lite is off. */
     var liteSuggest by mutableStateOf(false)
 

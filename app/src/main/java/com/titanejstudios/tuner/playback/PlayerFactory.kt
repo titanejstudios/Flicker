@@ -86,12 +86,15 @@ object PlayerFactory {
             // A server that doesn't answer within 7 seconds is treated as down (backups get tried sooner).
             .setConnectTimeoutMs(7_000)
             .setReadTimeoutMs(20_000)
+        // Smoother start (Settings): wait for 4 s of video before playing and 6 s after a drop-out,
+        // rather than 1 s and 2.5 s – slower channel changes, less stopping and starting.
+        val smooth = store.smoothStart && !multiView
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 if (multiView) 6_000 else 15_000,
                 if (multiView) 20_000 else if (longPause) 5 * 60_000 else 50_000,
-                1_000,
-                if (multiView) 2_000 else 2_500,
+                if (smooth) 4_000 else 1_000,
+                if (multiView) 2_000 else if (smooth) 6_000 else 2_500,
             )
             .setTargetBufferBytes(bufferBytes)
             .setPrioritizeTimeOverSizeThresholds(false)

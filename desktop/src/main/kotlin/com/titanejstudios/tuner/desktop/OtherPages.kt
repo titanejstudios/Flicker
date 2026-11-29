@@ -657,6 +657,7 @@ private fun PcQuickSettings(app: AppState) {
             Pill(app.checking?.let { "■ Stop · $it" } ?: "🩺 Check which channels are offline") { if (app.checking != null) app.stopChecking() else app.checkChannels() }
             Pill("↻ Sync with the TV now") { app.syncSoon(0) }
             Pill("🪶 Lite mode: " + PcLite.label(app.config.lite)) { app.cycleLite() }
+            Pill("⚡ Speed test") { app.speedTestOpen = true }
         }
         Text("Speed on this PC: " + PcSpeed.summary(), color = Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
         app.profile?.let { p ->
