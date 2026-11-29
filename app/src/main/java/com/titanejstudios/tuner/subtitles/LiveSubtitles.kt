@@ -101,21 +101,35 @@ object LiveSubtitles {
     val supported: Boolean get() = status !is Status.NotAvailable
     val ready: Boolean get() = status == Status.Ready
 
-    /** Whether live subtitles can run here, and why not. 64-bit, 4+ cores and 2 GB or more. */
+    /**
+     * Whether live subtitles can run here, and why not: 2 GB or more and 4+ cores. 64-bit or 32-bit
+     * both work – many Google TV boxes have a 64-bit processor but run apps as 32-bit, and the
+     * speech engine comes in both (the one matching how Flicker runs is downloaded).
+     */
     private fun checkDevice(context: Context): Pair<Boolean, String> {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
-        abi = android.os.Build.SUPPORTED_64_BIT_ABIS.firstOrNull { it == "arm64-v8a" || it == "x86_64" }
-        val is64 = android.os.Process.is64Bit() && abi != null
-        val reason = whyNot(is64, Lite.lowMemoryDevice, info.totalMem, Runtime.getRuntime().availableProcessors())
+        abi = engineAbi(android.os.Process.is64Bit(), android.os.Build.SUPPORTED_64_BIT_ABIS.toList(), android.os.Build.SUPPORTED_32_BIT_ABIS.toList())
+        val cores = Runtime.getRuntime().availableProcessors()
+        val reason = whyNot(abi != null, Lite.lowMemoryDevice, info.totalMem, cores)
+        com.titanejstudios.tuner.data.AppLog.info(
+            "Live subtitles: " + (reason?.let { "not available – $it" } ?: "available") +
+                " (Flicker runs as ${if (android.os.Process.is64Bit()) "64" else "32"}-bit, ${abi ?: "no supported engine"}, " +
+                "${info.totalMem / 1_048_576} MB memory, $cores cores)",
+        )
         return (reason == null) to (reason ?: "")
     }
 
+    /** The speech engine to download: the kind matching how Flicker's running (64 or 32-bit), or null. */
+    fun engineAbi(running64: Boolean, abis64: List<String>, abis32: List<String>): String? =
+        if (running64) abis64.firstOrNull { it == "arm64-v8a" || it == "x86_64" }
+        else abis32.firstOrNull { it == "armeabi-v7a" || it == "x86" }
+
     /** null = fine; otherwise the reason, in plain words. */
-    fun whyNot(is64Bit: Boolean, lowMemory: Boolean, totalBytes: Long, cores: Int): String? = when {
-        !is64Bit -> "it needs a newer, faster TV box"
-        lowMemory || (totalBytes in 1 until 1_700_000_000L) -> "it needs at least 2 GB of memory"
-        cores in 1..3 -> "it needs a faster processor"
+    fun whyNot(engineFound: Boolean, lowMemory: Boolean, totalBytes: Long, cores: Int): String? = when {
+        !engineFound -> "this box's processor type isn't supported by the speech engine"
+        lowMemory || (totalBytes in 1 until 1_700_000_000L) -> "this box has less than 2 GB of memory"
+        cores in 1..3 -> "this box's processor only has ${cores} core${if (cores == 1) "" else "s"} (it needs 4)"
         else -> null
     }
 

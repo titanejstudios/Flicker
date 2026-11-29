@@ -113,6 +113,11 @@ class RicherTest {
         assertNotNull(l.whyNot(false, true, 1_500_000_000L, 4))
         // Google TV Streamer: 64-bit, 4 GB, 4 cores.
         assertNull(l.whyNot(true, false, 4_000_000_000L, 4))
+        // Chromecast with Google TV style: 64-bit processor, apps run as 32-bit, 2 GB, 4 cores – fine now.
+        assertEquals("armeabi-v7a", l.engineAbi(false, listOf("arm64-v8a"), listOf("armeabi-v7a", "armeabi")))
+        assertEquals("arm64-v8a", l.engineAbi(true, listOf("arm64-v8a"), listOf("armeabi-v7a")))
+        assertNull(l.engineAbi(false, emptyList(), listOf("armeabi")))
+        assertNull(l.whyNot(true, false, 1_900_000_000L, 4))
         assertNotNull(l.whyNot(true, false, 1_500_000_000L, 8))
         assertNotNull(l.whyNot(true, false, 4_000_000_000L, 2))
     }
