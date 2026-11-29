@@ -79,6 +79,8 @@ fun main(args: Array<String>) {
             )
         }
     }
+    // Crash reports (sentry.io): started after Flicker's own handler, which it passes crashes on to.
+    PcCrashReports.init()
     // Menus open as their own little windows, so they show over the video.
     System.setProperty("compose.layers.type", "WINDOW")
     try {
@@ -98,6 +100,7 @@ private fun runApp() = application {
         androidx.compose.ui.window.LocalWindowExceptionHandlerFactory provides androidx.compose.ui.window.WindowExceptionHandlerFactory { _ ->
             androidx.compose.ui.window.WindowExceptionHandler { e ->
                 com.titanejstudios.tuner.data.AppLog.warn("Problem in the window", e)
+                PcCrashReports.reportProblem(e)
                 val root = generateSequence(e) { it.cause }.last()
                 problemNow.value = root.javaClass.simpleName + (root.message?.let { ": " + it.take(160) } ?: "")
             }

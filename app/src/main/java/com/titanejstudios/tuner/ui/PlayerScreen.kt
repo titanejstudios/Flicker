@@ -860,8 +860,7 @@ fun PlayerScreen(vm: TunerViewModel) {
 private fun liveSubtitlesItem(vm: TunerViewModel, ctx: android.content.Context, live: Boolean, hideOthers: () -> Unit): List<MenuItem> {
     val s = LiveSubtitles.status
     return when {
-        s is LiveSubtitles.Status.NotAvailable -> emptyList()
-        s == LiveSubtitles.Status.Ready -> listOf(
+        LiveSubtitles.usable -> listOf(
             MenuItem(
                 "💬 Live subtitles (made as you watch)",
                 if (live) "✓" else if (vm.audioPassthrough) "English · not for sound sent straight to a soundbar" else "English · about 1–2 s behind",
@@ -873,6 +872,7 @@ private fun liveSubtitlesItem(vm: TunerViewModel, ctx: android.content.Context, 
                 }
             }
         )
+        s is LiveSubtitles.Status.NotAvailable -> emptyList()
         s is LiveSubtitles.Status.Downloading -> listOf(MenuItem("💬 Live subtitles", "downloading – ${s.percent}%") {})
         else -> listOf(
             MenuItem("💬 Live subtitles (made as you watch)", "download – about ${LiveSubtitles.DOWNLOAD_MB} MB") {

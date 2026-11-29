@@ -28,7 +28,7 @@ import com.titanejstudios.tuner.subtitles.LiveSubtitles
 import com.titanejstudios.tuner.subtitles.LiveSubtitles.Status
 import kotlinx.coroutines.delay
 
-/** The live subtitle words over the picture; they fade out after a few quiet seconds. */
+/** The live subtitle words over the picture: two lines that roll up, gone after a few quiet seconds. */
 @Composable
 fun BoxScope.LiveCaptionOverlay() {
     if (!LiveSubtitles.on) return
@@ -37,10 +37,10 @@ fun BoxScope.LiveCaptionOverlay() {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(at) {
         now = System.currentTimeMillis()
-        delay(5_000)
+        delay(HOLD_MS)
         now = System.currentTimeMillis()
     }
-    if (text.isBlank() || now - at > 5_000) return
+    if (text.isBlank() || now - at > HOLD_MS) return
     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 48.dp, start = 48.dp, end = 48.dp), contentAlignment = Alignment.BottomCenter) {
         Text(
             text,
@@ -49,10 +49,15 @@ fun BoxScope.LiveCaptionOverlay() {
             lineHeight = (32 * SubtitleLook.scale).sp,
             textAlign = TextAlign.Center,
             maxLines = 2,
+            // The lines are already split (see LiveSubtitles.rollUp), so they don't jump about as words arrive.
+            softWrap = false,
             modifier = Modifier.widthIn(max = 900.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xB3000000)).padding(horizontal = 14.dp, vertical = 6.dp),
         )
     }
 }
+
+/** How long the last words stay up once nothing more is said. */
+private const val HOLD_MS = 7_000L
 
 /** Settings › Watching › Sound & subtitles. */
 @Composable
@@ -61,13 +66,23 @@ fun LiveSubtitlesSetting(vm: TunerViewModel) {
     var menu by remember { mutableStateOf(false) }
     val about = "Subtitles made from the sound as you watch, for channels with none · English · about 1–2 s behind"
     when (val s = LiveSubtitles.status) {
-        is Status.NotAvailable -> SettingRow(
+        is Status.NotAvailable -> if (LiveSubtitles.googleAvailable) SettingRow(
+            "💬 Live subtitles",
+            subtitle = "Using Google's speech recognition (Flicker's own isn't available here – ${s.reason}) · English",
+            detail = if (LiveSubtitles.on) "On" else "Off",
+            onClick = { menu = true },
+        ) else SettingRow(
             "💬 Live subtitles",
             subtitle = "Not available on this device – ${s.reason}",
             detail = "Not available",
             onClick = { vm.showNotice("Live subtitles aren't available on this device – ${s.reason}") },
         )
-        Status.NotDownloaded -> SettingRow(
+        Status.NotDownloaded -> if (LiveSubtitles.googleAvailable) SettingRow(
+            "💬 Live subtitles",
+            subtitle = about + if (LiveSubtitles.engine == "google") " · Google's speech" else " · Google's speech (no download) or Flicker's own",
+            detail = if (LiveSubtitles.engine == "google") (if (LiveSubtitles.on) "On" else "Off") else "Choose",
+            onClick = { menu = true },
+        ) else SettingRow(
             "💬 Live subtitles",
             subtitle = about,
             detail = "Download (about ${LiveSubtitles.DOWNLOAD_MB} MB)",
@@ -93,7 +108,8 @@ fun LiveSubtitlesSetting(vm: TunerViewModel) {
         )
         Status.Ready -> SettingRow(
             "💬 Live subtitles",
-            subtitle = about + " · also in the player's Subtitles menu",
+            subtitle = about + " · " + (if (LiveSubtitles.engine == "google") "Google's speech" else if (LiveSubtitles.accuracy == "accurate" && LiveSubtitles.accurateOffered) "more accurate model" else "standard model") +
+                " · also in the player's Subtitles menu",
             detail = if (LiveSubtitles.on) "On" else "Off",
             onClick = { menu = true },
         )
@@ -102,13 +118,43 @@ fun LiveSubtitlesSetting(vm: TunerViewModel) {
         val downloading = LiveSubtitles.status is Status.Downloading
         MenuDialog(
             title = "💬 Live subtitles",
-            subtitle = if (downloading) null else "Using ${LiveSubtitles.sizeMb(ctx)} MB on this device",
+            subtitle = if (downloading || !LiveSubtitles.ready) null else "Using ${LiveSubtitles.sizeMb(ctx)} MB on this device",
             items = buildList {
-                if (!downloading) add(MenuItem(if (LiveSubtitles.on) "Turn off" else "Turn on") { LiveSubtitles.setOn(ctx, !LiveSubtitles.on) })
-                add(MenuItem(if (downloading) "Stop downloading" else "Remove from this device", if (downloading) null else "you can download it again any time") {
-                    LiveSubtitles.remove(ctx)
-                    vm.showNotice(if (downloading) "Download stopped" else "Live subtitles removed")
-                })
+                if (!downloading && LiveSubtitles.usable) add(MenuItem(if (LiveSubtitles.on) "Turn off" else "Turn on") { LiveSubtitles.setOn(ctx, !LiveSubtitles.on) })
+                // Google's own speech recognition (Android 13+): try it and see.
+                if (LiveSubtitles.googleAvailable) {
+                    val google = LiveSubtitles.engine == "google"
+                    add(MenuItem("Speech: Flicker's own", if (!google) "✓" else if (LiveSubtitles.ready) "works on any box, a little less accurate" else "needs the download") {
+                        LiveSubtitles.setEngine(ctx, "flicker")
+                    })
+                    add(MenuItem("Speech: Google's (try it)", if (google) "✓" else LiveSubtitles.googleProblem?.let { "didn't work last time – $it" } ?: "better with British voices and names; uses no memory in Flicker") {
+                        LiveSubtitles.setEngine(ctx, "google")
+                        vm.showNotice("💬 Trying Google's speech – if it doesn't work on this box, Flicker goes back to its own")
+                    })
+                }
+                // The bigger model: phones and other devices with plenty of memory.
+                if (LiveSubtitles.accurateOffered && LiveSubtitles.status !is Status.NotAvailable && !downloading) {
+                    val accurate = LiveSubtitles.accuracy == "accurate"
+                    add(MenuItem("Model: standard", if (!accurate) "✓" else "about 55 MB, quickest") {
+                        LiveSubtitles.setAccuracy(ctx, "standard") { vm.showNotice(it) }
+                    })
+                    add(MenuItem("Model: more accurate", if (accurate) "✓" else "about 135 MB download, needs more memory") {
+                        LiveSubtitles.setAccuracy(ctx, "accurate") { vm.showNotice(it) }
+                        if (LiveSubtitles.status is Status.Downloading) vm.showNotice("Downloading the more accurate model – carry on watching meanwhile")
+                    })
+                }
+                if (LiveSubtitles.status == Status.NotDownloaded) {
+                    add(MenuItem("Download Flicker's own speech model", "about ${LiveSubtitles.DOWNLOAD_MB} MB · works without Google") {
+                        LiveSubtitles.download(ctx) { vm.showNotice(it) }
+                        vm.showNotice("Downloading live subtitles (about ${LiveSubtitles.DOWNLOAD_MB} MB) – carry on watching meanwhile")
+                    })
+                }
+                if (LiveSubtitles.status !is Status.NotAvailable && LiveSubtitles.status != Status.NotDownloaded) {
+                    add(MenuItem(if (downloading) "Stop downloading" else "Remove Flicker's speech model", if (downloading) null else "you can download it again any time") {
+                        LiveSubtitles.remove(ctx)
+                        vm.showNotice(if (downloading) "Download stopped" else "Speech model removed")
+                    })
+                }
             },
             onDismiss = { menu = false },
         )

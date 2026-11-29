@@ -167,6 +167,12 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
+        // Phones, with the TV remote open: the volume buttons change the TV's volume.
+        val tvVolume = com.titanejstudios.tuner.ui.PhoneVolume.target
+        if (tvVolume != null && (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            if (event.action == KeyEvent.ACTION_DOWN) tvVolume(code)
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN) {
             // The screensaver: OK watches what's showing; any other button just closes it.
             if (vm.saverOn) {

@@ -35,6 +35,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
+/**
+ * Typing from the phone remote: words typed on the phone go into whichever "type something" box is
+ * open on the TV (quicker than the TV's on-screen keyboard).
+ */
+object RemoteTyping {
+    /** Boxes open now (normally 0 or 1). */
+    @Volatile private var open = 0
+    val boxOpen: Boolean get() = open > 0
+    /** The latest words from the phone, numbered so the same words twice still arrive. */
+    var incoming by mutableStateOf<Pair<Int, String>?>(null); private set
+    private var count = 0
+
+    fun send(text: String) {
+        incoming = ++count to text
+    }
+
+    internal fun opened() { open++ }
+    internal fun closed() { open = (open - 1).coerceAtLeast(0) }
+}
+
 /** A small "type something" box (the TV's on-screen keyboard opens). */
 @Composable
 fun TextInputDialog(
@@ -51,6 +71,20 @@ fun TextInputDialog(
 ) {
     var text by remember { mutableStateOf(initial) }
     val focus = remember { FocusRequester() }
+    // Words typed on the phone remote land here.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val seen = RemoteTyping.incoming?.first
+        RemoteTyping.opened()
+        lastSeenTyping = seen
+        onDispose { RemoteTyping.closed() }
+    }
+    val fromPhone = RemoteTyping.incoming
+    LaunchedEffect(fromPhone) {
+        if (fromPhone != null && fromPhone.first != lastSeenTyping) {
+            lastSeenTyping = fromPhone.first
+            text = fromPhone.second
+        }
+    }
     LaunchedEffect(Unit) {
         delay(60)
         runCatching { focus.requestFocus() }
@@ -118,3 +152,6 @@ fun TextInputDialog(
         }
     }
 }
+
+/** The phone's typing already taken by a box (so opening a new box doesn't fill it with old words). */
+private var lastSeenTyping: Int? = null

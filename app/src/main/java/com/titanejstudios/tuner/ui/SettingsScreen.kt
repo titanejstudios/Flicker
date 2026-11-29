@@ -847,6 +847,7 @@ fun SettingsScreen(vm: TunerViewModel) {
                     onClick = { vm.openLog() },
                 )
             }
+            item { CrashReportsSetting() }
             item {
                 if (vm.safeMode) {
                     SettingRow(
@@ -1120,4 +1121,24 @@ private fun KidsSettingsScreen(vm: TunerViewModel) {
             }
         }
     }
+}
+
+/** Settings › Help: whether crashes are sent to Flicker's maker (sentry.io), with private details taken out. */
+@Composable
+private fun CrashReportsSetting() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val available = com.titanejstudios.tuner.data.CrashReports.available
+    var on by remember { mutableStateOf(com.titanejstudios.tuner.data.CrashReports.wanted(ctx)) }
+    SettingRow(
+        "📨 Send crash reports",
+        subtitle = if (available) "If Flicker crashes or Android closes it, the details are sent so it can be fixed – never your playlist links, passwords or channel list"
+        else "Not set up in this copy of Flicker",
+        detail = if (!available) "—" else if (on) "On" else "Off",
+        onClick = {
+            if (available) {
+                on = !on
+                com.titanejstudios.tuner.data.CrashReports.setWanted(ctx, on)
+            }
+        },
+    )
 }

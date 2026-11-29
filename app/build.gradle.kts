@@ -33,6 +33,8 @@ val omdbKey: String = builtInKey("TUNER_OMDB_KEY", "omdb_key")
 // Trakt (optional) – TRAKT_CLIENT_ID and TRAKT_CLIENT_SECRET secrets, from trakt.tv/oauth/applications.
 val traktId: String = builtInKey("TUNER_TRAKT_ID", "trakt_id")
 val traktSecret: String = builtInKey("TUNER_TRAKT_SECRET", "trakt_secret")
+// Crash reports (sentry.io) – the SENTRY_DSN secret, or sentry_dsn=… in keys.properties. Blank = off.
+val sentryDsn: String = builtInKey("TUNER_SENTRY_DSN", "sentry_dsn")
 
 fun versionCodeFor(v: String): Int {
     val p = v.split('.', '-').mapNotNull { it.toIntOrNull() } + listOf(0, 0, 0)
@@ -57,6 +59,7 @@ android {
         buildConfigField("String", "OMDB_KEY", "\"$omdbKey\"")
         buildConfigField("String", "TRAKT_ID", "\"$traktId\"")
         buildConfigField("String", "TRAKT_SECRET", "\"$traktSecret\"")
+        buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
     }
 
     signingConfigs {
@@ -138,6 +141,10 @@ dependencies {
     // Live subtitles: JNA lets Flicker call the Vosk speech engine, which is downloaded only when
     // someone turns live subtitles on (so it isn't in the APK).
     implementation("net.java.dev.jna:jna:5.13.0@aar")
+    // Crash reports (sentry.io), including crashes in the TV's own code (the NDK part). Only switched
+    // on when a key is built in, and only while "Send crash reports" is on.
+    implementation("io.sentry:sentry-android-core:7.18.1")
+    implementation("io.sentry:sentry-android-ndk:7.18.1")
 
     implementation("io.coil-kt:coil-compose:2.7.0")
 

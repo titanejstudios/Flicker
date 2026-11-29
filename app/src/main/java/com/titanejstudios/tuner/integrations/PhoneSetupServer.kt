@@ -46,6 +46,8 @@ interface RemoteHandler {
      * Called on the server's own thread (reads snapshots only).
      */
     fun whatsOnJson(kind: String, time: String): String
+    /** Typed (or, with [spoken], said) on the phone: into the box being typed in on the TV, or a search. */
+    fun text(text: String, spoken: Boolean) {}
 }
 
 class PhoneSetupServer(

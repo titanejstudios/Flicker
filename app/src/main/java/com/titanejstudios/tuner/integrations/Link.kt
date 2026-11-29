@@ -127,6 +127,13 @@ class LinkServer(private val handler: Host) {
                         if (code != null) main.post { handler.remote?.key(code) }
                         respond(out, 200, "{}")
                     }
+                    // Typing (or speaking) on the phone, into the TV.
+                    "/link/remote/text" -> {
+                        if (!allowed(req)) return respond(out, 403, "{}")
+                        val text = req.query["text"]?.take(200)
+                        if (!text.isNullOrBlank()) main.post { handler.remote?.text(text, req.query["voice"] == "1") }
+                        respond(out, if (handler.remote == null) 404 else 200, "{}")
+                    }
                     "/link/remote/play" -> {
                         if (!allowed(req)) return respond(out, 403, "{}")
                         val id = req.query["id"]
@@ -274,6 +281,11 @@ class LinkServer(private val handler: Host) {
         fun remoteKey(host: String, port: Int, key: String, code: Int) {
             runCatching { call("http://$host:$port/link/remote/key?k=${enc(key)}&c=$code", timeout = 3_000) }
         }
+
+        /** True when the TV took it (older versions of Flicker don't know about typing from the phone). */
+        fun remoteText(host: String, port: Int, key: String, text: String, voice: Boolean): Boolean = runCatching {
+            call("http://$host:$port/link/remote/text?k=${enc(key)}&text=${enc(text)}&voice=${if (voice) 1 else 0}", timeout = 4_000).first == 200
+        }.getOrDefault(false)
 
         fun remotePlay(host: String, port: Int, key: String, channelId: String) {
             runCatching { call("http://$host:$port/link/remote/play?k=${enc(key)}&id=${enc(channelId)}", timeout = 4_000) }

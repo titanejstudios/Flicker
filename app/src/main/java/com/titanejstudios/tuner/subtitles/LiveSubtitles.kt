@@ -54,19 +54,105 @@ object LiveSubtitles {
         listening = on && value
         if (!value) {
             caption = ""
-            Recognizer.stop()
+            stopEngines()
         }
     }
 
-    /** About how much is downloaded, for the Settings row. */
-    const val DOWNLOAD_MB = 55
+    private fun stopEngines() {
+        Recognizer.stop()
+        if (android.os.Build.VERSION.SDK_INT >= 33) GoogleSpeech.stop()
+    }
 
-    private const val MODEL_NAME = "vosk-model-small-en-us-0.15"
+    // --- Which speech engine ---------------------------------------------------------------------
+
+    /** "flicker" (Vosk, downloaded) or "google" (Android 13+'s own speech recognition). */
+    var engine by mutableStateOf("flicker"); private set
+    /** Google's speech recognition can be tried on this box (Android 13 or later, with a speech service). */
+    var googleAvailable by mutableStateOf(false); private set
+    private val usingGoogle: Boolean get() = engine == "google" && googleAvailable
+
+    /** Can be switched on now: Google's engine needs no download. */
+    val usable: Boolean get() = usingGoogle || ready
+
+    fun setEngine(context: Context, value: String) {
+        val wasOn = on
+        stopEngines()
+        caption = ""
+        engine = if (value == "google" && googleAvailable) "google" else "flicker"
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("engine", engine).apply()
+        AppLog.info("Live subtitles: speech engine " + if (engine == "google") "Google" else "Flicker's own")
+        setOn(context, wasOn || engine == "google")
+    }
+
+    /** Google's engine didn't work on this box: back to Flicker's own, and say so under the picture. */
+    internal fun googleFailed(why: String) {
+        AppLog.warn("Live subtitles: Google speech didn't work – $why. Back to Flicker's own engine.")
+        if (!::appContext.isInitialized) return
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            engine = "flicker"
+            appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("engine", "flicker").apply()
+            googleProblem = why
+            on = on && ready
+            listening = on && inPlayer
+            caption = "Google's speech didn't work on this box ($why)" + if (ready) " – using Flicker's own" else " – turned off"
+            captionAt = System.currentTimeMillis()
+        }
+    }
+
+    /** Why Google's engine didn't work last time (shown in Settings), or null. */
+    var googleProblem by mutableStateOf<String?>(null); private set
+
+    internal fun context(): Context? = if (::appContext.isInitialized) appContext else null
+
+    // --- Falling behind ---------------------------------------------------------------------------
+
+    private var behindSamples = 0L
+    private var behindRate = 16_000
+    private var behindSince = 0L
+
+    /** Sound skipped because the speech engine couldn't keep up: logged at most once a minute. */
+    internal fun noteBehind(samples: Int, rate: Int) {
+        if (samples <= 0 || rate <= 0) return
+        val now = System.currentTimeMillis()
+        if (behindSince == 0L) behindSince = now
+        behindSamples += samples
+        behindRate = rate
+        if (now - behindSince >= 60_000L) {
+            AppLog.warn("Live subtitles can't keep up: skipped %.1f s of sound in the last minute (%s)".format(java.util.Locale.UK, behindSamples.toDouble() / behindRate, if (usingGoogle) "Google" else "Flicker's own engine"))
+            behindSamples = 0
+            behindSince = now
+        }
+    }
+
+    // --- Speech model: standard, or more accurate (bigger) ---------------------------------------
+
+    private const val SMALL_MODEL = "vosk-model-small-en-us-0.15"
+    private const val LARGE_MODEL = "vosk-model-en-us-0.22-lgraph"
+
+    /** "standard" or "accurate" (the bigger model, offered only where there's plenty of memory). */
+    var accuracy by mutableStateOf("standard"); private set
+    /** The bigger model is offered here: 64-bit and at least 4 GB (phones, and some boxes). */
+    var accurateOffered by mutableStateOf(false); private set
+    private val modelName: String get() = if (accuracy == "accurate" && accurateOffered) LARGE_MODEL else SMALL_MODEL
+
+    /** About how much is downloaded, for the Settings row. */
+    val DOWNLOAD_MB: Int get() = if (modelName == LARGE_MODEL) 135 else 55
+
+    /** Switches model: the other one is downloaded in place of this one. */
+    fun setAccuracy(context: Context, value: String, onDone: (String) -> Unit) {
+        if (value == accuracy) return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("accuracy", value).apply()
+        val wasReady = ready
+        remove(context)
+        accuracy = value
+        if (wasReady) download(context, onDone)
+    }
+
     private const val ENGINE_VERSION = "0.3.47"
-    private val MODEL_URLS = listOf(
-        "https://alphacephei.com/vosk/models/$MODEL_NAME.zip",
+    private val MODEL_URLS: List<String> get() = listOf(
+        "https://alphacephei.com/vosk/models/$modelName.zip",
         // A copy can be attached to a GitHub release tagged "live-subtitles", in case their site moves.
-        "https://github.com/titanejstudios/Flicker/releases/download/live-subtitles/$MODEL_NAME.zip",
+        "https://github.com/titanejstudios/Flicker/releases/download/live-subtitles/$modelName.zip",
     )
     // The speech engine for Android, straight from Maven Central (only this device's part is kept).
     private val ENGINE_URLS = listOf(
@@ -88,17 +174,23 @@ object LiveSubtitles {
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val (ok, reason) = runCatching { checkDevice(context) }.getOrDefault(false to "couldn't check this device")
         status = when {
             !ok -> Status.NotAvailable(reason)
             readyMark(context).exists() -> Status.Ready
             else -> Status.NotDownloaded
         }
-        on = status == Status.Ready && context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("on", false)
+        googleAvailable = android.os.Build.VERSION.SDK_INT >= 33 && GoogleSpeech.available(context)
+        engine = if (prefs.getString("engine", "flicker") == "google" && googleAvailable) "google" else "flicker"
+        accuracy = prefs.getString("accuracy", "standard") ?: "standard"
+        // An older download (from before there was a choice) is the standard model.
+        on = usable && prefs.getBoolean("on", false)
         listening = on && inPlayer
     }
 
-    val supported: Boolean get() = status !is Status.NotAvailable
+    /** Live subtitles can be used here, one way or the other. */
+    val supported: Boolean get() = status !is Status.NotAvailable || googleAvailable
     val ready: Boolean get() = status == Status.Ready
 
     /**
@@ -112,6 +204,7 @@ object LiveSubtitles {
         abi = engineAbi(android.os.Process.is64Bit(), android.os.Build.SUPPORTED_64_BIT_ABIS.toList(), android.os.Build.SUPPORTED_32_BIT_ABIS.toList())
         val cores = Runtime.getRuntime().availableProcessors()
         val reason = whyNot(abi != null, Lite.lowMemoryDevice, info.totalMem, cores)
+        accurateOffered = reason == null && accurateFits(android.os.Process.is64Bit(), info.totalMem)
         com.titanejstudios.tuner.data.AppLog.info(
             "Live subtitles: " + (reason?.let { "not available – $it" } ?: "available") +
                 " (Flicker runs as ${if (android.os.Process.is64Bit()) "64" else "32"}-bit, ${abi ?: "no supported engine"}, " +
@@ -125,6 +218,9 @@ object LiveSubtitles {
         if (running64) abis64.firstOrNull { it == "arm64-v8a" || it == "x86_64" }
         else abis32.firstOrNull { it == "armeabi-v7a" || it == "x86" }
 
+    /** The bigger, more accurate model needs about three times the memory: 64-bit and 4 GB or more only. */
+    fun accurateFits(running64: Boolean, totalBytes: Long): Boolean = running64 && totalBytes >= 3_500_000_000L
+
     /** null = fine; otherwise the reason, in plain words. */
     fun whyNot(engineFound: Boolean, lowMemory: Boolean, totalBytes: Long, cores: Int): String? = when {
         !engineFound -> "this box's processor type isn't supported by the speech engine"
@@ -135,12 +231,12 @@ object LiveSubtitles {
 
     /** Turns them on or off in the player (remembered). */
     fun setOn(context: Context, value: Boolean) {
-        on = value && ready
+        on = value && usable
         listening = on && inPlayer
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("on", on).apply()
         if (!on) {
             caption = ""
-            Recognizer.stop()
+            stopEngines()
         }
     }
 
@@ -156,7 +252,7 @@ object LiveSubtitles {
     // --- Download -------------------------------------------------------------------------------
 
     fun download(context: Context, onDone: (String) -> Unit = {}) {
-        if (!supported || ready || downloadJob?.isActive == true) return
+        if (status is Status.NotAvailable || ready || downloadJob?.isActive == true) return
         val ctx = context.applicationContext
         downloadJob = scope.launch {
             val tmp = File(ctx.cacheDir, "live_subtitles").apply { deleteRecursively(); mkdirs() }
@@ -172,13 +268,13 @@ object LiveSubtitles {
                 status = Status.Downloading(95, "unpacking")
                 val model = modelDir(ctx)
                 val got = unzip(zip, null) { name ->
-                    // "vosk-model-small-en-us-0.15/am/final.mdl" -> model/am/final.mdl
+                    // "vosk-model-small-en-us-0.15/am/final.mdl" -> model/am/final.mdl (the same for the bigger model)
                     val rel = name.substringAfter('/', "")
                     if (rel.isEmpty() || rel.contains("..")) null else File(model, rel)
                 }
                 if (!got || !File(model, "am").exists()) throw IOException("the speech model download wasn't complete")
                 zip.delete()
-                readyMark(ctx).writeText("$MODEL_NAME $ENGINE_VERSION")
+                readyMark(ctx).writeText("$modelName $ENGINE_VERSION")
                 status = Status.Ready
                 AppLog.info("Live subtitles downloaded (" + (base.walkTopDown().sumOf { it.length() } / 1_000_000) + " MB)")
                 setOn(ctx, true)
@@ -196,10 +292,11 @@ object LiveSubtitles {
 
     /** Takes it off the device again. */
     fun remove(context: Context) {
-        setOn(context, false)
+        if (!usingGoogle) setOn(context, false)
+        Recognizer.stop()
         downloadJob?.cancel()
         dir(context).deleteRecursively()
-        if (supported) status = Status.NotDownloaded
+        if (status !is Status.NotAvailable) status = Status.NotDownloaded
     }
 
     /** Space used on the device, in MB. */
@@ -258,11 +355,21 @@ object LiveSubtitles {
         return any
     }
 
-    /** From the audio tap. */
-    fun hear(samples: ShortArray, rate: Int) = Recognizer.offer(samples, rate)
+    /** From the audio tap (16 kHz mono, or the sound's own rate if lower). */
+    fun hear(samples: ShortArray, rate: Int) {
+        if (usingGoogle && android.os.Build.VERSION.SDK_INT >= 33) {
+            if (rate == 16_000) GoogleSpeech.offer(samples)
+        } else Recognizer.offer(samples, rate)
+    }
 
     /** Seek or new channel. */
-    fun restart() = Recognizer.reset()
+    fun restart() {
+        if (usingGoogle && android.os.Build.VERSION.SDK_INT >= 33) {
+            history.setLength(0)
+            caption = ""
+            GoogleSpeech.reset()
+        } else Recognizer.reset()
+    }
 
     // --- Showing the words ----------------------------------------------------------------------
 
@@ -288,8 +395,26 @@ object LiveSubtitles {
     }
 
     private fun show(all: String) {
-        caption = tail(all, 90)
+        caption = rollUp(all, LINE_CHARS, 2)
         captionAt = System.currentTimeMillis()
+    }
+
+    private const val LINE_CHARS = 42
+
+    /**
+     * Like TV subtitles: the words split into lines of up to [width] characters (whole words), and
+     * only the last [lines] shown. New words go on the bottom line; when it's full, it moves up.
+     */
+    fun rollUp(text: String, width: Int, lines: Int): String {
+        val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return ""
+        val out = ArrayList<StringBuilder>()
+        for (w in words) {
+            val cur = out.lastOrNull()
+            if (cur == null || cur.length + 1 + w.length > width) out.add(StringBuilder(w.take(width)))
+            else cur.append(' ').append(w)
+        }
+        return out.takeLast(lines).joinToString("\n")
     }
 
     /** The last [max] characters, starting at a whole word. */
