@@ -630,6 +630,7 @@ fun SettingsPage(app: AppState) {
                 }
             }
         }
+        } // settings search
     }
     editing?.let { p -> ProfileEditor(app, p) { editing = null } }
     if (managing) ManageChannels(app) { managing = false }
@@ -640,8 +641,7 @@ fun SettingsPage(app: AppState) {
         adding = false
         app.reload()
     }
-        }
-    }
+}
 
 /**
  * The settings people change most, at the top of Settings on this PC.
