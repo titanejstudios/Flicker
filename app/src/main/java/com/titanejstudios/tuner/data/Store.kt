@@ -943,6 +943,16 @@ class Store(context: Context) {
     var hideAdult: Boolean
         get() = prefs.getBoolean("hide_adult", true)
         set(value) = prefs.edit().putBoolean("hide_adult", value).apply()
+    /** "Playing in the YouTube app" has been explained once. */
+    var ytAppNoticeShown: Boolean
+        get() = prefs.getBoolean("youtube_app_notice", false)
+        set(value) = prefs.edit().putBoolean("youtube_app_notice", value).apply()
+
+    /** Where YouTube videos play on this device: "auto", "flicker" or "app" (the YouTube app). */
+    var ytPlayIn: String
+        get() = prefs.getString("youtube_play_in", "auto") ?: "auto"
+        set(value) = prefs.edit().putString("youtube_play_in", value).apply()
+
     /** YouTube picture quality on this device: "auto", "1080" or "720". */
     var ytQuality: String
         get() = prefs.getString("youtube_quality", "auto") ?: "auto"

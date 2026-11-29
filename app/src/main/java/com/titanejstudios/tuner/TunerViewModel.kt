@@ -5877,10 +5877,57 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             null -> Unit
             else -> playback.pause()
         }
-        ytVideo = v
         youtube.markSeen(v.channelId)
+        // Sticks that can't play YouTube smoothly inside an app: the YouTube app plays it instead.
+        if (youTubeInApp) {
+            if (!store.ytAppNoticeShown) {
+                store.ytAppNoticeShown = true
+                showNotice("Playing in the YouTube app – smoother on this stick (Settings › Quick settings to change)")
+            }
+            AppLog.info("YouTube: playing in the YouTube app (" + ytPlayIn + ")")
+            openInYouTubeApp(v.id)
+            return
+        }
+        ytVideo = v
         navigate(Screen.YouTubePlayer)
     }
+
+    /** Where YouTube videos play on this device: "auto", "flicker" or "app". */
+    var ytPlayIn by mutableStateOf(store.ytPlayIn); private set
+
+    /** A YouTube app for TVs is installed (Fire TV's or Google TV's). */
+    val youTubeAppInstalled: Boolean
+        get() = listOf("com.amazon.firetv.youtube", "com.google.android.youtube.tv", "com.google.android.youtube").any { pkg ->
+            runCatching { app.packageManager.getPackageInfo(pkg, 0); true }.getOrDefault(false)
+        }
+
+    /**
+     * Videos go to the YouTube app: chosen, or automatically on sticks that stutter playing YouTube
+     * inside another app (the YouTube app uses the stick's own video player). Never for kids'
+     * profiles – their limits and approved channels only work inside Flicker.
+     */
+    val youTubeInApp: Boolean
+        get() = !activeProfile.kids && when (ytPlayIn) {
+            "app" -> youTubeAppInstalled
+            "flicker" -> false
+            else -> com.titanejstudios.tuner.integrations.YouTubeSmooth.needed && youTubeAppInstalled
+        }
+
+    fun cycleYtPlayIn() {
+        ytPlayIn = when (ytPlayIn) {
+            "auto" -> "flicker"
+            "flicker" -> "app"
+            else -> "auto"
+        }
+        store.ytPlayIn = ytPlayIn
+    }
+
+    val ytPlayInLabel: String
+        get() = when (ytPlayIn) {
+            "flicker" -> "Flicker"
+            "app" -> "YouTube app"
+            else -> "Auto (" + (if (com.titanejstudios.tuner.integrations.YouTubeSmooth.needed && youTubeAppInstalled) "YouTube app" else "Flicker") + ")"
+        }
 
     /** At the end of a video: play [v] next (from "Up next"), keeping the rest as the list. */
     fun playYouTubeUpNext(v: com.titanejstudios.tuner.integrations.YouTube.Video, rest: List<com.titanejstudios.tuner.integrations.YouTube.Video>): Boolean {

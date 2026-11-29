@@ -201,6 +201,7 @@ fun YouTubeScreen(vm: TunerViewModel) {
                     Column {
                         SectionTitle("Settings", side)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = side)) {
+                            item { PillButton("Play in: " + vm.ytPlayInLabel, { vm.cycleYtPlayIn() }, compact = true) }
                             item { PillButton("Quality: " + qualityLabel(yt.quality), { yt.cycleQuality() }, compact = true) }
                             item { PillButton(if (yt.skipSponsors) "Skip sponsors: on" else "Skip sponsors: off", { yt.toggleSkipSponsors() }, selected = yt.skipSponsors, compact = true) }
                             item { PillButton(if (vm.ytCaptions) "CC Subtitles: on" else "CC Subtitles: off", { vm.toggleYouTubeCaptions() }, selected = vm.ytCaptions, compact = true) }

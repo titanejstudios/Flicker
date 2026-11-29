@@ -45,6 +45,14 @@ internal fun SettingsScope.quickSettings(vm: TunerViewModel) {
             onClick = { vm.cycleLite() },
         )
     }
+    if (vm.youTubeAllowed && !vm.activeProfile.kids) item {
+        SettingRow(
+            "Play YouTube videos in",
+            subtitle = "The YouTube app is smoother on older sticks; Flicker keeps your place, skips sponsors and has Up next",
+            detail = vm.ytPlayInLabel,
+            onClick = { vm.cycleYtPlayIn() },
+        )
+    }
     item { SettingRow("Subtitle size", detail = vm.subtitleSizeLabel, onClick = { vm.cycleSubtitleSize() }) }
     item {
         SettingRow(
