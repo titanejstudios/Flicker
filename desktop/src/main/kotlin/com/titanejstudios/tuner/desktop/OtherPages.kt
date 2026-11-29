@@ -201,69 +201,6 @@ fun PlexPage(app: AppState) {
 
 // ---------------- YouTube ----------------
 
-/**
- * YouTube: what your profile's subscriptions have posted, and search (with the YouTube sign-in
- * from your TV, or the built-in key). Videos open in your browser – YouTube doesn't allow
- * playing them inside other apps on a PC.
- */
-@Composable
-fun YouTubePage(app: AppState) {
-    val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf("") }
-    var videos by remember { mutableStateOf<List<YouTube.Video>?>(null) }
-    var heading by remember { mutableStateOf("From your subscriptions") }
-    var problem by remember { mutableStateOf<String?>(null) }
-    val token = app.config.youtubeTokens[app.profile?.name?.lowercase()?.trim()]
-    val key = Keys.YOUTUBE_KEY.ifBlank { null }
-
-    suspend fun access(): String? = token?.let { t -> withContext(Dispatchers.IO) { runCatching { app.sync.drive.refresh(t).access }.getOrNull() } }
-
-    LaunchedEffect(token, app.profileId) {
-        val a = access()
-        if (a == null) {
-            videos = emptyList()
-            return@LaunchedEffect
-        }
-        videos = withContext(Dispatchers.IO) { runCatching { YouTube.subscriptionsFeed(a).second }.onFailure { problem = it.message }.getOrDefault(emptyList()) }
-    }
-    fun search() {
-        val q = query.trim()
-        if (q.isEmpty()) return
-        heading = "Results for \"$q\""
-        videos = null
-        scope.launch {
-            val a = if (key == null) access() else null
-            videos = withContext(Dispatchers.IO) {
-                runCatching { YouTube.withoutShorts(YouTube.search(q, key, a), key, a) }.onFailure { problem = it.message }.getOrDefault(emptyList())
-            }
-        }
-    }
-    Column(Modifier.fillMaxSize().padding(24.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("YouTube", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-            Spacer(Modifier.width(20.dp))
-            OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Search YouTube") }, modifier = Modifier.width(420.dp))
-            Spacer(Modifier.width(10.dp))
-            Pill("Search", selected = true) { search() }
-        }
-        if (token == null && key == null) {
-            Text(
-                "Sign in to YouTube in Flicker on your TV (on this profile) – after the next sync, your subscriptions and search show here.",
-                color = Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp),
-            )
-        }
-        problem?.let { Text(it, color = Gold, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
-        SectionTitle(heading)
-        val list = videos
-        if (list == null) Text("Loading…", color = Soft, fontSize = 15.sp)
-        else LazyVerticalGrid(GridCells.Adaptive(260.dp), contentPadding = PaddingValues(bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(list, key = { it.id }) { v ->
-                WideTile(v.title, v.thumb, v.channel, width = 260.dp) { openInBrowser("https://www.youtube.com/watch?v=${v.id}") }
-            }
-        }
-    }
-}
-
 // ---------------- Settings ----------------
 
 @Composable

@@ -161,6 +161,12 @@ class Config {
     var hideOffline: Boolean get() = more.optBoolean("hideOffline"); set(v) { more.put("hideOffline", v) }
     var offlineCheckedAt: Long get() = more.optLong("offlineAt"); set(v) { more.put("offlineAt", v) }
     /** When the offline list last changed (here or on another device in the house): the newest wins. */
+    /** YouTube: when each profile last looked at each channel ("profile|channelId"), and when this started. */
+    var youtubeSeen: Map<String, Long>
+        get() = more.optJSONObject("ytSeen")?.let { o -> o.keys().asSequence().associateWith { o.optLong(it) } } ?: emptyMap()
+        set(v) { more.put("ytSeen", JSONObject(v as Map<*, *>)) }
+    var youtubeSeenBase: Long get() = more.optLong("ytSeenBase"); set(v) { more.put("ytSeenBase", v) }
+
     /** The house this PC belongs to (the TV's name for it). */
     var house: String get() = more.optString("house").ifBlank { "Home" }; set(v) { more.put("house", v) }
     var offlineChangedAt: Long get() = more.optLong("offlineChangedAt"); set(v) { more.put("offlineChangedAt", v) }
