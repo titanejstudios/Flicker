@@ -150,6 +150,9 @@ fun SettingsScreen(vm: TunerViewModel) {
         androidx.compose.runtime.CompositionLocalProvider(LocalSettingsQuery provides query) {
         LazyColumn(Modifier.widthIn(max = 980.dp), verticalArrangement = if (query.isBlank()) Arrangement.spacedBy(6.dp) else Arrangement.Top) {
           with(SettingsScope(this, group, query, advancedFor == group) { advancedFor = group }) {
+            section(SettingsGroups.QUICK)
+            quickSettings(vm)
+
             section("Playlists")
             if (vm.sources.size > 1) {
                 item {
@@ -802,6 +805,15 @@ fun SettingsScreen(vm: TunerViewModel) {
             item { SettingRow(if (vm.isPhone) "Copy to another device" else "Copy to another TV", subtitle = if (vm.isPhone) "Send playlists, favourites and settings to a TV or phone on the same Wi-Fi" else "Send playlists, favourites and settings to a TV on the same Wi-Fi", onClick = { vm.startShareSend() }) }
             item { SettingRow(if (vm.isPhone) "Copy from another device" else "Copy from another TV", subtitle = if (vm.isPhone) "Get everything from a TV or phone running Flicker" else "Get everything from another TV running Flicker", onClick = { vm.startShareReceive() }) }
 
+            section("Updates")
+            item {
+                SettingRow(
+                    "⬆ Update Flicker",
+                    subtitle = "Install a new version from your computer's browser, or from GitHub · this is ${vm.installedVersion}",
+                    onClick = { vm.openUpdates() },
+                )
+            }
+
             section("Help")
             item {
                 SettingRow(
@@ -910,15 +922,6 @@ fun SettingsScreen(vm: TunerViewModel) {
                         },
                     )
                 }
-            }
-
-            section("Updates")
-            item {
-                SettingRow(
-                    "⬆ Update Flicker",
-                    subtitle = "Install a new version from your computer's browser, or from GitHub · this is ${vm.installedVersion}",
-                    onClick = { vm.openUpdates() },
-                )
             }
 
             section("About")

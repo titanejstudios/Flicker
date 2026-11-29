@@ -14,17 +14,22 @@ object SettingsGroups {
     class Group(val key: String, val label: String, val sections: Set<String>)
 
     val all = listOf(
-        Group("channels", "📺  Channels & guide", setOf("Playlists", "Your usual channel", "Channel health", "Channels")),
+        // The ones people change most, in one place (they also stay in their own groups).
+        Group("quick", "⭐  Quick settings", setOf(QUICK)),
+        Group("channels", "📺  Channels & guide", setOf("Playlists", "Channel health", "Channels")),
         Group("watching", "▶  Watching", setOf("Playback", "Skipping & previews", "Sound & subtitles", "Languages")),
         Group("look", "🎨  Look & Home", setOf("Look", "Easier to see and hear", "Home & recommendations")),
         Group("profiles", "👤  Profiles & parental controls", setOf("Profiles", "Parental controls")),
         Group("films", "🎬  Films, series & Plex", setOf("Films & series", "Plex & scores")),
         Group("recordings", "⏺  Recordings & reminders", setOf("Recordings", "Reminders")),
-        Group("connected", "🔗  Connected", setOf("Devices & sync", "Google TV", "Phone remote", "Apps", "VPN", "Home Assistant")),
-        Group("thistv", "ℹ  This TV, updates & help", setOf("Start-up", "When the TV turns on", "This TV", "Help", "Backup", "Updates", "About")),
+        Group("startup", "🚀  Start-up", setOf("Start-up", "When the TV turns on", "Your usual channel")),
+        Group("connected", "🔗  Devices, apps & sync", setOf("Devices & sync", "This TV", "Google TV", "Phone remote", "Apps", "VPN", "Home Assistant")),
+        Group("help", "❓  Updates, help & backup", setOf("Updates", "Help", "Backup", "About")),
     )
 
-    fun groupOf(section: String): String = all.firstOrNull { section in it.sections }?.key ?: "thistv"
+    const val QUICK = "Quick settings"
+
+    fun groupOf(section: String): String = all.firstOrNull { section in it.sections }?.key ?: "help"
 }
 
 /** Words being searched for in Settings ("" = not searching): rows that don't match hide themselves. */
@@ -55,12 +60,13 @@ class SettingsScope(
     private val searching get() = query.isNotBlank()
 
     private val visible: Boolean
-        get() = searching || (SettingsGroups.groupOf(current) == group && (!inAdvanced || showAdvanced))
+        get() = if (searching) current != SettingsGroups.QUICK // its rows are copies: search finds the originals
+        else SettingsGroups.groupOf(current) == group && (!inAdvanced || showAdvanced)
 
     fun section(title: String) {
         current = title
         inAdvanced = false
-        if (!searching && SettingsGroups.groupOf(title) == group) inner.item(key = "section|$title") { SectionTitle(title) }
+        if (!searching && SettingsGroups.groupOf(title) == group && title != SettingsGroups.QUICK) inner.item(key = "section|$title") { SectionTitle(title) }
     }
 
     /** The rows after this in the section are tucked behind "⚙ Advanced". */

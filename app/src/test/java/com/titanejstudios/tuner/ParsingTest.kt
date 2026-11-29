@@ -144,4 +144,14 @@ class ParsingTest {
         val old = com.titanejstudios.tuner.data.Store.profilesFromJson(org.json.JSONArray("[{\"id\":\"a\",\"name\":\"Mark\"}]"))
         assertEquals(-1, old.single().plexReports)
     }
+
+    @Test
+    fun everySettingsSectionIsInAGroup() {
+        val src = java.io.File("src/main/java/com/titanejstudios/tuner/ui/SettingsScreen.kt").readText()
+        val titles = Regex("section\\(\"([^\"]+)\"\\)").findAll(src).map { it.groupValues[1] }.toSet()
+        assertTrue(titles.size > 20)
+        val grouped = com.titanejstudios.tuner.ui.SettingsGroups.all.flatMap { it.sections }.toSet()
+        assertEquals(emptySet<String>(), titles - grouped)
+        assertEquals("quick", com.titanejstudios.tuner.ui.SettingsGroups.all.first().key)
+    }
 }

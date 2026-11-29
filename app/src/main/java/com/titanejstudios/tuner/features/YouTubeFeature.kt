@@ -607,14 +607,14 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
     private var liveAt = 0L
     private var loadingLive = false
 
-    /** Streams live now on the channels you subscribe to (every 20 minutes). */
+    /** Streams live now on the channels you subscribe to (every 30 minutes; about 1 unit per channel). */
     fun loadLive(force: Boolean = false) {
         if (!signedIn || loadingLive || subs.isEmpty()) return
-        if (!force && System.currentTimeMillis() - liveAt < 20 * 60_000L) return
+        if (!force && System.currentTimeMillis() - liveAt < 30 * 60_000L) return
         liveAt = System.currentTimeMillis()
         loadingLive = true
         val forProfile = pid
-        val ids = subs.map { it.id }.take(40)
+        val ids = subs.map { it.id }.take(30)
         scope.launch {
             val r = withContext(Dispatchers.IO) {
                 runCatching { YouTube.liveNow(ids, null, accessToken() ?: throw GoogleDrive.SignedOut()) }
@@ -638,6 +638,7 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         detailsJob?.cancel()
         details = YouTube.Details(v, "", v.views, 0L)
         related = emptyList()
+        relatedNone = false
         moreFromChannel = emptyList()
         detailsLoading = true
         detailsJob = scope.launch {
@@ -651,14 +652,35 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
                     runCatching { YouTube.uploads(listOf(cid), 12, apiKey, token) }.getOrDefault(emptyList())
                 }.filter { it.id != v.id }
             }
-            val words = YouTube.keyWords(v.title)
-            if (words.isNotBlank() && canSearch) {
-                related = withContext(Dispatchers.IO) {
-                    runCatching { YouTube.search(words, apiKey, token, strict = kids) }.getOrDefault(emptyList())
-                }.filter { it.id != v.id && keep(it) && (cid == null || it.channelId != cid) }.take(20)
-            }
         }
     }
+
+    var loadingRelated by mutableStateOf(false); private set
+
+    /**
+     * "More like this" for the open video: a YouTube search on its title, run only when asked
+     * (a search uses 100 of the day's 10,000 YouTube units, so not on every page).
+     */
+    fun loadRelated(kids: Boolean) {
+        val d = details ?: return
+        val v = d.video
+        val words = YouTube.keyWords(v.title)
+        if (words.isBlank() || !canSearch || loadingRelated) return
+        loadingRelated = true
+        scope.launch {
+            val token = withContext(Dispatchers.IO) { if (apiKey == null) runCatching { accessToken() }.getOrNull() else null }
+            val found = withContext(Dispatchers.IO) {
+                runCatching { YouTube.search(words, apiKey, token, strict = kids) }.getOrDefault(emptyList())
+            }
+            loadingRelated = false
+            if (details?.video?.id != v.id) return@launch
+            related = found.filter { it.id != v.id && keep(it) && (v.channelId == null || it.channelId != v.channelId) }.take(20)
+            if (related.isEmpty()) relatedNone = true
+        }
+    }
+
+    /** "More like this" was looked for and found nothing. */
+    var relatedNone by mutableStateOf(false); private set
 
     /**
      * What to offer when [v] ends and its list has nothing after it: newer videos from its channel

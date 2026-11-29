@@ -1463,7 +1463,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     // A guide that's out of date (the overnight update failed or the TV was off) or
                     // running out within a few hours updates straight away, in the background.
                     val ends = withContext(Dispatchers.IO) { activeSources().associateWith { s -> runCatching { db.guideEnd(listOf(s.id)) }.getOrDefault(0L) } }
-                    val oldGuide = activeSources().filter { t - store.lastGuide(it.id) > 20 * 3600_000L || (ends[it] ?: 0L) < t + 3 * 3600_000L }
+                    // (A playlist with no guide data at all isn't "running out": it would update every start.)
+                    val oldGuide = activeSources().filter { t - store.lastGuide(it.id) > 20 * 3600_000L || (ends[it] ?: 0L) in 1 until t + 3 * 3600_000L }
                     val stale = activeSources().filter { refreshOnStart && t - store.lastChannels(it.id) > 24 * 3600_000L }
                     if (oldGuide.isNotEmpty()) {
                         guideTriedAt = t
@@ -1739,7 +1740,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         importTraktWatched()
         refreshTeamFixtures()
         // Live streams on your YouTube channels (checked every 20 minutes at most).
-        if (inForeground && youTubeAllowed && !youTubeApprovedOnly) youtube.loadLive()
+        // Only while Home or YouTube is showing: each check costs YouTube quota.
+        if (inForeground && youTubeAllowed && !youTubeApprovedOnly && (screen == Screen.Home || screen == Screen.YouTube)) youtube.loadLive()
         val t = System.currentTimeMillis()
         val newer = activeSources().any { store.lastRefresh(it.id) > epgLoadedAt }
         if (newer) {

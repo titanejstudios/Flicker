@@ -276,9 +276,12 @@ internal fun TunerViewModel.runHealthCheck() {
         healthProgress = "Starting…"
         var done = 0
         val dead = withContext(Dispatchers.IO) {
-            HealthCheck.run(targets, { healthCancel }) { d, total, deadCount ->
+            // If you start watching part-way through, it waits (one connection at a time with most providers).
+            HealthCheck.run(targets, { healthCancel }, { mode != null && !spareStream() }) { d, total, deadCount ->
                 done = d
-                viewModelScope.launch { healthProgress = "Checked $d of $total · $deadCount offline" }
+                viewModelScope.launch {
+                    healthProgress = "Checked $d of $total · $deadCount offline" + if (mode != null && !spareStream()) " · paused while you watch" else ""
+                }
             }
         }
         val checked = targets.take(done).map { it.id }.toSet()
