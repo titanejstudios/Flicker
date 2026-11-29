@@ -379,7 +379,7 @@ fun SettingsPage(app: AppState) {
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Pill("☰ Manage groups and channels", selected = true) { managing = true }
-                    Pill(app.checking ?: "🩺 Check my channels") { app.checkChannels() }
+                    Pill(app.checking?.let { "■ Stop · $it" } ?: "🩺 Check my channels") { if (app.checking != null) app.stopChecking() else app.checkChannels() }
                     val mv = app.manageVersion
                     Pill(if (app.config.hideOffline) "✓ Hide channels that don't answer" else "Hide channels that don't answer") { app.setHideOffline(!app.config.hideOffline) }
                     if (app.config.offline.isNotEmpty()) Pill("Clear the list (${app.config.offline.size})") { app.clearOffline() }

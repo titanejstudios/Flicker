@@ -48,6 +48,10 @@ class Sync(private val config: Config) {
             .put("lists", JSONObject().put("at", config.collectionsAt).put("data", config.collectionsJson))
             .put("resume", JSONObject().put("data", JSONArray().apply { config.resume.values.forEach { put(it.toJson()) } }))
             .put("done", JSONObject().apply { config.done.entries.sortedByDescending { it.value }.take(200).forEach { (k, v) -> put(k, v.toString()) } })
+            // Which channels are offline: the newest check in the house wins (same as the TV's).
+            .put("offline", JSONObject().put("at", config.offlineChangedAt).put("checked", config.offlineCheckedAt).put("ids", JSONArray(config.offline.toList())))
+            // Each profile's own Plex progress (profiles that don't report to the Plex account).
+            .put("plexpriv", config.plexPrivateAll)
         // Profiles changed on this PC go back to the TV (the newest change wins there).
         if (config.profilesAt > 0) {
             val list = runCatching { JSONArray(config.profilesRaw) }.getOrDefault(JSONArray())
@@ -75,6 +79,7 @@ class Sync(private val config: Config) {
         // The TV whose playlists we use: the most recently seen one that has some.
         var bestSources: JSONArray? = null
         var bestSourcesAt = 0L
+        var bestHouse: String? = null
         var bestProfiles: JSONArray? = null
         var bestProfilesAt = -1L
 
@@ -108,6 +113,7 @@ class Sync(private val config: Config) {
                 if (s.length() > 0 && !d.optBoolean("phone") && at > bestSourcesAt) {
                     bestSources = s
                     bestSourcesAt = at
+                    bestHouse = d.optString("house").takeIf { it.isNotBlank() && it != "null" }
                 }
             }
             val sections = d.optJSONObject("snapshot")?.optJSONObject("sections") ?: continue
@@ -203,6 +209,29 @@ class Sync(private val config: Config) {
                     listsChanged = true
                 }
             }
+            // Offline channels: the newest list wins.
+            sections.optJSONObject("offline")?.let { o ->
+                val stamp = o.optLong("at")
+                val ids = o.optJSONArray("ids")
+                if (ids != null && stamp > config.offlineChangedAt) {
+                    config.offline = (0 until ids.length()).map { ids.getString(it) }.toSet()
+                    config.offlineChangedAt = stamp
+                    config.offlineCheckedAt = maxOf(config.offlineCheckedAt, o.optLong("checked"))
+                    listsChanged = true
+                }
+            }
+            // Plex progress kept in Flicker: item by item, the newer wins.
+            sections.optJSONObject("plexpriv")?.let { o ->
+                for (name in o.keys().asSequence().toList()) {
+                    val theirs = com.titanejstudios.tuner.data.PlexPrivate.parse(o.optJSONObject(name)?.toString())
+                    val mine = config.plexPrivate(name)
+                    val merged = com.titanejstudios.tuner.data.PlexPrivate.merge(mine, theirs)
+                    if (merged.size != mine.size || merged.any { (k, v) -> mine[k]?.at != v.at }) {
+                        config.setPlexPrivate(name, merged)
+                        listsChanged = true
+                    }
+                }
+            }
             // Your football teams: the newest choice wins.
             sections.optJSONObject("teams")?.let { r ->
                 val stamp = r.optLong("at")
@@ -259,11 +288,13 @@ class Sync(private val config: Config) {
 
         all.put(
             me,
-            JSONObject().put("name", deviceName()).put("house", "Home").put("phone", false).put("pc", true)
+            // In the same house as the TV whose playlists it uses (so the TV shares house-only things).
+            JSONObject().put("name", deviceName()).put("house", bestHouse ?: config.house).put("phone", false).put("pc", true)
                 .put("pin", config.pin ?: "").put("pin_at", config.pinAt)
                 .put("at", System.currentTimeMillis()).put("snapshot", snapshot()),
         )
         root.put("app", "Flicker").put("v", 1).put("devices", all)
+        bestHouse?.let { config.house = it }
         config.driveFileId = drive.write(token, found?.first ?: config.driveFileId, root.toString())
         config.lastSync = System.currentTimeMillis()
         config.save()
