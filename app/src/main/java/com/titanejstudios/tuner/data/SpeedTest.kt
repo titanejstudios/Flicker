@@ -64,11 +64,47 @@ object SpeedTest {
     }.getOrNull()
 
     /** How fast [url] arrives (Mbps), reading for up to 8 seconds. Live channels arrive at their own speed. */
-    fun stream(url: String, userAgent: String? = null): Double? = runCatching {
-        val c = open(url, 10_000)
-        if (userAgent != null) c.setRequestProperty("User-Agent", userAgent)
-        measure(c, Long.MAX_VALUE)
-    }.getOrNull()
+    fun stream(url: String, userAgent: String? = null): Double? = streamResult(url, userAgent).first
+
+    /**
+     * [stream], and when nothing arrived, why: "the provider said 403 (refused)", "couldn't connect"…
+     * Follows redirects itself, including http → https (Java won't), which providers' load
+     * balancers often use – the first version stopped there and reported nothing.
+     */
+    fun streamResult(url: String, userAgent: String? = null): Pair<Double?, String?> {
+        var target = url
+        try {
+            repeat(6) {
+                val c = open(target, 10_000)
+                c.instanceFollowRedirects = false
+                if (userAgent != null) c.setRequestProperty("User-Agent", userAgent)
+                val code = c.responseCode
+                if (code in 300..399) {
+                    val next = c.getHeaderField("Location") ?: return null to "the provider sent a redirect with nowhere to go"
+                    target = URL(URL(target), next).toString()
+                    c.disconnect()
+                    return@repeat
+                }
+                if (code !in 200..299) {
+                    c.disconnect()
+                    return null to "the provider said $code" + when (code) {
+                        401, 403 -> " (refused – the account may be in use on another device, or out of connections)"
+                        404 -> " (not found)"
+                        429 -> " (too many requests)"
+                        in 500..599 -> " (a problem on its side)"
+                        else -> ""
+                    }
+                }
+                val r = measure(c, Long.MAX_VALUE)
+                return r to (if (r == null) "it answered but sent almost nothing" else null)
+            }
+            return null to "too many redirects"
+        } catch (e: java.net.SocketTimeoutException) {
+            return null to "it didn't answer in time"
+        } catch (e: Exception) {
+            return null to "couldn't connect (${e.javaClass.simpleName})"
+        }
+    }
 
     private fun open(url: String, timeoutMs: Int): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = timeoutMs

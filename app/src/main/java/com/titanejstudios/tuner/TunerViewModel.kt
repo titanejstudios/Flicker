@@ -1010,19 +1010,35 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             // Your TV provider: a film downloads as fast as it can (its real speed); a channel only
             // comes as fast as it plays. Most providers allow one connection: what's playing stops first.
             var provider: Double? = null
-            val target = film?.url ?: channel?.url
-            if (target != null) {
+            if (film != null || channel != null) {
                 if (resumeLive) withContext(Dispatchers.Main) { playback.stop() }
-                speedRunning = if (film != null) "Your TV provider (a film)…" else "Your TV provider (${channel?.name})…"
-                provider = withContext(Dispatchers.IO) { com.titanejstudios.tuner.data.SpeedTest.stream(target, com.titanejstudios.tuner.data.Http.USER_AGENT) }
+                val ua = com.titanejstudios.tuner.data.Http.USER_AGENT
+                // A film first (its real speed); if the provider won't send that, a channel.
+                var why: String? = null
+                var fromFilm = false
+                if (film != null) {
+                    speedRunning = "Your TV provider (a film)…"
+                    val (r, w) = withContext(Dispatchers.IO) { com.titanejstudios.tuner.data.SpeedTest.streamResult(film.url, ua) }
+                    provider = r
+                    why = w
+                    fromFilm = r != null
+                }
+                if (provider == null && channel != null) {
+                    speedRunning = "Your TV provider (${channel.name})…"
+                    val (r, w) = withContext(Dispatchers.IO) { com.titanejstudios.tuner.data.SpeedTest.streamResult(channel.url, ua) }
+                    provider = r
+                    if (r == null) why = w ?: why
+                }
+                val p = provider
                 lines += when {
-                    provider == null -> SpeedLine("TV provider", "—", "It didn't send anything – it may be busy, or your account is in use elsewhere", warn = true)
-                    film != null -> SpeedLine("TV provider", com.titanejstudios.tuner.data.SpeedTest.mbps(provider), com.titanejstudios.tuner.data.SpeedTest.verdict(provider, needs, needsName), warn = provider < (needs?.times(1.5) ?: 12.0))
+                    p == null -> SpeedLine("TV provider", "—", "Nothing arrived: ${why ?: "no answer"}", warn = true)
+                    fromFilm -> SpeedLine("TV provider", com.titanejstudios.tuner.data.SpeedTest.mbps(p), com.titanejstudios.tuner.data.SpeedTest.verdict(p, needs, needsName), warn = p < (needs?.times(1.5) ?: 12.0))
                     else -> SpeedLine(
-                        "TV provider", com.titanejstudios.tuner.data.SpeedTest.mbps(provider),
+                        "TV provider", com.titanejstudios.tuner.data.SpeedTest.mbps(p),
                         "${channel?.name} arrived at this speed (a channel only comes as fast as it plays, so this shows it keeps up, not the provider's top speed)",
                     )
                 }
+                AppLog.info("Speed test – TV provider: " + (p?.let { com.titanejstudios.tuner.data.SpeedTest.mbps(it) } ?: "nothing ($why)"))
                 if (resumeLive && live != null) withContext(Dispatchers.Main) { startLive(live, force = true) }
                 show()
             }

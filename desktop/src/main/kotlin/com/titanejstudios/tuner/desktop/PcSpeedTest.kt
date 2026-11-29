@@ -61,11 +61,12 @@ fun PcSpeedTestDialog(app: AppState, onClose: () -> Unit) {
                 app.playingChannel = null
             }
             running = if (film != null) "Your TV provider (a film)…" else "Your TV provider (${channel?.name})…"
-            provider = withContext(Dispatchers.IO) { SpeedTest.stream(target, "VLC/3.0.21 LibVLC/3.0.21") }
+            val (r, why) = withContext(Dispatchers.IO) { SpeedTest.streamResult(target, "VLC/3.0.21 LibVLC/3.0.21") }
+            provider = r
             out += Triple(
                 "TV provider", provider?.let { SpeedTest.mbps(it) } ?: "—",
                 when {
-                    provider == null -> "It didn't send anything – it may be busy, or your account is in use elsewhere"
+                    provider == null -> "Nothing arrived: ${why ?: "no answer"}"
                     film != null -> SpeedTest.verdict(provider)
                     else -> "${channel?.name} arrived at this speed (a channel only comes as fast as it plays)"
                 },
