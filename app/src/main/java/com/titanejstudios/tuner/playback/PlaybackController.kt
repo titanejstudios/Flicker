@@ -841,6 +841,14 @@ class PlaybackController(private val context: Context) {
 
     // ---------------- Stream info ----------------
 
+    /** What the stream on screen uses (video + sound), in Mbps, when the stream says. */
+    fun bitrateMbps(): Double? {
+        fun rate(f: Format?): Int = f?.let { listOf(it.bitrate, it.averageBitrate, it.peakBitrate).firstOrNull { b -> b > 0 } } ?: 0
+        val v = rate(player.videoFormat)
+        if (v <= 0) return null
+        return (v + rate(player.audioFormat)) / 1e6
+    }
+
     fun streamInfo(): List<String> {
         val lines = ArrayList<String>()
         player.videoFormat?.let { f ->

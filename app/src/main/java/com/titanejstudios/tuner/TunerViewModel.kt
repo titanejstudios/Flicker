@@ -941,6 +941,122 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         } else showNotice("Couldn't read the VPN set-up from ${o.from}")
     }
 
+    // ---------------- Speed test ----------------
+
+    /** One line of a speed test's results. */
+    class SpeedLine(val label: String, val value: String, val verdict: String, val warn: Boolean = false)
+
+    var speedTestOpen by mutableStateOf(false)
+    var speedRunning by mutableStateOf<String?>(null); private set
+    var speedResults by mutableStateOf<List<SpeedLine>>(emptyList()); private set
+    var speedWithoutVpn by mutableStateOf<List<SpeedLine>?>(null); private set
+    var smoothStart by mutableStateOf(store.smoothStart); private set
+
+    fun toggleSmoothStart() {
+        smoothStart = !smoothStart
+        store.smoothStart = smoothStart
+        showNotice(if (smoothStart) "Smoother start on – from the next time Flicker starts" else "Smoother start off – from the next time Flicker starts")
+    }
+
+    /** Past tests, newest first: "Sat 14:02 · 54 Mbps down · provider 21 Mbps". */
+    val speedHistory: List<String>
+        get() = runCatching {
+            val a = org.json.JSONArray(store.speedHistory)
+            (0 until a.length()).map { a.getJSONObject(it).optString("line") }.filter { it.isNotBlank() }
+        }.getOrDefault(emptyList())
+
+    /**
+     * Runs the speed test: ping, download and upload (Cloudflare), your TV provider (a film from
+     * it, or the channel you're on), and Plex. With [noVpn], the VPN is off for the test and back on after.
+     */
+    fun runSpeedTest(noVpn: Boolean = false) {
+        if (speedRunning != null) return
+        val live = (mode as? PlayMode.Live)?.channel
+        val needs = playback.bitrateMbps()
+        val needsName = live?.name
+        val film = movies?.firstOrNull { it.url.startsWith("http") }
+        val channel = live ?: allChannels.firstOrNull { it.id in favouriteSet } ?: allChannels.firstOrNull()
+        val plexServer = plexFeature.servers.firstOrNull()
+        val plexEntry = plexFeature.recent.firstOrNull { !it.isShow }
+        val vpnWasOn = vpn.connected
+        val resumeLive = live != null && !spareStream()
+        viewModelScope.launch {
+            val lines = ArrayList<SpeedLine>()
+            fun show() { if (noVpn) speedWithoutVpn = lines.toList() else speedResults = lines.toList() }
+            if (noVpn) {
+                speedWithoutVpn = emptyList()
+                speedRunning = "Turning the VPN off for the test…"
+                vpn.turnOff()
+                kotlinx.coroutines.delay(2_500)
+            } else speedResults = emptyList()
+
+            speedRunning = "Ping…"
+            withContext(Dispatchers.IO) { com.titanejstudios.tuner.data.SpeedTest.ping() }?.let { ms ->
+                lines += SpeedLine("Ping", "$ms ms", com.titanejstudios.tuner.data.SpeedTest.pingVerdict(ms), warn = ms > 120)
+            } ?: run { lines += SpeedLine("Ping", "—", "No answer from the speed test (is the internet working?)", warn = true) }
+            show()
+            speedRunning = "Download speed…"
+            val down = withContext(Dispatchers.IO) { com.titanejstudios.tuner.data.SpeedTest.download() }
+            lines += if (down != null) SpeedLine("Download", com.titanejstudios.tuner.data.SpeedTest.mbps(down), com.titanejstudios.tuner.data.SpeedTest.verdict(down, needs, needsName), warn = down < (needs?.times(1.5) ?: 12.0))
+            else SpeedLine("Download", "—", "Couldn't measure it", warn = true)
+            show()
+            if (!noVpn) {
+                speedRunning = "Upload speed…"
+                withContext(Dispatchers.IO) { com.titanejstudios.tuner.data.SpeedTest.upload() }?.let { up ->
+                    lines += SpeedLine("Upload", com.titanejstudios.tuner.data.SpeedTest.mbps(up), "only matters for the phone remote away from home and backups")
+                }
+                show()
+            }
+            // Your TV provider: a film downloads as fast as it can (its real speed); a channel only
+            // comes as fast as it plays. Most providers allow one connection: what's playing stops first.
+            var provider: Double? = null
+            val target = film?.url ?: channel?.url
+            if (target != null) {
+                if (resumeLive) withContext(Dispatchers.Main) { playback.stop() }
+                speedRunning = if (film != null) "Your TV provider (a film)…" else "Your TV provider (${channel?.name})…"
+                provider = withContext(Dispatchers.IO) { com.titanejstudios.tuner.data.SpeedTest.stream(target, com.titanejstudios.tuner.data.Http.USER_AGENT) }
+                lines += when {
+                    provider == null -> SpeedLine("TV provider", "—", "It didn't send anything – it may be busy, or your account is in use elsewhere", warn = true)
+                    film != null -> SpeedLine("TV provider", com.titanejstudios.tuner.data.SpeedTest.mbps(provider), com.titanejstudios.tuner.data.SpeedTest.verdict(provider, needs, needsName), warn = provider < (needs?.times(1.5) ?: 12.0))
+                    else -> SpeedLine(
+                        "TV provider", com.titanejstudios.tuner.data.SpeedTest.mbps(provider),
+                        "${channel?.name} arrived at this speed (a channel only comes as fast as it plays, so this shows it keeps up, not the provider's top speed)",
+                    )
+                }
+                if (resumeLive && live != null) withContext(Dispatchers.Main) { startLive(live, force = true) }
+                show()
+            }
+            // Plex: the newest film, from the first server.
+            if (!noVpn && plexServer != null && plexEntry != null) {
+                speedRunning = "Plex (${plexServer.name})…"
+                val url = plexEntry.playUrl ?: withContext(Dispatchers.IO) { runCatching { com.titanejstudios.tuner.integrations.Plex(store.plexClientId).playUrlFor(plexEntry.server, plexEntry.ratingKey) }.getOrNull() }
+                val p = url?.let { withContext(Dispatchers.IO) { com.titanejstudios.tuner.data.SpeedTest.stream(it) } }
+                lines += when {
+                    p == null -> SpeedLine("Plex", "—", "Couldn't reach ${plexServer.name}", warn = true)
+                    plexEntry.server.relay -> SpeedLine("Plex", com.titanejstudios.tuner.data.SpeedTest.mbps(p), "through Plex's relay (limited to about 2 Mbps) – turn on Remote Access on the server", warn = true)
+                    else -> SpeedLine("Plex", com.titanejstudios.tuner.data.SpeedTest.mbps(p), (if (plexEntry.server.local) "on your home network" else "over the internet") + " – " + com.titanejstudios.tuner.data.SpeedTest.verdict(p))
+                }
+                show()
+            }
+            if (noVpn) {
+                speedRunning = "Turning the VPN back on…"
+                if (vpnWasOn) vpn.turnOn()
+            }
+            speedRunning = null
+            val summary = listOfNotNull(
+                java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.UK).format(java.util.Date()),
+                down?.let { com.titanejstudios.tuner.data.SpeedTest.mbps(it) + " down" },
+                provider?.let { "provider " + com.titanejstudios.tuner.data.SpeedTest.mbps(it) },
+                if (noVpn) "VPN off" else if (vpnWasOn) "VPN on" else null,
+            ).joinToString(" · ")
+            AppLog.info("Speed test: " + lines.joinToString(" · ") { "${it.label} ${it.value}" } + if (noVpn) " (VPN off)" else "")
+            val hist = runCatching { org.json.JSONArray(store.speedHistory) }.getOrDefault(org.json.JSONArray())
+            val out = org.json.JSONArray().put(org.json.JSONObject().put("at", System.currentTimeMillis()).put("line", summary))
+            for (i in 0 until minOf(hist.length(), 9)) out.put(hist.get(i))
+            store.speedHistory = out.toString()
+        }
+    }
+
     /** Closes and reopens Flicker (for settings read only at start). */
     fun restartFlicker() {
         runCatching { saveResume(syncHome = true) }

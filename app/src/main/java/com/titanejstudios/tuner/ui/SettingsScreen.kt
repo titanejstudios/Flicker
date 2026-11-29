@@ -816,6 +816,7 @@ fun SettingsScreen(vm: TunerViewModel) {
             }
 
             section("Help")
+            item { SettingRow("⚡ Speed test", subtitle = "Your internet, your TV provider and Plex", onClick = { vm.speedTestOpen = true }) }
             item {
                 SettingRow(
                     "⏱ Speed on this TV",

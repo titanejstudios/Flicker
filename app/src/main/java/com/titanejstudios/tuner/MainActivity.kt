@@ -359,6 +359,7 @@ private fun TunerApp(vm: TunerViewModel) {
                     onDismiss = { vm.dismissCrashNotice(showLog = false) },
                 )
             }
+            if (vm.speedTestOpen) com.titanejstudios.tuner.ui.SpeedTestDialog(vm)
             // The VPN from another device in the house: use it here too?
             vm.cloud.vpnFound?.let { o ->
                 MenuDialog(

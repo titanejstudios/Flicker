@@ -167,4 +167,17 @@ class ParsingTest {
         assertEquals(5L, com.titanejstudios.tuner.data.Timings.median(listOf(4, 6, 100, 1)))
         assertEquals("1.5 s", com.titanejstudios.tuner.data.Timings.seconds(1_500))
     }
+
+    @Test
+    fun speedTestVerdicts() {
+        val st = com.titanejstudios.tuner.data.SpeedTest
+        assertTrue(st.verdict(38.0).startsWith("Enough for most 4K"))
+        assertTrue(st.verdict(70.0).startsWith("Enough for any 4K"))
+        assertTrue(st.verdict(9.0).startsWith("HD may buffer"))
+        assertTrue(st.verdict(50.0, 32.0, "Sky Sports 4K").contains("enough, with room to spare"))
+        assertTrue(st.verdict(36.0, 32.0, "Sky Sports 4K").contains("only just"))
+        assertTrue(st.verdict(20.0, 32.0, "Sky Sports 4K").contains("not enough"))
+        assertEquals("38 Mbps", st.mbps(38.2))
+        assertEquals("4.5 Mbps", st.mbps(4.46))
+    }
 }

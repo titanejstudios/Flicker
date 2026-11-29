@@ -26,6 +26,22 @@ internal fun SettingsScope.quickSettings(vm: TunerViewModel) {
         )
     }
     item {
+        SettingRow(
+            "⚡ Speed test",
+            subtitle = "Your internet, your TV provider and Plex – is it fast enough for HD and 4K?",
+            detail = vm.speedHistory.firstOrNull()?.substringAfter(" · ")?.substringBefore(" · provider") ?: "",
+            onClick = { vm.speedTestOpen = true },
+        )
+    }
+    item {
+        SettingRow(
+            "Smoother start",
+            subtitle = "Waits for a few seconds of video before playing, and longer after a drop-out: fewer stops, slower channel changes (from the next start)",
+            detail = if (vm.smoothStart) "On" else "Off",
+            onClick = { vm.toggleSmoothStart() },
+        )
+    }
+    item {
         val progress = vm.healthProgress
         SettingRow(
             if (progress != null) "Stop checking channels" else "Check which channels are offline",

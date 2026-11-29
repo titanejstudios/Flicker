@@ -401,6 +401,7 @@ private fun Shell(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Un
         )
         app.timesUp?.let { why -> TimesUp(app, why) }
         if (app.liteSuggest) LiteSuggestion(app)
+        if (app.speedTestOpen) PcSpeedTestDialog(app) { app.speedTestOpen = false }
         app.timeRequest?.let { r -> TimeRequestDialog(app, r) }
         app.previously?.let { (title, plot) ->
             if (app.watching != null && !app.mini) Column(

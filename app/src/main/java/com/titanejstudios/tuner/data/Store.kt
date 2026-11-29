@@ -943,6 +943,16 @@ class Store(context: Context) {
     var hideAdult: Boolean
         get() = prefs.getBoolean("hide_adult", true)
         set(value) = prefs.edit().putBoolean("hide_adult", value).apply()
+    /** Smoother start: wait for more video before playing (and after a drop-out). */
+    var smoothStart: Boolean
+        get() = prefs.getBoolean("smooth_start", false)
+        set(value) = prefs.edit().putBoolean("smooth_start", value).apply()
+
+    /** The last few speed tests (newest first), as JSON. */
+    var speedHistory: String
+        get() = prefs.getString("speed_history", "[]") ?: "[]"
+        set(value) = prefs.edit().putString("speed_history", value).apply()
+
     /** "Playing in the YouTube app" has been explained once. */
     var ytAppNoticeShown: Boolean
         get() = prefs.getBoolean("youtube_app_notice", false)
