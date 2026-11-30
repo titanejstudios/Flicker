@@ -196,6 +196,12 @@ class LinkFeature(
         scope.launch(Dispatchers.IO) { LinkServer.remoteKey(tv.host, tv.port, k, code) }
     }
 
+    /** Typing or speaking into the TV; false if it didn't take it. */
+    suspend fun remoteText(tv: Peer, text: String, voice: Boolean): Boolean {
+        val k = store.linkKey ?: return false
+        return withContext(Dispatchers.IO) { LinkServer.remoteText(tv.host, tv.port, k, text, voice) }
+    }
+
     fun remotePlay(tv: Peer, channelId: String) {
         val k = store.linkKey ?: return
         scope.launch(Dispatchers.IO) { LinkServer.remotePlay(tv.host, tv.port, k, channelId) }

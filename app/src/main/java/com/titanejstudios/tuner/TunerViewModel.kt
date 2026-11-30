@@ -3769,6 +3769,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             arr.put(
                 org.json.JSONObject().put("id", c.id).put("n", displayNumber(c, i)).put("name", c.name)
                     .put("group", c.group).put("logo", c.logo).put("now", cur?.title)
+                    .put("fav", c.id in favouriteSet)
             )
         }
         return arr.toString()
@@ -3778,19 +3779,29 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         val o = org.json.JSONObject()
         when (val m = mode) {
             is PlayMode.Live -> {
-                val p = nowNext(m.channel.id, System.currentTimeMillis()).first
+                val (p, next) = nowNext(m.channel.id, System.currentTimeMillis())
                 o.put("title", m.channel.name).put("detail", (p?.title ?: "Live") + (if (playback.isPaused) " · paused" else ""))
+                // For the phone's "now playing" card: logo, how far through, and what's next.
+                o.put("logo", m.channel.logo ?: "").put("paused", playback.isPaused)
+                if (p != null) o.put("start", p.start).put("stop", p.stop)
+                if (next != null) o.put("next", "${hhmmOf(next.start)} ${next.title}")
                 // For the phone's "About this": what's on, and whether it's a film.
                 if (p != null) o.put("what", p.title).put("desc", p.desc ?: "")
                     .put("series", Genres.of(p.category, p.title, m.channel.group) != "Film")
             }
             is PlayMode.CatchupPlay -> o.put("title", m.programme.title).put("detail", "Catch-up · ${m.channel.name}")
+                .put("logo", m.channel.logo ?: "")
                 .put("what", m.programme.title).put("desc", m.programme.desc ?: "")
                 .put("series", Genres.of(m.programme.category, m.programme.title, m.channel.group) != "Film")
-            is PlayMode.Vod -> o.put("title", m.title).put("detail", m.subtitle ?: "Film")
+            is PlayMode.Vod -> o.put("title", m.title).put("detail", m.subtitle ?: "Film").put("logo", m.poster ?: "")
                 .put("what", m.title).put("series", m.seriesId != null)
             is PlayMode.RecordingPlay -> o.put("title", m.recording.title).put("detail", "Recording · ${m.recording.channelName}")
             null -> o.put("title", "Flicker").put("detail", "Nothing playing · ${screen.name}")
+        }
+        // Films, catch-up and recordings: how far through.
+        if (mode != null && mode !is PlayMode.Live) {
+            val d = playback.durationMs
+            if (d > 0) o.put("pos", playback.positionMs).put("dur", d).put("paused", playback.isPaused)
         }
         return o.toString()
     }
@@ -3801,7 +3812,36 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             resetTo(Screen.Home)
             return
         }
+        // The phone's volume buttons: the box's volume (shown on screen as usual).
+        if (code == android.view.KeyEvent.KEYCODE_VOLUME_UP || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN || code == android.view.KeyEvent.KEYCODE_VOLUME_MUTE) {
+            runCatching {
+                val am = getApplication<Application>().getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+                val dir = when (code) {
+                    android.view.KeyEvent.KEYCODE_VOLUME_UP -> android.media.AudioManager.ADJUST_RAISE
+                    android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> android.media.AudioManager.ADJUST_LOWER
+                    else -> android.media.AudioManager.ADJUST_TOGGLE_MUTE
+                }
+                am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, dir, android.media.AudioManager.FLAG_SHOW_UI)
+            }
+            return
+        }
         remoteKeys.tryEmit(code)
+    }
+
+    override fun text(text: String, spoken: Boolean) {
+        AppLog.info(if (spoken) "Phone remote: said something" else "Phone remote: typed something")
+        when {
+            // A box being typed in on the TV (search, a name, a playlist address…): the words go there.
+            !spoken && com.titanejstudios.tuner.ui.RemoteTyping.boxOpen -> com.titanejstudios.tuner.ui.RemoteTyping.send(text)
+            spoken -> {
+                if (screen != Screen.Search) navigate(Screen.Search)
+                voiceHeard(text)
+            }
+            else -> {
+                if (screen != Screen.Search) navigate(Screen.Search)
+                updateSearch(text)
+            }
+        }
     }
 
     override fun play(channelId: String) {

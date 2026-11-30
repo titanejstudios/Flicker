@@ -14,6 +14,8 @@ class TunerApplication : Application(), ImageLoaderFactory {
         // Safe mode must know about earlier crashes before anything else starts.
         com.titanejstudios.tuner.data.SafeMode.onAppStart(this)
         AppLog.init(this)
+        // Crash reports to sentry.io (only with a built-in key, and while Settings › Help › Send crash reports is on).
+        com.titanejstudios.tuner.data.CrashReports.init(this)
         com.titanejstudios.tuner.data.Lite.init(this)
         com.titanejstudios.tuner.data.Timings.init(this)
         // After Lite (it uses the memory check).
@@ -23,11 +25,14 @@ class TunerApplication : Application(), ImageLoaderFactory {
         com.titanejstudios.tuner.ui.ProfilePhotos.dir = java.io.File(filesDir, "avatars")
         if (com.titanejstudios.tuner.data.SafeMode.active) AppLog.info("Started in safe mode")
         AppLog.info("Device: " + com.titanejstudios.tuner.data.Lite.summary())
+        runCatching { AppLog.info("At start: " + com.titanejstudios.tuner.data.MemoryWatch.summary(this)) }
         AppLog.info("Speed (typical): " + com.titanejstudios.tuner.data.Timings.summary())
         logHowItLastClosed()
         // Older Android (Fire OS 6/7) keeps no record of why: Flicker's own note tells us.
         com.titanejstudios.tuner.data.SafeMode.endedWhileOpen(updatedAt())?.let { what ->
             AppLog.warn(what)
+            // Android 11+ has its own record (reported below), so only older ones report this.
+            if (android.os.Build.VERSION.SDK_INT < 30) com.titanejstudios.tuner.data.CrashReports.reportExit(what, null, "closed-while-open")
             com.titanejstudios.tuner.data.SafeMode.noteExit("Closed while you were using it – most likely the TV ran out of memory", System.currentTimeMillis() - 1)
         }
     }
@@ -105,6 +110,10 @@ class TunerApplication : Application(), ImageLoaderFactory {
                 val line = "Last closed ${fmt.format(java.util.Date(e.timestamp))}: ${if (updating) "it was updated" else why}$memory" + (e.description?.let { " ($it)" } ?: "")
                 if (unexpected) {
                     AppLog.warn(line + (trace?.let { "\n$it" } ?: ""))
+                    // Sentry reports crashes in the TV's own code and freezes itself; the rest only Android knows about.
+                    if (e.reason != android.app.ApplicationExitInfo.REASON_CRASH_NATIVE && e.reason != android.app.ApplicationExitInfo.REASON_ANR) {
+                        com.titanejstudios.tuner.data.CrashReports.reportExit(line, trace, if (outOfMemory) "out-of-memory" else "reason-${e.reason}")
+                    }
                     com.titanejstudios.tuner.data.SafeMode.noteExit("${why.replaceFirstChar { it.uppercase() }}$memory", e.timestamp)
                 } else AppLog.info(line)
             }
@@ -139,7 +148,8 @@ class TunerApplication : Application(), ImageLoaderFactory {
     /** Logos and programme pictures are cached on disk so they appear instantly next time. */
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         // Lite mode: half the pictures kept in memory, each at half the size (no see-through needed for posters).
-        .memoryCache { MemoryCache.Builder(this).maxSizePercent(if (com.titanejstudios.tuner.data.Lite.on) 0.10 else 0.20).build() }
+        // Also on boxes that run apps as 32-bit: they only get about 3 GB of room in all for everything, pictures included.
+        .memoryCache { MemoryCache.Builder(this).maxSizePercent(if (com.titanejstudios.tuner.data.Lite.on || !com.titanejstudios.tuner.data.MemoryWatch.is64) 0.10 else 0.20).build() }
         .allowRgb565(com.titanejstudios.tuner.data.Lite.on)
         .diskCache {
             DiskCache.Builder()

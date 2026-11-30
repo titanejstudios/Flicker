@@ -4,6 +4,8 @@
 # Keep line numbers so crash reports stay readable.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+# ...and Flicker's own names, so a crash report says where it happened (unused code is still removed).
+-keepnames class com.titanejstudios.tuner.** { *; }
 
 # Background workers and receivers are created by name.
 -keep class com.titanejstudios.tuner.tv.GuideRefreshWorker { <init>(...); }

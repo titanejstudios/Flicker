@@ -57,8 +57,14 @@ object SafeMode {
         val javaMb = (rt.totalMemory() - rt.freeMemory()) / 1_048_576
         val nativeMb = android.os.Debug.getNativeHeapAllocatedSize() / 1_048_576
         val memory = "Flicker used ${javaMb} MB (+${nativeMb} MB native) of ${rt.maxMemory() / 1_048_576} MB; " +
-            "the TV had ${mi.availMem / 1_048_576} MB free" + if (mi.lowMemory) " (low on memory)" else ""
+            "the TV had ${mi.availMem / 1_048_576} MB free" + (if (mi.lowMemory) " (low on memory)" else "") +
+            runCatching {
+                val s = MemoryWatch.snapshot()
+                MemoryWatch.check(context, s)
+                "; " + MemoryWatch.summary(context, s)
+            }.getOrDefault("")
         p.edit().putLong("hb_at", System.currentTimeMillis()).putString("hb_doing", doing).putString("hb_memory", memory).apply()
+        CrashReports.update(doing, memory)
     }
 
     /** Left the screen normally (home button, another app): not a surprise if Android ends it later. */

@@ -578,6 +578,17 @@ fun SettingsPage(app: AppState) {
                     Pill("Open the log") { runCatching { java.awt.Desktop.getDesktop().open(com.titanejstudios.tuner.data.AppLog.file) } }
                     Pill("↻") { logVersion++ }
                 }
+                if (PcCrashReports.available) {
+                    Spacer(Modifier.height(10.dp))
+                    var reports by remember { mutableStateOf(PcCrashReports.wanted) }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Pill(if (reports) "📨 Send crash reports: On" else "📨 Send crash reports: Off", selected = reports) {
+                            reports = !reports
+                            PcCrashReports.setWanted(reports)
+                        }
+                        Text("If Flicker crashes, the details are sent so it can be fixed – never your playlist links, passwords or channels.", color = Soft, fontSize = 12.sp)
+                    }
+                }
             }
         }
 
