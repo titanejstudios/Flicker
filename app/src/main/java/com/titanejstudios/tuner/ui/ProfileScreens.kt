@@ -65,7 +65,11 @@ fun ProfilePickerScreen(vm: TunerViewModel) {
     ) {
         Text("Who's watching?", fontSize = if (narrowScreen()) 30.sp else 40.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
         Spacer(Modifier.height(36.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        // Room round the edges, so the chosen profile can grow (and show its border) without being cut off.
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 28.dp, vertical = 20.dp),
+        ) {
             items(vm.profiles.size, key = { vm.profiles[it].id }) { i ->
                 val p = vm.profiles[i]
                 FocusSurface(
@@ -95,7 +99,7 @@ fun ProfilePickerScreen(vm: TunerViewModel) {
                 }
             }
         }
-        Spacer(Modifier.height(30.dp))
+        Spacer(Modifier.height(10.dp))
         Text("Add or edit profiles in Settings", color = TunerColors.TextSecondary, fontSize = 15.sp)
     }
 }

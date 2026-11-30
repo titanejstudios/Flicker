@@ -947,7 +947,12 @@ fun YouTubeListScreen(vm: TunerViewModel) {
             }
         }
         if (yt.listLoading) item(span = { GridItemSpan(maxLineSpan) }) { Header("Loading…", narrow) }
-        items(videos.size, key = { "v" + videos[it].id }) { i -> VideoCard(vm, videos[i], narrow, videos, details = true) }
+        items(videos.size, key = { "v" + videos[it].id }) { i ->
+            VideoCard(vm, videos[i], narrow, videos, details = true)
+            // Near the end of a channel's videos: fetch the next 50, so you can keep scrolling back.
+            if (i >= videos.size - 12 && yt.listHasMore) LaunchedEffect(videos.size) { yt.loadMoreList() }
+        }
+        if (yt.listMoreLoading) item(span = { GridItemSpan(maxLineSpan) }) { Header("Loading more…", narrow) }
     }
     YouTubeVideoMenu(vm)
 }

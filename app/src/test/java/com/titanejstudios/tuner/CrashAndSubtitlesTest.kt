@@ -86,4 +86,15 @@ class CrashAndSubtitlesTest {
         assertEquals(0.2f, com.titanejstudios.tuner.ui.remoteProgress(film, 6_000L, 5_000L)!!, 0.001f)
         assertEquals(null, com.titanejstudios.tuner.ui.remoteProgress(org.json.JSONObject(), 0L, 0L))
     }
+
+    @Test
+    fun trimmingKeepsLinesSteady() {
+        val words = (1..400).joinToString(" ") { "word$it" }
+        val h = StringBuilder(words)
+        val before = LiveSubtitles.rollUp(h.toString(), 50, 4)
+        LiveSubtitles.trimHistory(h, 50)
+        assertTrue(h.length < words.length)
+        // The lines on screen are exactly the same after trimming.
+        assertEquals(before, LiveSubtitles.rollUp(h.toString(), 50, 4))
+    }
 }

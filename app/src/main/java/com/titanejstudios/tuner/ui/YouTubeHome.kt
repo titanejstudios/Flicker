@@ -509,7 +509,14 @@ fun YouTubeVideoScreen(vm: TunerViewModel) {
                 else -> Unit
             }
         }
-        if (yt.moreFromChannel.isNotEmpty()) item(key = "more") { VideoRow(vm, "More from ${v.channel}", yt.moreFromChannel, side, cardW, narrow) }
+        if (yt.moreFromChannel.isNotEmpty()) {
+            item(key = "more") { VideoRow(vm, "More from ${v.channel}", yt.moreFromChannel, side, cardW, narrow) }
+            if (v.channelId != null && !vm.youTubeApprovedOnly) item(key = "more-all") {
+                Row(Modifier.padding(horizontal = side)) {
+                    PillButton("See all from ${v.channel} ›", { vm.openYouTubeChannel(v) }, compact = true)
+                }
+            }
+        }
         if (yt.related.isNotEmpty()) item(key = "like") { VideoRow(vm, "More like this", yt.related, side, cardW, narrow) }
         else if (yt.canSearch) item(key = "like-ask") {
             Row(Modifier.padding(horizontal = side), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
