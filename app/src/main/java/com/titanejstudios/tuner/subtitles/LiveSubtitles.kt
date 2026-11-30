@@ -184,6 +184,7 @@ object LiveSubtitles {
         googleAvailable = android.os.Build.VERSION.SDK_INT >= 33 && GoogleSpeech.available(context)
         engine = if (prefs.getString("engine", "flicker") == "google" && googleAvailable) "google" else "flicker"
         accuracy = prefs.getString("accuracy", "standard") ?: "standard"
+        loadLook(context)
         // An older download (from before there was a choice) is the standard model.
         on = usable && prefs.getBoolean("on", false)
         listening = on && inPlayer
@@ -374,32 +375,76 @@ object LiveSubtitles {
     // --- Showing the words ----------------------------------------------------------------------
 
     private val history = StringBuilder()
+    /** Finished sentences not yet shown in "whole sentences" style (shown together once there's a pause). */
+    private var lastSentence = ""
+
+    /** "rolling" (moves as words arrive) or "sentences" (each finished sentence stays up until the next). */
+    var style by mutableStateOf("rolling"); private set
+    /** Lines shown: 2, 3 or 4. */
+    var lines by mutableStateOf(3); private set
+
+    fun setLook(context: Context, style: String = this.style, lines: Int = this.lines) {
+        this.style = if (style == "sentences") "sentences" else "rolling"
+        this.lines = lines.coerceIn(2, 4)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("style", this.style).putInt("lines", this.lines).apply()
+        // Redraw what's up now in the new style.
+        if (this.style == "sentences") showSentence(lastSentence) else show(history.toString())
+    }
+
+    internal fun loadLook(context: Context) {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        style = if (p.getString("style", "rolling") == "sentences") "sentences" else "rolling"
+        lines = p.getInt("lines", 3).coerceIn(2, 4)
+    }
 
     /** A finished sentence: kept for the next few seconds' captions. */
     internal fun finished(text: String) {
         if (text.isBlank()) return
         if (history.isNotEmpty()) history.append(' ')
         history.append(text)
-        if (history.length > 300) history.delete(0, history.length - 300)
-        show(history.toString())
+        trimHistory(history, LINE_CHARS)
+        lastSentence = text.trim()
+        if (style == "sentences") showSentence(lastSentence) else show(history.toString())
     }
 
-    /** The words still being heard. */
+    /** The words still being heard (not shown in "whole sentences" style). */
     internal fun partial(text: String) {
+        if (style == "sentences") return
         show(if (text.isBlank()) history.toString() else (history.toString() + " " + text).trim())
     }
 
     internal fun clear() {
         history.setLength(0)
+        lastSentence = ""
         caption = ""
     }
 
     private fun show(all: String) {
-        caption = rollUp(all, LINE_CHARS, 2)
+        caption = rollUp(all, LINE_CHARS, lines)
         captionAt = System.currentTimeMillis()
     }
 
-    private const val LINE_CHARS = 42
+    private fun showSentence(text: String) {
+        // A long sentence shows its end (the newest words).
+        caption = rollUp(text, LINE_CHARS, lines)
+        captionAt = System.currentTimeMillis()
+    }
+
+    /** About 50 letters a line: fewer lines filling up means the text moves less often. */
+    const val LINE_CHARS = 50
+
+    /**
+     * Keeps the words to about a dozen lines by dropping whole lines from the start, so the
+     * remaining lines break in exactly the same places (nothing on screen jumps).
+     */
+    fun trimHistory(history: StringBuilder, width: Int, keepLines: Int = 12) {
+        if (history.length <= width * (keepLines + 4)) return
+        val all = rollUp(history.toString(), width, Int.MAX_VALUE).split("\n")
+        if (all.size <= keepLines) return
+        history.setLength(0)
+        history.append(all.takeLast(keepLines).joinToString(" "))
+    }
 
     /**
      * Like TV subtitles: the words split into lines of up to [width] characters (whole words), and

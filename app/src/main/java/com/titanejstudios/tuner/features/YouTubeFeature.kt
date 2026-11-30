@@ -317,13 +317,49 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
     var listPopular by mutableStateOf(false); private set
     var listIsLater by mutableStateOf(false); private set
     private var listJob: Job? = null
+    /** A channel's newest videos load 50 at a time: where the next 50 are (null = no more). */
+    private var listNext: Pair<String, String>? = null
+    var listMoreLoading by mutableStateOf(false); private set
+    val listHasMore: Boolean get() = listNext != null
 
     fun openChannel(channelId: String, name: String, kids: Boolean, popular: Boolean = false) {
         listTitle = name
         listChannelId = channelId
         listPopular = popular
         listIsLater = false
-        loadList { YouTube.channelVideos(channelId, popular, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null, kids) }
+        if (popular) {
+            loadList { YouTube.channelVideos(channelId, true, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null, kids) }
+            return
+        }
+        // Newest: the first 50, then more as you scroll (see loadMoreList).
+        loadList {
+            val page = YouTube.uploadsPage(channelId, null, null, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null)
+            listNext = page.next?.let { page.playlistId to it }
+            page.videos.filter { keep(it) }
+        }
+    }
+
+    /** Scrolled near the end of a channel's videos: the next 50 (about 2 units). */
+    fun loadMoreList() {
+        val (playlist, token) = listNext ?: return
+        if (listMoreLoading || listLoading) return
+        val forChannel = listChannelId
+        listMoreLoading = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { YouTube.uploadsPage(forChannel ?: "", playlist, token, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null) }
+            }
+            listMoreLoading = false
+            if (listChannelId != forChannel || listPopular) return@launch
+            r.onSuccess { page ->
+                listNext = page.next?.let { page.playlistId to it }
+                val have = listVideos.map { it.id }.toHashSet()
+                listVideos = listVideos + page.videos.filter { it.id !in have && keep(it) }
+            }.onFailure {
+                AppLog.warn("YouTube: couldn't load more from the channel", it)
+                listNext = null
+            }
+        }
     }
 
     fun openPlaylist(p: YouTube.Playlist) {
@@ -350,6 +386,8 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
 
     private fun loadList(load: () -> List<YouTube.Video>) {
         listJob?.cancel()
+        listNext = null
+        listMoreLoading = false
         listVideos = emptyList()
         listStatus = null
         listLoading = true
@@ -649,7 +687,7 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
             val cid = v.channelId ?: d?.video?.channelId
             if (cid != null) {
                 moreFromChannel = withContext(Dispatchers.IO) {
-                    runCatching { YouTube.uploads(listOf(cid), 12, apiKey, token) }.getOrDefault(emptyList())
+                    runCatching { YouTube.uploads(listOf(cid), 20, apiKey, token) }.getOrDefault(emptyList())
                 }.filter { it.id != v.id }
             }
         }

@@ -28,36 +28,40 @@ import com.titanejstudios.tuner.subtitles.LiveSubtitles
 import com.titanejstudios.tuner.subtitles.LiveSubtitles.Status
 import kotlinx.coroutines.delay
 
-/** The live subtitle words over the picture: two lines that roll up, gone after a few quiet seconds. */
+/** The live subtitle words over the picture: lines that roll up (or whole sentences), gone after a quiet spell. */
 @Composable
 fun BoxScope.LiveCaptionOverlay() {
     if (!LiveSubtitles.on) return
     val text = LiveSubtitles.caption
     val at = LiveSubtitles.captionAt
+    val hold = if (LiveSubtitles.style == "sentences") SENTENCE_HOLD_MS else HOLD_MS
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(at) {
         now = System.currentTimeMillis()
-        delay(HOLD_MS)
+        delay(hold)
         now = System.currentTimeMillis()
     }
-    if (text.isBlank() || now - at > HOLD_MS) return
+    if (text.isBlank() || now - at > hold) return
     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 48.dp, start = 48.dp, end = 48.dp), contentAlignment = Alignment.BottomCenter) {
         Text(
             text,
             color = Color.White,
             fontSize = (26 * SubtitleLook.scale).sp,
             lineHeight = (32 * SubtitleLook.scale).sp,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
+            // Left-aligned, so words don't shuffle sideways as they arrive.
+            textAlign = TextAlign.Start,
+            maxLines = LiveSubtitles.lines,
             // The lines are already split (see LiveSubtitles.rollUp), so they don't jump about as words arrive.
             softWrap = false,
-            modifier = Modifier.widthIn(max = 900.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xB3000000)).padding(horizontal = 14.dp, vertical = 6.dp),
+            modifier = Modifier.widthIn(max = 1100.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xB3000000)).padding(horizontal = 14.dp, vertical = 6.dp),
         )
     }
 }
 
 /** How long the last words stay up once nothing more is said. */
-private const val HOLD_MS = 7_000L
+private const val HOLD_MS = 10_000L
+/** "Whole sentences": the last one stays a little longer still. */
+private const val SENTENCE_HOLD_MS = 14_000L
 
 /** Settings › Watching › Sound & subtitles. */
 @Composable
@@ -130,6 +134,19 @@ fun LiveSubtitlesSetting(vm: TunerViewModel) {
                     add(MenuItem("Speech: Google's (try it)", if (google) "✓" else LiveSubtitles.googleProblem?.let { "didn't work last time – $it" } ?: "better with British voices and names; uses no memory in Flicker") {
                         LiveSubtitles.setEngine(ctx, "google")
                         vm.showNotice("💬 Trying Google's speech – if it doesn't work on this box, Flicker goes back to its own")
+                    })
+                }
+                // How the words are shown.
+                if (LiveSubtitles.usable) {
+                    val rolling = LiveSubtitles.style == "rolling"
+                    add(MenuItem("Style: rolling", if (rolling) "✓" else "moves as words are said, like live TV subtitles") {
+                        LiveSubtitles.setLook(ctx, style = "rolling")
+                    })
+                    add(MenuItem("Style: whole sentences", if (!rolling) "✓" else "each sentence stays up until the next – a moment behind, easier to read") {
+                        LiveSubtitles.setLook(ctx, style = "sentences")
+                    })
+                    add(MenuItem("Lines: ${LiveSubtitles.lines}", "2, 3 or 4 – more lines stay up longer") {
+                        LiveSubtitles.setLook(ctx, lines = if (LiveSubtitles.lines >= 4) 2 else LiveSubtitles.lines + 1)
                     })
                 }
                 // The bigger model: phones and other devices with plenty of memory.

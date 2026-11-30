@@ -151,6 +151,32 @@ object YouTube {
         return withoutShorts(list.distinctBy { it.id }, apiKey, access)
     }
 
+    /** One page of a channel's uploads, and where the next page is (null at the end). */
+    class Page(val videos: List<Video>, val playlistId: String, val next: String?)
+
+    /**
+     * A page of a channel's uploads, newest first: 50 at a time, about 2 units a page. The first
+     * page finds which uploads list the channel has (without Shorts if it can); the rest follow on.
+     */
+    fun uploadsPage(channelId: String, playlistId: String?, pageToken: String?, apiKey: String?, access: String?): Page {
+        val tok = pageToken?.let { "&pageToken=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: ""
+        val tries = playlistId?.let { listOf(it) } ?: listOf("UULF" + channelId.drop(2), "UU" + channelId.drop(2))
+        var last: Throwable? = null
+        for (pl in tries) {
+            val o = runCatching { get("$API/playlistItems?part=snippet&maxResults=50&playlistId=$pl$tok", apiKey, access) }
+                .onFailure { last = it }.getOrNull() ?: continue
+            val items = o.optJSONArray("items") ?: JSONArray()
+            val list = (0 until items.length()).mapNotNull { i ->
+                val sn = items.optJSONObject(i)?.optJSONObject("snippet") ?: return@mapNotNull null
+                val id = sn.optJSONObject("resourceId")?.optString("videoId")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                video(id, sn)
+            }
+            val next = o.optString("nextPageToken").takeIf { it.isNotBlank() }
+            return Page(withoutShorts(list.distinctBy { it.id }, apiKey, access), pl, next)
+        }
+        throw last ?: java.io.IOException("Couldn't load this channel")
+    }
+
     /** A channel's videos: newest (about 1 unit) or most popular (a search, 100 units). */
     fun channelVideos(channelId: String, popular: Boolean, apiKey: String?, access: String?, strict: Boolean): List<Video> =
         if (popular) search("", apiKey, access, strict, channelId = channelId, order = "viewCount")
