@@ -32,6 +32,14 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
 
     private fun client() = Plex(store.plexClientId)
 
+    /** Looks for a server again (its address may have changed); null if it can't be reached. */
+    suspend fun findServerAgain(machineId: String): Plex.Server? = withContext(Dispatchers.IO) {
+        val token = activeToken() ?: return@withContext null
+        val found = runCatching { client().servers(token) }.getOrNull() ?: return@withContext null
+        if (found.isNotEmpty()) servers = found
+        found.firstOrNull { it.machineId == machineId }
+    }
+
     /** The Plex Home user this profile watches as (null = the main account). */
     var userToken: String? = null; private set
 

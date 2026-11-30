@@ -190,16 +190,19 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
         )
     }
 
-    // Part-watched before: carry on from there. (Turning subtitles on or off restarts the
-    // player where it was – YouTube only takes that setting when it starts.)
+    // Part-watched before: carry on from there.
     var startAt by remember(video.id) { mutableFloatStateOf(vm.youtube.resumeAt(video.id)) }
     val captions = vm.ytCaptions
     val quality = vm.youtube.quality
+    // The player on screen (set just below), for switching subtitles while it plays.
+    var currentView: android.view.View? = null
+    // Subtitles change straight away, without reloading the video (see YouTubeCaptions).
     fun toggleCaptions() {
-        startAt = position
-        player = null
-        speed = 1f
         vm.toggleYouTubeCaptions()
+        val on = vm.ytCaptions
+        if (plainPage) web.value?.let { com.titanejstudios.tuner.integrations.YouTubeCaptions.switchInPage(it, on) }
+        else currentView?.let { com.titanejstudios.tuner.integrations.YouTubeCaptions.switchInPlayer(it, on) }
+        vm.showNotice(if (on) "CC Subtitles on" else "CC Subtitles off")
     }
     // Quality is set as the page loads, so changing it restarts the player where it was.
     fun changeQuality() {
@@ -211,7 +214,7 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
     }
     // The end of the video: "Up next" (the list's next video, or more from the channel) with a countdown.
     var ended by remember(video.id) { mutableStateOf(false) }
-    val view = remember(video.id, captions, quality) {
+    val view = remember(video.id, quality) {
         YouTubePlayerView(context).apply {
             enableAutomaticInitialization = false
             keepScreenOn = true
@@ -225,6 +228,8 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
                 .origin("https://" + context.packageName).build()
             // Lite mode (older sticks): H.264 instead of VP9/AV1, so it plays smoothly; and the quality cap.
             com.titanejstudios.tuner.integrations.YouTubeSmooth.forPlayer(this, quality)
+            // Subtitles really off (YouTube otherwise remembers them being on), or on.
+            com.titanejstudios.tuner.integrations.YouTubeCaptions.apply(this, captions)
             initialize(object : AbstractYouTubePlayerListener() {
                 override fun onReady(youTubePlayer: YouTubePlayer) {
                     player = youTubePlayer
@@ -266,6 +271,7 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
             }, true, options)
         }
     }
+    currentView = view
     LaunchedEffect(seekToken) {
         if (pendingSeek == null) return@LaunchedEffect
         delay(650)
@@ -627,7 +633,7 @@ private fun PlainYouTubePage(
 ) {
     val context = LocalContext.current
     val referrer = "https://" + context.packageName
-    val page = remember(id, captions, quality) {
+    val page = remember(id, quality) {
         WebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -637,9 +643,15 @@ private fun PlainYouTubePage(
             isFocusableInTouchMode = false
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             keepScreenOn = true
-            val smooth = com.titanejstudios.tuner.integrations.YouTubeSmooth.scriptFor(quality)
-            // Older web viewers: the script goes into YouTube's page as Flicker fetches it.
-            val addOnLoad = smooth != null && !com.titanejstudios.tuner.integrations.YouTubeSmooth.forPlayer(this, quality)
+            val smoothNeeded = com.titanejstudios.tuner.integrations.YouTubeSmooth.scriptFor(quality)
+            val smoothLate = smoothNeeded != null && !com.titanejstudios.tuner.integrations.YouTubeSmooth.forPlayer(this, quality)
+            val captionsLate = !com.titanejstudios.tuner.integrations.YouTubeCaptions.apply(this, captions)
+            // Older web viewers: the scripts go into YouTube's page as Flicker fetches it.
+            val smooth = listOfNotNull(
+                if (smoothLate) smoothNeeded else null,
+                if (captionsLate) com.titanejstudios.tuner.integrations.YouTubeCaptions.pageScript(captions) else null,
+            ).joinToString("\n").ifBlank { null }
+            val addOnLoad = smooth != null
             webViewClient = object : android.webkit.WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView?, request: android.webkit.WebResourceRequest?): android.webkit.WebResourceResponse? {
                     if (addOnLoad && request != null && request.isForMainFrame) {

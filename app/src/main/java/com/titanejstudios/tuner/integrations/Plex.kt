@@ -47,6 +47,61 @@ class Plex(private val clientId: String) {
         return part?.takeIf { it.isNotBlank() }?.let { "${server.uri}$it?X-Plex-Token=${server.token}" }
     }
 
+    /** A film or episode's file, and how demanding it is. */
+    class PlayInfo(val originalUrl: String, val bitrateKbps: Int, val height: Int)
+
+    /** The original file's address, its bitrate (kbps, 0 if Plex doesn't say) and picture height. */
+    fun playInfo(server: Server, ratingKey: String): PlayInfo? {
+        val root = JSONObject(read(open("${server.uri}/library/metadata/$ratingKey", token = server.token, timeoutMs = 10_000)))
+        val m = root.optJSONObject("MediaContainer")?.optJSONArray("Metadata")?.optJSONObject(0) ?: return null
+        val media = m.optJSONArray("Media")?.optJSONObject(0) ?: return null
+        val part = media.optJSONArray("Part")?.optJSONObject(0)?.optString("key")?.takeIf { it.isNotBlank() } ?: return null
+        return PlayInfo("${server.uri}$part?X-Plex-Token=${server.token}", media.optInt("bitrate"), media.optInt("height"))
+    }
+
+    /**
+     * Plex converting the film as it plays, to at most [maxKbps] (what Plex's own app does away from
+     * home). HLS, the whole length, so resuming and seeking work as usual.
+     */
+    fun transcodeUrl(server: Server, ratingKey: String, maxKbps: Int, session: String): String =
+        "${server.uri}/video/:/transcode/universal/start.m3u8?" + transcodeParams(server, ratingKey, maxKbps, session)
+
+    private fun transcodeParams(server: Server, ratingKey: String, maxKbps: Int, session: String): String {
+        fun e(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+        val res = when {
+            maxKbps >= 12_000 -> "1920x1080"
+            maxKbps >= 4_000 -> "1280x720"
+            else -> "854x480"
+        }
+        return listOf(
+            "path" to "/library/metadata/$ratingKey", "mediaIndex" to "0", "partIndex" to "0",
+            "protocol" to "hls", "fastSeek" to "1", "directPlay" to "0", "directStream" to "1",
+            "directStreamAudio" to "1", "copyts" to "1", "location" to "wan",
+            "maxVideoBitrate" to maxKbps.toString(), "videoBitrate" to maxKbps.toString(),
+            "videoQuality" to "100", "videoResolution" to res, "subtitles" to "none",
+            "session" to session, "X-Plex-Session-Identifier" to session,
+            "X-Plex-Client-Identifier" to clientId, "X-Plex-Product" to "Flicker", "X-Plex-Platform" to "Android",
+            "X-Plex-Device" to "Android TV", "X-Plex-Token" to server.token,
+        ).joinToString("&") { (k, v) -> "$k=${e(v)}" }
+    }
+
+    /** Whether this server will convert films for Flicker (its owner can turn that off). */
+    fun canTranscode(server: Server, ratingKey: String, maxKbps: Int, session: String): Boolean = runCatching {
+        val conn = open("${server.uri}/video/:/transcode/universal/decision?" + transcodeParams(server, ratingKey, maxKbps, session), token = server.token, timeoutMs = 10_000)
+        val root = JSONObject(read(conn)).optJSONObject("MediaContainer") ?: return@runCatching true
+        val code = root.optInt("generalDecisionCode", 0)
+        // 1000s = fine; 2000s and up = Plex won't (conversion turned off, not allowed, server busy…).
+        code == 0 || code < 2000
+    }.getOrDefault(false)
+
+    /** Tells the server Flicker's finished, so it stops converting. */
+    fun stopTranscode(server: Server, session: String) {
+        runCatching {
+            val conn = open("${server.uri}/video/:/transcode/universal/stop?session=${java.net.URLEncoder.encode(session, "UTF-8")}", token = server.token, timeoutMs = 5_000)
+            try { conn.responseCode } finally { conn.disconnect() }
+        }
+    }
+
     private fun open(url: String, method: String = "GET", token: String? = null, timeoutMs: Int = 10_000): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method

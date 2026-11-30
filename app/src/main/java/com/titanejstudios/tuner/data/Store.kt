@@ -943,6 +943,14 @@ class Store(context: Context) {
     var hideAdult: Boolean
         get() = prefs.getBoolean("hide_adult", true)
         set(value) = prefs.edit().putBoolean("hide_adult", value).apply()
+    /** Plex films away from home: "auto" (Plex converts big films to fit the connection) or "original". */
+    var plexQuality: String
+        get() = prefs.getString("plex_quality", "auto") ?: "auto"
+        set(value) = prefs.edit().putString("plex_quality", value).apply()
+    /** The last speed test's Plex result (Mbps), 0 = not measured. */
+    var plexMbps: Float
+        get() = prefs.getFloat("plex_mbps", 0f)
+        set(value) = prefs.edit().putFloat("plex_mbps", value).apply()
     /** Smoother start: wait for more video before playing (and after a drop-out). */
     var smoothStart: Boolean
         get() = prefs.getBoolean("smooth_start", false)

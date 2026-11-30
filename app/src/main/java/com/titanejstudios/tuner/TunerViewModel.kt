@@ -1034,7 +1034,11 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 lines += when {
                     p == null -> SpeedLine("Plex", "—", "Couldn't reach ${plexServer.name}", warn = true)
                     plexEntry.server.relay -> SpeedLine("Plex", com.titanejstudios.tuner.data.SpeedTest.mbps(p), "through Plex's relay (limited to about 2 Mbps) – turn on Remote Access on the server", warn = true)
-                    else -> SpeedLine("Plex", com.titanejstudios.tuner.data.SpeedTest.mbps(p), (if (plexEntry.server.local) "on your home network" else "over the internet") + " – " + com.titanejstudios.tuner.data.SpeedTest.verdict(p))
+                    else -> {
+                        // Remembered: Plex's Auto quality fits films to it.
+                        if (!plexEntry.server.local) store.plexMbps = p.toFloat()
+                        SpeedLine("Plex", com.titanejstudios.tuner.data.SpeedTest.mbps(p), (if (plexEntry.server.local) "on your home network" else "over the internet") + " – " + com.titanejstudios.tuner.data.SpeedTest.verdict(p))
+                    }
                 }
                 show()
             }
@@ -2470,6 +2474,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     fun stopPlayback() {
+        stopPlexConversion()
         trackStats(flush = true)
         finishLiveWatch()
         upgradeJob?.cancel()
@@ -4405,12 +4410,116 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             reportsToPlex() -> item.viewOffsetMs
             else -> plexPrivate[item.ratingKey]?.takeIf { !it.watched }?.positionMs ?: 0L
         }
-        playback.play(url, live = false, startPositionMs = startMs, metadata = meta.build())
+        startPlexPlayback(item, url, startMs, meta.build())
         (mode as? PlayMode.Vod)?.let { maybeRecap(it, startMs) }
         com.titanejstudios.tuner.data.SafeMode.doing = "Watching ${item.title}" + (item.subtitle?.let { " $it" } ?: "") + " on Plex"
         lookUpPlexPlaying(item)
         sendHa("playing", mapOf("kind" to "plex", "title" to item.title, "subtitle" to item.subtitle))
         navigate(Screen.Player)
+    }
+
+    // ---------------- Plex quality away from home ----------------
+
+    /** Plex conversions Flicker started (server and session), stopped when it's done with them. */
+    private val plexSessions = ArrayList<Pair<Plex.Server, String>>()
+    /** Already looked for the server again on this film (once is enough). */
+    private var plexFoundAgain = false
+
+    var plexQuality by mutableStateOf(store.plexQuality); private set
+
+    fun togglePlexQuality() {
+        plexQuality = if (plexQuality == "auto") "original" else "auto"
+        store.plexQuality = plexQuality
+    }
+
+    /**
+     * Away from home (Settings › Plex quality: Auto), a film too big for the connection is converted
+     * by Plex to fit, with lower qualities to step down to if it keeps stopping; at home, or set to
+     * Original, the original file plays.
+     */
+    private fun startPlexPlayback(item: Plex.Item, url: String, startMs: Long, meta: MediaMetadata) {
+        stopPlexConversion()
+        plexFoundAgain = false
+        playback.onGivingUp = { pos -> plexFindAgain(item, pos, meta) }
+        if (store.plexQuality == "original" || item.server.local) {
+            AppLog.info("Plex: playing the original file (" + (if (item.server.local) "on your home network" else "quality set to Original") + ")")
+            playback.play(url, live = false, startPositionMs = startMs, metadata = meta)
+            return
+        }
+        viewModelScope.launch {
+            val urls = withContext(Dispatchers.IO) { plexUrls(item, url) }
+            if (!stillPlayingPlex(item)) return@launch
+            playback.play(urls.first(), live = false, startPositionMs = startMs, metadata = meta, alternates = urls.drop(1))
+        }
+    }
+
+    /** The addresses to try, best first (see PlexQuality.plan). On the IO thread. */
+    private fun plexUrls(item: Plex.Item, original: String): List<String> {
+        val plex = Plex(store.plexClientId)
+        val info = runCatching { plex.playInfo(item.server, item.ratingKey) }.getOrNull()
+        val measured = store.plexMbps
+        val plan = com.titanejstudios.tuner.data.PlexQuality.plan(store.plexQuality, item.server.local, item.server.relay, info?.bitrateKbps ?: 0, measured)
+        val base = java.util.UUID.randomUUID().toString()
+        val session = { kbps: Int -> "flicker-$base-$kbps" }
+        val firstConvert = plan.firstOrNull { it != null }
+        val canConvert = firstConvert != null && plex.canTranscode(item.server, item.ratingKey, firstConvert, session(firstConvert))
+        val steps = if (firstConvert == null || canConvert) plan else listOf(null)
+        if (firstConvert != null && !canConvert) AppLog.info("Plex: ${item.server.name} won't convert films for Flicker – playing the original file")
+        AppLog.info(
+            "Plex: ${item.title} is " + (info?.bitrateKbps?.takeIf { it > 0 }?.let { "%.1f Mbps".format(java.util.Locale.UK, it / 1000.0) } ?: "? Mbps") +
+                (info?.height?.takeIf { it > 0 }?.let { ", ${it}p" } ?: "") +
+                "; server " + (if (item.server.relay) "through Plex's relay" else "over the internet") +
+                (if (measured > 0f) " (last speed test %.0f Mbps)".format(java.util.Locale.UK, measured) else " (no speed test yet)") +
+                "; playing " + steps.joinToString(" → ") { com.titanejstudios.tuner.data.PlexQuality.label(it) },
+        )
+        synchronized(plexSessions) { steps.filterNotNull().forEach { plexSessions += item.server to session(it) } }
+        return steps.map { if (it == null) info?.originalUrl ?: original else plex.transcodeUrl(item.server, item.ratingKey, it, session(it)) }
+    }
+
+    /**
+     * A film gave up: look for the Plex server again (its address may have changed) and carry on
+     * from [positionMs]. Once per film; true = taken over.
+     */
+    private fun plexFindAgain(item: Plex.Item, positionMs: Long, meta: MediaMetadata): Boolean {
+        if (plexFoundAgain || !stillPlayingPlex(item)) return false
+        plexFoundAgain = true
+        AppLog.info("Plex: lost ${item.server.name} – looking for it again")
+        showNotice("Reconnecting to ${item.server.name}…")
+        viewModelScope.launch {
+            val server = plexFeature.findServerAgain(item.server.machineId)
+            if (!stillPlayingPlex(item)) return@launch
+            if (server == null) {
+                AppLog.warn("Plex: couldn't reach ${item.server.name} again")
+                playback.fail("Lost connection to ${item.server.name}")
+                return@launch
+            }
+            val again = Plex.Item(item.ratingKey, item.title, item.subtitle, item.image, null, positionMs, item.durationMs, server)
+            plexPlaying = again
+            val urls = withContext(Dispatchers.IO) {
+                if (store.plexQuality == "original" || server.local) listOfNotNull(runCatching { Plex(store.plexClientId).playInfo(server, item.ratingKey)?.originalUrl }.getOrNull())
+                else plexUrls(again, "")
+            }.filter { it.isNotBlank() }
+            if (urls.isEmpty()) {
+                playback.fail("Lost connection to ${item.server.name}")
+                return@launch
+            }
+            AppLog.info("Plex: found ${server.name} again" + if (server.uri != item.server.uri) " at a different address" else "")
+            playback.play(urls.first(), live = false, startPositionMs = positionMs, metadata = meta, alternates = urls.drop(1))
+        }
+        return true
+    }
+
+    /** This Plex film is still the one on screen. */
+    private fun stillPlayingPlex(item: Plex.Item) = (mode as? PlayMode.Vod)?.contentId == "plex:" + item.ratingKey
+
+    /** Tells Plex to stop converting (finished, or something else is playing). */
+    private fun stopPlexConversion() {
+        val done = synchronized(plexSessions) { plexSessions.toList().also { plexSessions.clear() } }
+        if (done.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val plex = Plex(store.plexClientId)
+            done.forEach { (server, session) -> plex.stopTranscode(server, session) }
+        }
     }
 
     /** Films & TV › Plex: browse your Plex libraries. */

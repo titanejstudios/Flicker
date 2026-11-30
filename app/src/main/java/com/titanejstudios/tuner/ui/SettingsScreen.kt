@@ -624,6 +624,15 @@ fun SettingsScreen(vm: TunerViewModel) {
                 }
                 item {
                     SettingRow(
+                        "Plex quality away from home",
+                        subtitle = if (vm.plexQuality == "auto") "Auto: big films are converted by Plex to fit your connection (like Plex's own app), and step down if they keep stopping. At home, always the original."
+                        else "Original: always the full-quality file – best picture, but big films can stop or lose connection over the internet",
+                        detail = if (vm.plexQuality == "auto") "Auto" else "Original",
+                        onClick = { vm.togglePlexQuality() },
+                    )
+                }
+                item {
+                    SettingRow(
                         "Which copy to play",
                         subtitle = "When a film's in more than one place (Films and Films 4K, or your provider too). Pick \"☆ Always use…\" when asked to stop asking.",
                         detail = vm.preferredCopyLabel,
