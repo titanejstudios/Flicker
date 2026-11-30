@@ -115,4 +115,15 @@ class CrashAndSubtitlesTest {
         assertEquals("original", q.label(null))
         assertEquals("8 Mbps", q.label(8_000))
     }
+
+    @Test
+    fun youTubeSubtitlesScript() {
+        val off = com.titanejstudios.tuner.integrations.YouTubeCaptions.pageScript(false)
+        assertTrue(off.contains("var on = false;"))
+        assertTrue(off.contains("sticky-caption"))
+        assertTrue(com.titanejstudios.tuner.integrations.YouTubeCaptions.pageScript(true).contains("var on = true;"))
+        // Balanced, so it doesn't break YouTube's page.
+        assertEquals(off.count { it == '{' }, off.count { it == '}' })
+        assertEquals(off.count { it == '(' }, off.count { it == ')' })
+    }
 }
