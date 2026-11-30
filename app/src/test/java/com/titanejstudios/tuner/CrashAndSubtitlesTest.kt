@@ -97,4 +97,22 @@ class CrashAndSubtitlesTest {
         // The lines on screen are exactly the same after trimming.
         assertEquals(before, LiveSubtitles.rollUp(h.toString(), 50, 4))
     }
+
+    @Test
+    fun plexQualityPlan() {
+        val q = com.titanejstudios.tuner.data.PlexQuality
+        // At home, or set to Original: the file itself.
+        assertEquals(listOf<Int?>(null), q.plan("auto", local = true, relay = false, bitrateKbps = 60_000, measuredMbps = 43f))
+        assertEquals(listOf<Int?>(null), q.plan("original", local = false, relay = false, bitrateKbps = 60_000, measuredMbps = 43f))
+        // A 60 Mbps film over a 43 Mbps connection: Plex converts to 20, then 12, 8…
+        assertEquals(listOf<Int?>(20_000, 12_000, 8_000, 4_000, 2_000), q.plan("auto", false, false, 60_000, 43f))
+        // An 8 Mbps film fits: the original, with lower ones to step down to.
+        assertEquals(listOf<Int?>(null, 4_000, 2_000), q.plan("auto", false, false, 8_000, 43f))
+        // No speed test yet: assume 15 Mbps.
+        assertEquals(12_000, q.plan("auto", false, false, 30_000, 0f).first())
+        // Plex's relay.
+        assertEquals(1_500, q.plan("auto", false, true, 8_000, 43f).first())
+        assertEquals("original", q.label(null))
+        assertEquals("8 Mbps", q.label(8_000))
+    }
 }

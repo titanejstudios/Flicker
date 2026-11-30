@@ -165,23 +165,28 @@ class PlaybackController(private val context: Context) {
         override fun run() {
             val p = player
             val userPaused = !p.playWhenReady && !priming
-            if (url == null || !live || ts != null || userPaused || p.playbackState == Player.STATE_IDLE) {
+            // Films with lower-quality versions to fall back on (Plex away from home) are watched too.
+            val filmSteps = !live && altIndex < alternates.size
+            if (url == null || (!live && !filmSteps) || ts != null || userPaused || p.playbackState == Player.STATE_IDLE) {
                 stuckSince = 0L
                 lastPosition = -1L
             } else {
                 val now = SystemClock.uptimeMillis()
                 val pos = p.currentPosition
-                val stuck = p.playbackState == Player.STATE_BUFFERING || priming ||
-                    (p.playbackState == Player.STATE_READY && pos == lastPosition)
+                val stuck = p.playbackState == Player.STATE_BUFFERING || (live && priming) ||
+                    (live && p.playbackState == Player.STATE_READY && pos == lastPosition)
                 lastPosition = pos
                 if (!stuck) {
                     stuckSince = 0L
                 } else if (stuckSince == 0L) {
                     stuckSince = now
-                } else if (now - stuckSince >= STALL_MS) {
+                } else if (now - stuckSince >= (if (live) STALL_MS else FILM_STALL_MS)) {
                     stuckSince = 0L
                     lastPosition = -1L
-                    onStalled()
+                    if (live) onStalled() else {
+                        AppLog.info("Film stuck loading for ${FILM_STALL_MS / 1000} s – trying a lower quality")
+                        tryAlternate()
+                    }
                 }
             }
             stallHandler.postDelayed(this, 2_000)
@@ -359,7 +364,7 @@ class PlaybackController(private val context: Context) {
         stuckSince = 0L
         lastPosition = -1L
         stallHandler.removeCallbacks(watchdog)
-        if (live) stallHandler.postDelayed(watchdog, 2_000)
+        if (live || this.alternates.isNotEmpty()) stallHandler.postDelayed(watchdog, 2_000)
         stopTimeshift()
         this.url = url
         this.live = live
@@ -539,7 +544,11 @@ class PlaybackController(private val context: Context) {
                 AppLog.warn("Stream refused (${e.errorCodeName}): ${short(u)}")
                 if (!tryAlternate()) scheduleReconnect()
             }
-            code in 1000..2999 -> scheduleReconnect()
+            code in 1000..2999 -> {
+                // Films: say why in the problem log (live TV logs its own way).
+                if (!live) AppLog.info("Film connection problem (${e.errorCodeName}${e.cause?.message?.let { ": " + it.take(80) } ?: ""}) – try ${retries + 1}")
+                scheduleReconnect()
+            }
             else -> {
                 AppLog.warn("Can't play ${short(u)}: ${e.errorCodeName}")
                 if (!tryAlternate()) error = "Can't play this (${e.errorCodeName})"
@@ -566,8 +575,10 @@ class PlaybackController(private val context: Context) {
         val next = alternates[altIndex++]
         // The backup gets its own chances before the next one is tried.
         stalls = 0
-        AppLog.info("Switching to backup link ${altIndex}/${alternates.size}: ${short(next)}")
+        AppLog.info((if (live) "Switching to backup link" else "Lower quality") + " ${altIndex}/${alternates.size}: ${short(next)}")
         if (live) reportTrouble()
+        // Films carry on from where they were (each version is the whole film).
+        val from = if (live) 0L else player.currentPosition
         url = next
         useHls = false
         triedHls = false
@@ -575,9 +586,10 @@ class PlaybackController(private val context: Context) {
         error = null
         reconnecting = true
         handler.removeCallbacksAndMessages(null)
-        handler.postDelayed({ if (url != null) load(0L) }, 300)
+        handler.postDelayed({ if (url != null) load(from) }, 300)
         val named = onAlternate
-        if (named != null) named(next) else onRecovery?.invoke("Trying a backup link for this channel")
+        if (!live) onRecovery?.invoke("Lowering the picture quality to keep it playing")
+        else if (named != null) named(next) else onRecovery?.invoke("Trying a backup link for this channel")
         return true
     }
 
@@ -587,14 +599,29 @@ class PlaybackController(private val context: Context) {
         if (parts.size >= 4) parts.first() + "/…/" + parts.last() else it
     }
 
+    /** Shows the "can't play" message (for a film whose server couldn't be found again). */
+    fun fail(message: String) {
+        reconnecting = false
+        error = message
+    }
+
+    /**
+     * A film is about to give up: return true to take over (Plex finds the server again and carries
+     * on from [positionMs]) instead of showing "Lost connection".
+     */
+    var onGivingUp: ((positionMs: Long) -> Boolean)? = null
+
     private fun scheduleReconnect() {
-        val delays = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000)
+        // Live: about a minute. Films keep trying for about 3 minutes.
+        val delays = if (live) longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000)
+        else longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000, 30_000, 30_000)
         // Live TV moves to a backup after one failed reconnect; films and catch-up keep trying a while.
         if (retries == (if (live) 1 else 3) && tryAlternate()) return
         if (retries >= delays.size) {
             reconnecting = false
             if (tryAlternate()) return
             AppLog.warn("Gave up reconnecting: ${url?.let { short(it) }}")
+            if (!live && onGivingUp?.invoke(player.currentPosition) == true) return
             error = "Lost connection to this stream"
             return
         }
@@ -611,6 +638,8 @@ class PlaybackController(private val context: Context) {
 
     private companion object {
         const val STALL_MS = 8_000L
+        /** A film "loading" this long, with a lower quality to try, steps down. */
+        const val FILM_STALL_MS = 20_000L
     }
 
     // ---------------- Timeshift ----------------
