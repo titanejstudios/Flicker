@@ -29,8 +29,24 @@ class GuideRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
         try {
             val store = Store(applicationContext)
             val repo = Repository(applicationContext, store)
+            // Just woken from standby, the box can say it's online before it really is: check first,
+            // and try again later (Android waits a while) rather than fail every download.
+            if (!internetWorks()) {
+                AppLog.info("Overnight update: no internet yet – trying again shortly")
+                return@withContext if (runAttemptCount < 5) Result.retry() else Result.success()
+            }
+            var offline = false
             for (src in store.sources) {
-                runCatching { repo.refreshSource(src) }.onFailure { AppLog.warn("Overnight update failed for ${src.name}", it) }
+                runCatching { repo.refreshSource(src) }
+                    .onSuccess { if (com.titanejstudios.tuner.data.Http.isOffline(it.epgError)) offline = true }
+                    .onFailure {
+                        if (com.titanejstudios.tuner.data.Http.isOffline(it)) offline = true
+                        AppLog.warn("Overnight update failed for ${src.name}", it)
+                    }
+            }
+            if (offline && runAttemptCount < 5) {
+                AppLog.info("Overnight update: the internet dropped – trying again shortly")
+                return@withContext Result.retry()
             }
             if (store.liveTabScope != "off") {
                 runCatching { LiveChannelSync.sync(applicationContext) }.onFailure { AppLog.warn("Live tab update failed", it) }
@@ -50,6 +66,11 @@ class GuideRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
         }
         Result.success()
     }
+
+    /** Whether the internet really works (looking up an address, which is what failed after standby). */
+    private fun internetWorks(): Boolean = runCatching {
+        java.net.InetAddress.getByName("www.google.com").address.isNotEmpty()
+    }.getOrDefault(false)
 
     /** Clears programmes older than any catch-up window; compacts the database about once a week. */
     private fun tidyDatabase(store: Store) {

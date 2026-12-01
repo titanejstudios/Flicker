@@ -9,16 +9,32 @@ class Repository(private val context: Context, private val store: Store) {
 
     class Refreshed(val channels: List<Channel>, val epgError: String?)
 
-    /** Downloads one playlist + its guide and saves both. Throws if the channels fail. */
+    /**
+     * Downloads one playlist + its guide and saves both. If the channel list fails, the guide is
+     * still updated for the channels saved last time (it's a separate download, and often works
+     * when the list doesn't); then the channel error is thrown.
+     */
     fun refreshSource(src: Source): Refreshed {
-        val (list, playlistEpg) = refreshChannels(src)
+        val (list, playlistEpg) = try {
+            refreshChannels(src)
+        } catch (e: Exception) {
+            val saved = runCatching { db.loadChannels(listOf(src.id)) }.getOrDefault(emptyList())
+            if (saved.isNotEmpty()) {
+                AppLog.warn("Couldn't update ${src.name}'s channels (${e.message ?: e.javaClass.simpleName}) – updating the TV guide for the saved ones")
+                refreshGuide(src, saved, null)
+            }
+            throw e
+        }
         return Refreshed(list, refreshGuide(src, list, playlistEpg))
     }
 
     /** Step 1 (quick): download and save the channel list. Returns the channels and any guide URL in the playlist. */
     fun refreshChannels(src: Source): Pair<List<Channel>, String?> {
+        val bytes = Http.received.get()
         val (list, playlistEpg) = loadChannels(src)
         if (list.isEmpty()) throw IOException("the playlist has no channels")
+        // Downloaded: the rest is saving (so a stuck update shows which part it got to).
+        AppLog.info("Channel list downloaded from ${src.name}: ${list.size} channels, " + String.format(java.util.Locale.UK, "%.1f MB", (Http.received.get() - bytes) / 1_000_000.0) + " – saving")
         db.replaceChannels(src.id, list)
         store.setLastChannels(src.id, System.currentTimeMillis())
         return list to playlistEpg
@@ -34,6 +50,7 @@ class Repository(private val context: Context, private val store: Store) {
         if (epgUrl != null) {
             val started = System.currentTimeMillis()
             val bytes = Http.received.get()
+            AppLog.info("TV guide update started for ${src.name}")
             try {
                 loadEpg(src.id, epgUrl, list)
                 val secs = (System.currentTimeMillis() - started) / 1000
@@ -48,7 +65,8 @@ class Repository(private val context: Context, private val store: Store) {
         // Only a guide that actually downloaded counts as fresh: a failed one (no internet yet after
         // the TV woke, the provider timing out) is tried again rather than left for a day.
         if (epgError == null) store.setLastGuide(src.id, t)
-        else AppLog.warn("TV guide download failed for ${src.name}: $epgError – will try again")
+        else AppLog.warn("TV guide download failed for ${src.name}: $epgError – " +
+            if (Http.isOffline(epgError)) "no internet at the moment, will try again as soon as it's back" else "will try again")
         store.setLastRefresh(src.id, t)
         return epgError
     }

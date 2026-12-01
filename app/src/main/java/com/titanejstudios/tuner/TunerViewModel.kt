@@ -1642,6 +1642,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         updates.autoCheck()
         updates.checkWhatsNew()
         runCatching { GuideRefreshWorker.schedule(app) }
+        watchInternetForGuide()
         runCatching { RecordingScheduler.rescheduleAll(app) }
         loadApps()
         reportCrashToHomeAssistant()
@@ -1879,6 +1880,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                         val list = withContext(Dispatchers.IO) { db.loadChannels(listOf(s.id)) }
                         val guideError = withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshGuide(s, list, null) } }
                         guideError?.let { problems += "${s.name}: TV guide failed ($it)" }
+                        if (com.titanejstudios.tuner.data.Http.isOffline(guideError)) guideOffline()
                     } catch (e: Exception) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
                         AppLog.warn("Couldn't update the TV guide for ${s.name}", e)
@@ -1898,10 +1900,18 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                             status = "Updating channels$which · " + String.format(java.util.Locale.UK, "%.1f MB", mb) + " · ${secs}s"
                         }
                     }
+                    // A channel update that's still going after 5 minutes is stuck (the provider's
+                    // server, usually): stop it and keep the channels from last time.
+                    val stuck = launch {
+                        delay(5 * 60_000L)
+                        AppLog.warn("Updating ${s.name}'s channels has taken over 5 minutes – stopping it")
+                        com.titanejstudios.tuner.data.Http.abortAll()
+                    }
                     val (list, playlistEpg) = try {
                         withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshChannels(s) } }
                     } finally {
                         ticker.cancel()
+                        stuck.cancel()
                     }
                     AppLog.info("Channels updated: ${list.size} from ${s.name} in ${(System.currentTimeMillis() - started) / 1000}s")
                     // Show the channels straight away; the guide fills in when it's ready.
@@ -1910,12 +1920,23 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                         status = "Updating the TV guide$which… (everything works meanwhile)"
                         val guideError = withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshGuide(s, list, playlistEpg) } }
                         guideError?.let { problems += "${s.name}: TV guide failed ($it)" }
+                        if (com.titanejstudios.tuner.data.Http.isOffline(guideError)) guideOffline()
                     }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
-                    // The provider stopped answering (a minute with nothing) or sent nonsense: keep the channels you had.
+                    // The provider stopped answering (or barely), or sent nonsense: keep the channels you had.
                     AppLog.warn("Couldn't update ${s.name} – kept the channels from last time", e)
-                    problems += "${s.name}: ${e.message ?: e.javaClass.simpleName} – using the channels from last time"
+                    problems += "${s.name} isn't responding properly (${e.message ?: e.javaClass.simpleName}) – kept your channels from last time"
+                    if (com.titanejstudios.tuner.data.Http.isOffline(e)) guideOffline()
+                    // The guide is a separate download that often still works: update it for the channels you have.
+                    else if (guide) {
+                        status = "Updating the TV guide$which… (everything works meanwhile)"
+                        val saved = withContext(Dispatchers.IO) { db.loadChannels(listOf(s.id)) }
+                        if (saved.isNotEmpty()) {
+                            val guideError = withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshGuide(s, saved, null) } }
+                            guideError?.let { problems += "${s.name}: TV guide failed ($it)" }
+                        }
+                    }
                 }
             }
             loadActive()
@@ -1923,6 +1944,43 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             if (problems.isNotEmpty()) error = problems.joinToString("  ·  ")
             scheduleLiveSync()
         }
+    }
+
+    /**
+     * The guide couldn't update because the internet wasn't there (the box had just woken up, the
+     * Wi-Fi dropped): try again a minute after it's back, instead of waiting an hour.
+     */
+    private fun guideOffline() {
+        guideWaitingForInternet = true
+        // The hourly retry while Flicker's open comes round in about 5 minutes too.
+        guideTriedAt = System.currentTimeMillis() - 55 * 60_000L
+    }
+
+    private var guideWaitingForInternet = false
+
+    /** Watches for the internet coming back, for [guideOffline]. Started once. */
+    private fun watchInternetForGuide() {
+        val cm = app.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return
+        runCatching {
+            cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+                    if (!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
+                    if (!guideWaitingForInternet) return
+                    guideWaitingForInternet = false
+                    viewModelScope.launch {
+                        // Let the connection settle (the box has just woken up) before a big download.
+                        delay(60_000)
+                        val t = System.currentTimeMillis()
+                        val old = activeSources().filter { t - store.lastGuide(it.id) > 20 * 3600_000L }
+                        if (old.isNotEmpty()) {
+                            AppLog.info("Internet's back – updating the TV guide now")
+                            guideTriedAt = t
+                            refresh(old, channels = false)
+                        }
+                    }
+                }
+            })
+        }.onFailure { AppLog.warn("Couldn't watch for the internet coming back", it) }
     }
 
     /** Run heavy work (guide parsing) at low CPU priority so the UI and video stay smooth. */

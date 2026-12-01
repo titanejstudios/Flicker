@@ -13,11 +13,64 @@ object Http {
     /** Bytes received by every download so far (the app shows "12 MB so far" while updating). */
     val received = java.util.concurrent.atomic.AtomicLong(0)
 
-    /** Counts what's read, so a long download can show it's still moving. */
-    private class Counting(input: InputStream) : java.io.FilterInputStream(input) {
-        override fun read(): Int = super.read().also { if (it >= 0) received.incrementAndGet() }
-        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) received.addAndGet(it.toLong()) }
+    /** Downloads in progress, so a stuck one can be stopped ([abortAll]). */
+    private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
+
+    /** Stops every download in progress (they fail with an error, and whoever started them carries on). */
+    fun abortAll() {
+        active.toList().forEach { runCatching { it.disconnect() } }
     }
+
+    /**
+     * Counts what's read, so a long download can show it's still moving; and stops one that's
+     * barely moving. A server that stops answering is caught by the 60-second read limit, but one
+     * that keeps sending a few bytes now and then would otherwise hold things up for ever.
+     */
+    private class Counting(input: InputStream, private val conn: HttpURLConnection, private val host: String) : java.io.FilterInputStream(input) {
+        private var windowStart = System.currentTimeMillis()
+        private var windowBytes = 0L
+
+        private fun progress(n: Int) {
+            if (n <= 0) return
+            received.addAndGet(n.toLong())
+            windowBytes += n
+            val now = System.currentTimeMillis()
+            if (now - windowStart >= TRICKLE_WINDOW_MS) {
+                if (tooSlow(windowBytes, now - windowStart)) {
+                    throw IOException("$host is barely sending anything (${windowBytes / 1024} KB in ${(now - windowStart) / 1000} s)")
+                }
+                windowStart = now
+                windowBytes = 0
+            }
+        }
+
+        override fun read(): Int = super.read().also { if (it >= 0) progress(1) }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { progress(it) }
+        override fun close() {
+            active.remove(conn)
+            super.close()
+        }
+    }
+
+    private const val TRICKLE_WINDOW_MS = 60_000L
+
+    /** Under 20 KB in a whole minute: the server's stuck, not just slow. */
+    fun tooSlow(bytes: Long, ms: Long): Boolean = ms >= TRICKLE_WINDOW_MS && bytes < 20 * 1024
+
+    /** The internet wasn't there (the box just woke, Wi-Fi dropped) – worth trying again soon. */
+    fun isOffline(t: Throwable?): Boolean {
+        var e = t
+        while (e != null) {
+            if (e is java.net.UnknownHostException || e is java.net.NoRouteToHostException) return true
+            val m = e.message.orEmpty()
+            if ("Unable to resolve host" in m || "Network is unreachable" in m || "ENETUNREACH" in m) return true
+            e = e.cause
+        }
+        return false
+    }
+
+    fun isOffline(message: String?): Boolean =
+        message != null && ("Unable to resolve host" in message || "Network is unreachable" in message || "ENETUNREACH" in message)
 
     /** Opens a URL, following redirects (including http <-> https) and un-gzipping .gz files. */
     fun open(url: String): InputStream = openFinal(url).first
@@ -44,7 +97,8 @@ object Http {
                 conn.disconnect()
                 throw IOException("HTTP $code from ${URL(current).host}")
             }
-            return maybeGunzip(BufferedInputStream(Counting(conn.inputStream), 64 * 1024)) to current
+            active += conn
+            return maybeGunzip(BufferedInputStream(Counting(conn.inputStream, conn, URL(current).host), 64 * 1024)) to current
         }
         throw IOException("Too many redirects")
     }

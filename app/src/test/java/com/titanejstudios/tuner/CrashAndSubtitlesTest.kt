@@ -126,4 +126,18 @@ class CrashAndSubtitlesTest {
         assertEquals(off.count { it == '{' }, off.count { it == '}' })
         assertEquals(off.count { it == '(' }, off.count { it == ')' })
     }
+
+    @Test
+    fun stuckAndOfflineDownloads() {
+        val http = com.titanejstudios.tuner.data.Http
+        assertTrue(http.tooSlow(4_000, 60_000))
+        assertFalse(http.tooSlow(500_000, 60_000))
+        assertFalse(http.tooSlow(4_000, 30_000))
+        assertTrue(http.isOffline(java.net.UnknownHostException("Unable to resolve host \"epg.pw\": No address associated with hostname")))
+        assertTrue(http.isOffline(java.io.IOException("wrapped", java.net.UnknownHostException("x"))))
+        assertFalse(http.isOffline(java.io.IOException("HTTP 404 from example.com")))
+        assertTrue(http.isOffline("Unable to resolve host \"lecyvision.com\": No address associated with hostname"))
+        assertFalse(http.isOffline("HTTP 503 from lecyvision.com"))
+        assertFalse(http.isOffline(null as String?))
+    }
 }
