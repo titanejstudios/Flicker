@@ -47,6 +47,21 @@ class Plex(private val clientId: String) {
         return part?.takeIf { it.isNotBlank() }?.let { "${server.uri}$it?X-Plex-Token=${server.token}" }
     }
 
+    /**
+     * A search that couldn't reach a server: logged once every few minutes per server, not for every
+     * letter typed (one unreachable server used to fill the problem log).
+     */
+    private fun logSearchFailure(server: String, e: Exception) {
+        val now = System.currentTimeMillis()
+        synchronized(searchFailures) {
+            val last = searchFailures[server] ?: 0L
+            if (now - last < 5 * 60_000L) return
+            searchFailures[server] = now
+        }
+        if (com.titanejstudios.tuner.data.Http.isOffline(e)) AppLog.warn("Plex: search couldn't reach $server (${e.message ?: e.javaClass.simpleName})")
+        else AppLog.warn("Plex: search failed on $server", e)
+    }
+
     /** A film or episode's file, and how demanding it is. */
     class PlayInfo(val originalUrl: String, val bitrateKbps: Int, val height: Int)
 
@@ -427,7 +442,7 @@ class Plex(private val clientId: String) {
                     found += entries(md, s, poster = true).filter { it.type == "movie" || it.type == "show" }
                 }
             } catch (e: Exception) {
-                AppLog.warn("Plex: search failed on ${s.name}", e)
+                logSearchFailure(s.name, e)
             }
         }
         // Best matches first: exact title, then starts with, then has every word, then the rest (Plex's order).
@@ -653,3 +668,6 @@ class Plex(private val clientId: String) {
         runCatching { read(open(url, token = item.server.token, timeoutMs = 5_000)) }
     }
 }
+
+/** When each Plex server's search last failed (see Plex.logSearchFailure). */
+private val searchFailures = HashMap<String, Long>()
