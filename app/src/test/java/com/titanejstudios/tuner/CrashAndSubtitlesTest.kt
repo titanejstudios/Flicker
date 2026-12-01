@@ -140,4 +140,11 @@ class CrashAndSubtitlesTest {
         assertFalse(http.isOffline("HTTP 503 from lecyvision.com"))
         assertFalse(http.isOffline(null as String?))
     }
+
+    @Test
+    fun guideDaysOnSmallBoxes() {
+        assertEquals(7, com.titanejstudios.tuner.data.guideDaysFor(is64 = true, lite = false))
+        assertEquals(3, com.titanejstudios.tuner.data.guideDaysFor(is64 = false, lite = false))
+        assertEquals(3, com.titanejstudios.tuner.data.guideDaysFor(is64 = true, lite = true))
+    }
 }

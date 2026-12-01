@@ -143,50 +143,81 @@ class Database private constructor(context: Context) :
         sourceId: String,
         fill: (addProgramme: (String, Programme) -> Unit, addXmlChannel: (String, String) -> Unit) -> Unit,
     ) {
-        writableDatabase.inTransaction {
-            // The new guide goes into a side table first: guide files usually only start a few hours
-            // back, so the older programmes already saved (for catch-up, up to a week) are kept.
-            execSQL("CREATE TEMP TABLE IF NOT EXISTS programmes_new AS SELECT * FROM programmes WHERE 0")
-            execSQL("DELETE FROM programmes_new")
-            delete("xmltv_channels", "source_id = ?", arrayOf(sourceId))
-            val prog = compileStatement("INSERT INTO programmes_new VALUES (?,?,?,?,?,?,?,?,?)")
-            val xml = compileStatement("INSERT INTO xmltv_channels VALUES (?,?,?)")
-            fill(
-                { channelId, p ->
-                    prog.clearBindings()
-                    prog.bindString(1, sourceId)
-                    prog.bindString(2, channelId)
-                    prog.bindLong(3, p.start)
-                    prog.bindLong(4, p.stop)
-                    prog.str(5, p.title)
-                    prog.str(6, p.desc)
-                    prog.str(7, p.category)
-                    prog.str(8, p.image)
-                    prog.str(9, p.extra)
-                    prog.executeInsert()
-                },
-                { id, name ->
+        val db = writableDatabase
+        // The new guide goes into a side table first: guide files usually only start a few hours
+        // back, so the older programmes already saved (for catch-up, up to a week) are kept.
+        db.execSQL("CREATE TEMP TABLE IF NOT EXISTS programmes_new AS SELECT * FROM programmes WHERE 0")
+        db.execSQL("DELETE FROM programmes_new")
+        val xmlChannels = ArrayList<Pair<String, String>>()
+        var swapped = false
+        try {
+            // Saved in batches, each its own short transaction, so the rest of Flicker (saving the
+            // channel list, recordings…) never waits long behind a big guide.
+            db.beginTransaction()
+            try {
+                val prog = db.compileStatement("INSERT INTO programmes_new VALUES (?,?,?,?,?,?,?,?,?)")
+                var inBatch = 0
+                try {
+                    fill(
+                        { channelId, p ->
+                            prog.clearBindings()
+                            prog.bindString(1, sourceId)
+                            prog.bindString(2, channelId)
+                            prog.bindLong(3, p.start)
+                            prog.bindLong(4, p.stop)
+                            prog.str(5, p.title)
+                            prog.str(6, p.desc)
+                            prog.str(7, p.category)
+                            prog.str(8, p.image)
+                            prog.str(9, p.extra)
+                            prog.executeInsert()
+                            if (++inBatch >= GUIDE_BATCH) {
+                                db.setTransactionSuccessful()
+                                db.endTransaction()
+                                inBatch = 0
+                                db.beginTransaction()
+                            }
+                        },
+                        { id, name -> xmlChannels += id to name },
+                    )
+                } finally {
+                    prog.close()
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+            // Everything's in: swap it in, in one go (if anything above failed, the old guide stays).
+            db.inTransaction {
+                delete("xmltv_channels", "source_id = ?", arrayOf(sourceId))
+                val xml = compileStatement("INSERT INTO xmltv_channels VALUES (?,?,?)")
+                for ((id, name) in xmlChannels) {
                     xml.clearBindings()
                     xml.bindString(1, sourceId)
                     xml.bindString(2, id)
                     xml.str(3, name)
                     xml.executeInsert()
-                },
-            )
-            prog.close()
-            xml.close()
-            val now = System.currentTimeMillis()
-            // Keep this source's older programmes only from before each channel's new guide starts
-            // (and no older than a week); everything from then on comes from the new file.
-            execSQL(
-                "DELETE FROM programmes WHERE source_id = ? AND (stop < ? OR start >= COALESCE(" +
-                    "(SELECT MIN(n.start) FROM programmes_new n WHERE n.channel_id = programmes.channel_id), ?))",
-                arrayOf<Any>(sourceId, now - 7 * 86_400_000L, now - 3 * 3_600_000L),
-            )
-            execSQL("INSERT INTO programmes SELECT * FROM programmes_new")
-            execSQL("DELETE FROM programmes_new")
+                }
+                xml.close()
+                val now = System.currentTimeMillis()
+                // Keep this source's older programmes only from before each channel's new guide starts
+                // (and no older than a week); everything from then on comes from the new file.
+                execSQL(
+                    "DELETE FROM programmes WHERE source_id = ? AND (stop < ? OR start >= COALESCE(" +
+                        "(SELECT MIN(n.start) FROM programmes_new n WHERE n.channel_id = programmes.channel_id), ?))",
+                    arrayOf<Any>(sourceId, now - 7 * 86_400_000L, now - 3 * 3_600_000L),
+                )
+                execSQL("INSERT INTO programmes SELECT * FROM programmes_new")
+            }
+            swapped = true
+        } finally {
+            runCatching { db.execSQL("DELETE FROM programmes_new") }
+            if (!swapped) AppLog.info("TV guide: kept the previous guide (the new one didn't finish)")
         }
     }
+
+    /** Programmes saved per batch (a second or two's work on a slow box). */
+    private val GUIDE_BATCH = 4_000
 
     /** Loads programmes overlapping [from, to]; channels with catch-up keep older ones too. */
     fun loadEpg(

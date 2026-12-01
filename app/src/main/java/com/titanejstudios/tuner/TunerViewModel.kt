@@ -1876,7 +1876,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 val which = if (targets.size > 1) " – ${s.name} (${i + 1} of ${targets.size})" else ""
                 if (!channels) {
                     try {
-                        status = "Updating the TV guide$which… (everything works meanwhile)"
+                        guideStatus(which)
                         val list = withContext(Dispatchers.IO) { db.loadChannels(listOf(s.id)) }
                         val guideError = withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshGuide(s, list, null) } }
                         guideError?.let { problems += "${s.name}: TV guide failed ($it)" }
@@ -1904,8 +1904,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     // server, usually): stop it and keep the channels from last time.
                     val stuck = launch {
                         delay(5 * 60_000L)
-                        AppLog.warn("Updating ${s.name}'s channels has taken over 5 minutes – stopping it")
-                        com.titanejstudios.tuner.data.Http.abortAll()
+                        AppLog.warn("Downloading ${s.name}'s channels has taken over 5 minutes – stopping it")
+                        // Only the channel download: never the TV guide.
+                        com.titanejstudios.tuner.data.Http.abort("channels")
                     }
                     val (list, playlistEpg) = try {
                         withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshChannels(s) } }
@@ -1917,7 +1918,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     // Show the channels straight away; the guide fills in when it's ready.
                     loadActive()
                     if (guide) {
-                        status = "Updating the TV guide$which… (everything works meanwhile)"
+                        guideStatus(which)
                         val guideError = withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshGuide(s, list, playlistEpg) } }
                         guideError?.let { problems += "${s.name}: TV guide failed ($it)" }
                         if (com.titanejstudios.tuner.data.Http.isOffline(guideError)) guideOffline()
@@ -1930,7 +1931,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     if (com.titanejstudios.tuner.data.Http.isOffline(e)) guideOffline()
                     // The guide is a separate download that often still works: update it for the channels you have.
                     else if (guide) {
-                        status = "Updating the TV guide$which… (everything works meanwhile)"
+                        guideStatus(which)
                         val saved = withContext(Dispatchers.IO) { db.loadChannels(listOf(s.id)) }
                         if (saved.isNotEmpty()) {
                             val guideError = withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshGuide(s, saved, null) } }
@@ -1982,6 +1983,22 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             })
         }.onFailure { AppLog.warn("Couldn't watch for the internet coming back", it) }
     }
+
+    /** "Updating the TV guide… · 38.2 MB downloaded", kept up to date while it runs. */
+    private fun guideStatus(which: String) {
+        status = "Updating the TV guide$which… (everything works meanwhile)"
+        guideTicker?.cancel()
+        guideTicker = viewModelScope.launch {
+            while (true) {
+                delay(1_000)
+                if (refreshJob?.isActive != true) break
+                val p = com.titanejstudios.tuner.data.GuideProgress.text ?: continue
+                status = "Updating the TV guide$which · $p (everything works meanwhile)"
+            }
+        }
+    }
+
+    private var guideTicker: kotlinx.coroutines.Job? = null
 
     /** Run heavy work (guide parsing) at low CPU priority so the UI and video stay smooth. */
     private fun <T> inBackgroundPriority(block: () -> T): T {
