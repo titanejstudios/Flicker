@@ -188,6 +188,12 @@ class Database private constructor(context: Context) :
                 db.endTransaction()
             }
             // Everything's in: swap it in, in one go (if anything above failed, the old guide stays).
+            val swapStarted = System.currentTimeMillis()
+            // Each channel's first new programme, worked out once and indexed: comparing every saved
+            // programme with every new one instead (what this used to do) never finished on a big guide.
+            db.execSQL("DROP TABLE IF EXISTS temp.new_starts")
+            db.execSQL("CREATE TEMP TABLE new_starts AS SELECT channel_id, MIN(start) AS first_start FROM programmes_new GROUP BY channel_id")
+            db.execSQL("CREATE INDEX temp.new_starts_ch ON new_starts(channel_id)")
             db.inTransaction {
                 delete("xmltv_channels", "source_id = ?", arrayOf(sourceId))
                 val xml = compileStatement("INSERT INTO xmltv_channels VALUES (?,?,?)")
@@ -204,14 +210,16 @@ class Database private constructor(context: Context) :
                 // (and no older than a week); everything from then on comes from the new file.
                 execSQL(
                     "DELETE FROM programmes WHERE source_id = ? AND (stop < ? OR start >= COALESCE(" +
-                        "(SELECT MIN(n.start) FROM programmes_new n WHERE n.channel_id = programmes.channel_id), ?))",
+                        "(SELECT s.first_start FROM new_starts s WHERE s.channel_id = programmes.channel_id), ?))",
                     arrayOf<Any>(sourceId, now - 7 * 86_400_000L, now - 3 * 3_600_000L),
                 )
                 execSQL("INSERT INTO programmes SELECT * FROM programmes_new")
             }
             swapped = true
+            AppLog.info("TV guide: swapped in the new guide in %.1f s".format(java.util.Locale.UK, (System.currentTimeMillis() - swapStarted) / 1000.0))
         } finally {
             runCatching { db.execSQL("DELETE FROM programmes_new") }
+            runCatching { db.execSQL("DROP TABLE IF EXISTS temp.new_starts") }
             if (!swapped) AppLog.info("TV guide: kept the previous guide (the new one didn't finish)")
         }
     }
@@ -381,6 +389,9 @@ class Database private constructor(context: Context) :
      * Removes programmes that finished before [before] (older than any catch-up window), and every
      * so often compacts the file so it doesn't keep its high-water size. Returns rows removed.
      */
+    /** Clears every saved programme (a fresh start; the next guide update fills it again). */
+    fun clearProgrammes(): Int = writableDatabase.delete("programmes", null, null)
+
     fun tidy(before: Long, compact: Boolean): Int {
         val removed = writableDatabase.delete("programmes", "stop < ?", arrayOf(before.toString()))
         if (compact) {

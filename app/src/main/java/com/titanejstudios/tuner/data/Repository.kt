@@ -31,11 +31,25 @@ class Repository(private val context: Context, private val store: Store) {
     /** Step 1 (quick): download and save the channel list. Returns the channels and any guide URL in the playlist. */
     fun refreshChannels(src: Source): Pair<List<Channel>, String?> {
         val bytes = Http.received.get()
-        val (list, playlistEpg) = Http.labelled("channels") { loadChannels(src) }
-        if (list.isEmpty()) throw IOException("the playlist has no channels")
+        channelStage = "downloading"
+        val (list, playlistEpg) = try {
+            Http.labelled("channels") { loadChannels(src) }
+        } catch (e: Exception) {
+            channelStage = null
+            throw e
+        }
+        if (list.isEmpty()) {
+            channelStage = null
+            throw IOException("the playlist has no channels")
+        }
+        channelStage = "saving"
         // Downloaded: the rest is saving (so a stuck update shows which part it got to).
         AppLog.info("Channel list downloaded from ${src.name}: ${list.size} channels, " + String.format(java.util.Locale.UK, "%.1f MB", (Http.received.get() - bytes) / 1_000_000.0) + " – saving")
-        db.replaceChannels(src.id, list)
+        try {
+            db.replaceChannels(src.id, list)
+        } finally {
+            channelStage = null
+        }
         store.setLastChannels(src.id, System.currentTimeMillis())
         return list to playlistEpg
     }
@@ -51,6 +65,7 @@ class Repository(private val context: Context, private val store: Store) {
             val started = System.currentTimeMillis()
             val bytes = Http.received.get()
             AppLog.info("TV guide update started for ${src.name}")
+            freshStartOnce()
             try {
                 loadEpg(src.id, epgUrl, list)
                 val secs = (System.currentTimeMillis() - started) / 1000
@@ -69,6 +84,19 @@ class Repository(private val context: Context, private val store: Store) {
             if (Http.isOffline(epgError)) "no internet at the moment, will try again as soon as it's back" else "will try again")
         store.setLastRefresh(src.id, t)
         return epgError
+    }
+
+    /**
+     * Once, after the update that fixed the guide swap: clears the saved programmes, which had built
+     * up while the guide couldn't update. The update about to run fills it again.
+     */
+    private fun freshStartOnce() {
+        val p = context.getSharedPreferences("guide_fixes", Context.MODE_PRIVATE)
+        if (p.getBoolean("fresh_start_6106", false)) return
+        p.edit().putBoolean("fresh_start_6106", true).apply()
+        runCatching { db.clearProgrammes() }
+            .onSuccess { AppLog.info("TV guide: cleared $it old programmes for a fresh start") }
+            .onFailure { AppLog.warn("TV guide: couldn't clear the old programmes", it) }
     }
 
     /** Downloads the guide file, logging how it's going every minute. */
@@ -223,3 +251,6 @@ object GuideProgress {
  * week of a big provider's guide is too much work and memory.
  */
 fun guideDaysFor(is64: Boolean, lite: Boolean): Int = if (!is64 || lite) 3 else 7
+
+/** Where a channel update has got to: "downloading", "saving", or null (for the 5-minute message). */
+@Volatile var channelStage: String? = null
