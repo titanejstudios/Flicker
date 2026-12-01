@@ -1904,9 +1904,14 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     // server, usually): stop it and keep the channels from last time.
                     val stuck = launch {
                         delay(5 * 60_000L)
-                        AppLog.warn("Downloading ${s.name}'s channels has taken over 5 minutes – stopping it")
-                        // Only the channel download: never the TV guide.
-                        com.titanejstudios.tuner.data.Http.abort("channels")
+                        if (com.titanejstudios.tuner.data.channelStage == "saving") {
+                            // Downloaded long ago: saving is waiting for the TV guide to finish with the database.
+                            AppLog.warn("Saving ${s.name}'s channels has been waiting 5 minutes for the TV guide to finish")
+                        } else {
+                            AppLog.warn("Downloading ${s.name}'s channels has taken over 5 minutes – stopping it")
+                            // Only the channel download: never the TV guide.
+                            com.titanejstudios.tuner.data.Http.abort("channels")
+                        }
                     }
                     val (list, playlistEpg) = try {
                         withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshChannels(s) } }
