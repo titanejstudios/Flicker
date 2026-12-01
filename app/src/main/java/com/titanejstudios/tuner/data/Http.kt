@@ -13,12 +13,26 @@ object Http {
     /** Bytes received by every download so far (the app shows "12 MB so far" while updating). */
     val received = java.util.concurrent.atomic.AtomicLong(0)
 
-    /** Downloads in progress, so a stuck one can be stopped ([abortAll]). */
-    private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
+    /** Downloads in progress and what they're for, so a stuck one can be stopped ([abort]). */
+    private val active = java.util.concurrent.ConcurrentHashMap<HttpURLConnection, String>()
 
-    /** Stops every download in progress (they fail with an error, and whoever started them carries on). */
-    fun abortAll() {
-        active.toList().forEach { runCatching { it.disconnect() } }
+    /** What downloads started on this thread are for ("channels", "guide"…). */
+    private val purpose = ThreadLocal<String?>()
+
+    /** Runs [block] with its downloads labelled [what], so [abort] can stop just those. */
+    fun <T> labelled(what: String, block: () -> T): T {
+        val old = purpose.get()
+        purpose.set(what)
+        try {
+            return block()
+        } finally {
+            purpose.set(old)
+        }
+    }
+
+    /** Stops the downloads labelled [what] (they fail with an error; whoever started them carries on). */
+    fun abort(what: String) {
+        active.entries.filter { it.value == what }.forEach { runCatching { it.key.disconnect() } }
     }
 
     /**
@@ -76,7 +90,7 @@ object Http {
     fun open(url: String): InputStream = openFinal(url).first
 
     /** Like [open], but also returns the URL after redirects (needed to resolve relative HLS links). */
-    fun openFinal(url: String, connectTimeoutMs: Int = 20_000, readTimeoutMs: Int = 60_000): Pair<InputStream, String> {
+    fun openFinal(url: String, connectTimeoutMs: Int = 20_000, readTimeoutMs: Int = 60_000, gunzip: Boolean = true): Pair<InputStream, String> {
         var current = url
         repeat(8) {
             val conn = (URL(current).openConnection() as HttpURLConnection).apply {
@@ -97,13 +111,17 @@ object Http {
                 conn.disconnect()
                 throw IOException("HTTP $code from ${URL(current).host}")
             }
-            active += conn
-            return maybeGunzip(BufferedInputStream(Counting(conn.inputStream, conn, URL(current).host), 64 * 1024)) to current
+            active[conn] = purpose.get() ?: ""
+            val raw = BufferedInputStream(Counting(conn.inputStream, conn, URL(current).host), 64 * 1024)
+            return (if (gunzip) maybeGunzip(raw) else raw) to current
         }
         throw IOException("Too many redirects")
     }
 
     fun readText(url: String): String = open(url).bufferedReader().use { it.readText() }
+
+    /** A downloaded file (gzipped or not), ready to read. */
+    fun openFile(file: java.io.File): InputStream = maybeGunzip(BufferedInputStream(java.io.FileInputStream(file), 64 * 1024))
 
     private fun maybeGunzip(input: BufferedInputStream): InputStream {
         input.mark(4)

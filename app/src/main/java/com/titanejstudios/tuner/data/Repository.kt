@@ -31,7 +31,7 @@ class Repository(private val context: Context, private val store: Store) {
     /** Step 1 (quick): download and save the channel list. Returns the channels and any guide URL in the playlist. */
     fun refreshChannels(src: Source): Pair<List<Channel>, String?> {
         val bytes = Http.received.get()
-        val (list, playlistEpg) = loadChannels(src)
+        val (list, playlistEpg) = Http.labelled("channels") { loadChannels(src) }
         if (list.isEmpty()) throw IOException("the playlist has no channels")
         // Downloaded: the rest is saving (so a stuck update shows which part it got to).
         AppLog.info("Channel list downloaded from ${src.name}: ${list.size} channels, " + String.format(java.util.Locale.UK, "%.1f MB", (Http.received.get() - bytes) / 1_000_000.0) + " – saving")
@@ -71,8 +71,33 @@ class Repository(private val context: Context, private val store: Store) {
         return epgError
     }
 
+    /** Downloads the guide file, logging how it's going every minute. */
+    private fun downloadGuide(url: String, file: java.io.File, name: String) {
+        val started = System.currentTimeMillis()
+        var nextLog = started + 60_000L
+        var got = 0L
+        Http.labelled("guide") { Http.openFinal(url, gunzip = false).first }.use { input ->
+            file.outputStream().buffered(256 * 1024).use { out ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    got += n
+                    val t = System.currentTimeMillis()
+                    GuideProgress.text = "%.1f MB downloaded".format(java.util.Locale.UK, got / 1_000_000.0)
+                    if (t >= nextLog) {
+                        nextLog = t + 60_000L
+                        AppLog.info("TV guide for $name: %.1f MB downloaded so far (%d min)".format(java.util.Locale.UK, got / 1_000_000.0, (t - started) / 60_000))
+                    }
+                }
+            }
+        }
+        AppLog.info("TV guide for $name: downloaded %.1f MB in %d s".format(java.util.Locale.UK, got / 1_000_000.0, (System.currentTimeMillis() - started) / 1000))
+    }
+
     /** How far ahead the guide is saved: a week, so it only needs fetching once a day (or less). */
-    private val guideDays = 7
+    private val guideDays = guideDaysFor(MemoryWatch.is64, Lite.on)
 
     /** Which of your channels each guide id and name belongs to. */
     private fun matchers(list: List<Channel>): Pair<HashMap<String, MutableList<String>>, HashMap<String, MutableList<String>>> {
@@ -145,20 +170,56 @@ class Repository(private val context: Context, private val store: Store) {
         }
         val missingLogo = list.filter { it.logo.isNullOrBlank() }.map { it.id }.toHashSet()
         val guideLogos = HashMap<String, String>()
-        Http.open(url.trim()).use { input ->
-            db.replaceEpg(sourceId) { addProgramme, addXmlChannel ->
-                XmltvParser.parse(
-                    input, byId, byName,
-                    from = now - 3 * 3600_000L,
-                    to = now + guideDays * 86_400_000L,
-                    catchupFrom = catchupFrom,
-                    onChannel = addXmlChannel,
-                    onChannelLogo = { ids, logo -> for (id in ids) if (id in missingLogo) guideLogos.putIfAbsent(id, logo) },
-                    onProgramme = addProgramme,
-                )
+        // First the whole file (nothing waits on Flicker's database meanwhile), then it's read in.
+        val file = java.io.File(context.cacheDir, "guide-download.tmp")
+        val name = store.sources.firstOrNull { it.id == sourceId }?.name ?: "the playlist"
+        try {
+            downloadGuide(url.trim(), file, name)
+            val started = System.currentTimeMillis()
+            var saved = 0L
+            var nextLog = started + 60_000L
+            GuideProgress.text = "reading it in"
+            Http.openFile(file).use { input ->
+                db.replaceEpg(sourceId) { addProgramme, addXmlChannel ->
+                    XmltvParser.parse(
+                        input, byId, byName,
+                        from = now - 3 * 3600_000L,
+                        to = now + guideDays * 86_400_000L,
+                        catchupFrom = catchupFrom,
+                        onChannel = addXmlChannel,
+                        onChannelLogo = { ids, logo -> for (id in ids) if (id in missingLogo) guideLogos.putIfAbsent(id, logo) },
+                        onProgramme = { ch, p ->
+                            addProgramme(ch, p)
+                            saved++
+                            if (saved % 2_000 == 0L) {
+                                GuideProgress.text = "%,d programmes saved".format(java.util.Locale.UK, saved)
+                                val t = System.currentTimeMillis()
+                                if (t >= nextLog) {
+                                    nextLog = t + 60_000L
+                                    AppLog.info("TV guide for $name: %,d programmes saved so far (%d min)".format(java.util.Locale.UK, saved, (t - started) / 60_000))
+                                }
+                            }
+                        },
+                    )
+                }
             }
+            AppLog.info("TV guide for $name: %,d programmes saved in %d s ($guideDays days ahead)".format(java.util.Locale.UK, saved, (System.currentTimeMillis() - started) / 1000))
+        } finally {
+            file.delete()
+            GuideProgress.text = null
         }
         // Channels with no logo in the playlist borrow the guide's.
         if (guideLogos.isNotEmpty()) db.fillMissingLogos(sourceId, guideLogos)
     }
 }
+
+/** How a TV guide update is going ("38.2 MB downloaded"), shown under "Updating the TV guide…". */
+object GuideProgress {
+    @Volatile var text: String? = null
+}
+
+/**
+ * Days of guide saved: a week normally; 3 on boxes that run apps as 32-bit or in Lite mode, where a
+ * week of a big provider's guide is too much work and memory.
+ */
+fun guideDaysFor(is64: Boolean, lite: Boolean): Int = if (!is64 || lite) 3 else 7
