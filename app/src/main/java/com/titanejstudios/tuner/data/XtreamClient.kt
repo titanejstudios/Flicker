@@ -144,6 +144,56 @@ object XtreamClient {
         out.sortedWith(compareBy { if (it.number > 0) it.number else Int.MAX_VALUE })
     }
 
+    /**
+     * Everything a channel has recorded for catch-up, from the provider itself (the full 28 days or
+     * whatever it keeps), rather than only what Flicker's saved guide still has. Newest last.
+     */
+    fun archive(src: Source.Xtream, streamId: String): List<Programme> = wrap {
+        val root = JSONObject(Http.readText(apiBase(src) + "&action=get_simple_data_table&stream_id=" + URLEncoder.encode(streamId, "UTF-8")))
+        val arr = root.optJSONArray("epg_listings") ?: return@wrap emptyList()
+        val out = ArrayList<Programme>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val start = o.str("start_timestamp")?.toLongOrNull() ?: continue
+            val stop = o.str("stop_timestamp")?.toLongOrNull() ?: continue
+            if (stop <= start) continue
+            val title = decodeMaybeBase64(o.str("title")) ?: continue
+            out += Programme(start * 1000, stop * 1000, title, decodeMaybeBase64(o.str("description")))
+        }
+        out.sortedBy { it.start }.distinctBy { it.start }
+    }
+
+    /** Xtream panels send titles base64-encoded (usually); plain text is passed through. */
+    fun decodeMaybeBase64(s: String?): String? {
+        if (s.isNullOrBlank()) return null
+        val t = s.trim()
+        if (t.length % 4 != 0 || !t.all { it.isLetterOrDigit() || it == '+' || it == '/' || it == '=' }) return t
+        val bytes = base64(t) ?: return t
+        val text = String(bytes, Charsets.UTF_8)
+        // Not really base64 (a plain word that happened to fit): keep the original.
+        return if (text.any { it == '\uFFFD' || (it.isISOControl() && it != '\n' && it != '\r' && it != '\t') }) t else text.trim().ifEmpty { null }
+    }
+
+    /** Base64 decoding that works on every Android version and the PC. */
+    private fun base64(s: String): ByteArray? {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        val clean = s.trimEnd('=')
+        val out = java.io.ByteArrayOutputStream(clean.length * 3 / 4)
+        var buf = 0
+        var bits = 0
+        for (ch in clean) {
+            val v = alphabet.indexOf(ch)
+            if (v < 0) return null
+            buf = (buf shl 6) or v
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                out.write((buf shr bits) and 0xFF)
+            }
+        }
+        return out.toByteArray()
+    }
+
     fun loadMovies(src: Source.Xtream): List<VodItem> = wrap {
         val api = apiBase(src)
         val base = normaliseServer(src.server)

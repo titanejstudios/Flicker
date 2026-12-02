@@ -6,7 +6,7 @@ import java.io.File
 /**
  * Extra clues for crashes like "thread constructor failed": how many threads Flicker has, how much
  * of its address space is used (on 32-bit there's only about 3 GB, and running out stops new
- * threads starting), how much memory pictures take, and whether live subtitles are on.
+ * threads starting), how much memory pictures take.
  * Read every few seconds with the heartbeat; written to the problem log only when something climbs.
  */
 object MemoryWatch {
@@ -43,12 +43,7 @@ object MemoryWatch {
     /** The extra part of the heartbeat's memory line. */
     fun summary(context: Context, s: Snapshot = snapshot()): String =
         "${if (is64) 64 else 32}-bit · ${s.threads} threads · ${s.vmSizeMb} MB address space · " +
-            "pictures ${imagesMb(context)} MB · live subtitles " +
-            when {
-                com.titanejstudios.tuner.subtitles.LiveSubtitles.listening -> "listening"
-                com.titanejstudios.tuner.subtitles.LiveSubtitles.on -> "on"
-                else -> "off"
-            }
+            "pictures ${imagesMb(context)} MB"
 
     /** With each heartbeat: logs when threads or address space keep climbing. */
     fun check(context: Context, s: Snapshot = snapshot()) {
@@ -56,17 +51,55 @@ object MemoryWatch {
         if (threadsClimbing(s.threads, lastThreadsLogged)) {
             lastThreadsLogged = s.threads
             lastLogAt = now
-            AppLog.warn("Flicker has ${s.threads} threads (${summary(context, s)}). Most common: " + groupNames(threadNames()).take(8).joinToString(", "))
+            AppLog.warn("Flicker has ${s.threads} threads (${summary(context, s)}). Most common: " + groupNames(threadNames()).take(10).joinToString(", "))
         }
         if (addressSpaceShort(is64, s.vmSizeMb, lastVmLogged)) {
             lastVmLogged = s.vmSizeMb
             lastLogAt = now
-            AppLog.warn("Flicker is running short of room: ${summary(context, s)} (32-bit apps get about 3 GB)")
+            AppLog.warn("Flicker is running short of room: ${summary(context, s)} (32-bit apps get about 3–4 GB). Biggest users: " +
+                runCatching { biggestMaps(java.io.File("/proc/self/maps").readLines()).take(10).joinToString(", ") }.getOrDefault("?"))
+            freeRoom(context)
         }
     }
 
-    /** Worth a line in the log: a lot of threads, and 40 more than when it was last logged. */
-    fun threadsClimbing(threads: Int, lastLogged: Int): Boolean = threads >= 150 && threads >= lastLogged + 40
+    /** Worth a line in the log: a lot of threads (80 on), and 20 more than when it was last logged. */
+    fun threadsClimbing(threads: Int, lastLogged: Int): Boolean = threads >= 80 && threads >= lastLogged + 20
+
+    /** Things that can let go of room when it's short (hidden players, the YouTube page…). */
+    val onShortOfRoom = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    /** Room is short: drop the picture cache and anything else that can be rebuilt later. */
+    fun freeRoom(context: Context) {
+        runCatching { coil.Coil.imageLoader(context).memoryCache?.clear() }
+        onShortOfRoom.forEach { runCatching { it() } }
+        System.gc()
+        AppLog.info("Freed what could be freed (pictures" + (if (onShortOfRoom.isNotEmpty()) ", hidden players" else "") + ")")
+    }
+
+    /**
+     * What's using Flicker's room, from Android's memory map: each library, file or kind of memory
+     * with its total, biggest first ("libchrome.so 180 MB", "[anon:dalvik-main space] 512 MB").
+     */
+    fun biggestMaps(lines: List<String>): List<String> {
+        val sizes = HashMap<String, Long>()
+        for (line in lines) {
+            val parts = line.trim().split(Regex("\\s+"), limit = 6)
+            if (parts.isEmpty()) continue
+            val range = parts[0].split('-')
+            if (range.size != 2) continue
+            val start = range[0].toLongOrNull(16) ?: continue
+            val end = range[1].toLongOrNull(16) ?: continue
+            val raw = parts.getOrNull(5)?.trim().orEmpty()
+            val name = when {
+                raw.isEmpty() -> "[unnamed]"
+                raw.startsWith("/") -> raw.substringAfterLast('/')
+                raw.startsWith("[anon:") -> raw.replace(Regex("\\d+"), "#")
+                else -> raw
+            }
+            sizes[name] = (sizes[name] ?: 0L) + (end - start)
+        }
+        return sizes.entries.sortedByDescending { it.value }.map { "${it.key} ${it.value / 1_048_576} MB" }
+    }
 
     /** On 32-bit, over 2.5 GB of the ~3 GB, and 200 MB more than last logged. */
     fun addressSpaceShort(is64: Boolean, vmMb: Long, lastLogged: Long): Boolean =

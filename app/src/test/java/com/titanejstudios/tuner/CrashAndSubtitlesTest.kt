@@ -2,7 +2,6 @@ package com.titanejstudios.tuner
 
 import com.titanejstudios.tuner.data.MemoryWatch
 import com.titanejstudios.tuner.data.Scrub
-import com.titanejstudios.tuner.subtitles.LiveSubtitles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -35,8 +34,16 @@ class CrashAndSubtitlesTest {
         assertEquals("212", st["Threads"])
         assertEquals("2901234", st["VmSize"])
         assertTrue(MemoryWatch.threadsClimbing(212, 0))
-        assertFalse(MemoryWatch.threadsClimbing(212, 190))
-        assertFalse(MemoryWatch.threadsClimbing(120, 0))
+        assertFalse(MemoryWatch.threadsClimbing(212, 200))
+        assertTrue(MemoryWatch.threadsClimbing(99, 0))
+        assertFalse(MemoryWatch.threadsClimbing(60, 0))
+        val maps = listOf(
+            "12c00000-32c00000 rw-p 00000000 00:00 0  [anon:dalvik-main space (region space)]",
+            "70000000-70100000 r-xp 00000000 fd:00 123  /system/lib/libwebviewchromium.so",
+            "70100000-70300000 r--p 00100000 fd:00 123  /system/lib/libwebviewchromium.so",
+            "80000000-80100000 rw-p 00000000 00:00 0",
+        )
+        assertEquals(listOf("[anon:dalvik-main space (region space)] 512 MB", "libwebviewchromium.so 3 MB", "[unnamed] 1 MB"), MemoryWatch.biggestMaps(maps))
         assertTrue(MemoryWatch.addressSpaceShort(false, 2_800, 0))
         assertFalse(MemoryWatch.addressSpaceShort(true, 2_800, 0))
         assertFalse(MemoryWatch.addressSpaceShort(false, 2_800, 2_700))
@@ -44,28 +51,6 @@ class CrashAndSubtitlesTest {
             listOf("DefaultDispatcher-worker-# ×3", "live-subtitles ×1"),
             MemoryWatch.groupNames(listOf("DefaultDispatcher-worker-1", "live-subtitles", "DefaultDispatcher-worker-12", "DefaultDispatcher-worker-3")),
         )
-    }
-
-    @Test
-    fun subtitlesRollUpInWholeLines() {
-        val text = "it's a very busy weekend of football and nothing will get past Conor Coady and Shane Long tonight"
-        val shown = LiveSubtitles.rollUp(text, 42, 2)
-        val lines = shown.split("\n")
-        assertEquals(2, lines.size)
-        assertTrue(lines.all { it.length <= 42 })
-        assertTrue(shown.endsWith("Shane Long tonight"))
-        // Earlier lines don't change as more words arrive (no jumping about).
-        val more = LiveSubtitles.rollUp("$text and", 42, 3).split("\n")
-        assertEquals(lines[0], more[1])
-        assertEquals("", LiveSubtitles.rollUp("   ", 42, 2))
-        assertEquals("hello", LiveSubtitles.rollUp("hello", 42, 2))
-    }
-
-    @Test
-    fun accurateModelOnlyWithRoom() {
-        assertTrue(LiveSubtitles.accurateFits(true, 4_000_000_000L))
-        assertFalse(LiveSubtitles.accurateFits(false, 4_000_000_000L))
-        assertFalse(LiveSubtitles.accurateFits(true, 2_000_000_000L))
     }
 
     @Test
@@ -85,17 +70,6 @@ class CrashAndSubtitlesTest {
         val film = org.json.JSONObject().put("pos", 1_000L).put("dur", 10_000L).put("paused", false)
         assertEquals(0.2f, com.titanejstudios.tuner.ui.remoteProgress(film, 6_000L, 5_000L)!!, 0.001f)
         assertEquals(null, com.titanejstudios.tuner.ui.remoteProgress(org.json.JSONObject(), 0L, 0L))
-    }
-
-    @Test
-    fun trimmingKeepsLinesSteady() {
-        val words = (1..400).joinToString(" ") { "word$it" }
-        val h = StringBuilder(words)
-        val before = LiveSubtitles.rollUp(h.toString(), 50, 4)
-        LiveSubtitles.trimHistory(h, 50)
-        assertTrue(h.length < words.length)
-        // The lines on screen are exactly the same after trimming.
-        assertEquals(before, LiveSubtitles.rollUp(h.toString(), 50, 4))
     }
 
     @Test
@@ -146,5 +120,27 @@ class CrashAndSubtitlesTest {
         assertEquals(7, com.titanejstudios.tuner.data.guideDaysFor(is64 = true, lite = false))
         assertEquals(3, com.titanejstudios.tuner.data.guideDaysFor(is64 = false, lite = false))
         assertEquals(3, com.titanejstudios.tuner.data.guideDaysFor(is64 = true, lite = true))
+    }
+
+    @Test
+    fun sportSorting() {
+        val sports = com.titanejstudios.tuner.data.Sports
+        fun p(title: String, cat: String? = null) = com.titanejstudios.tuner.data.Programme(0, 3_600_000, title, null, cat)
+        assertEquals("US sports", sports.classify(p("College Football", "Sport"), "US | Sports", "ACC Network HD"))
+        assertEquals("US sports", sports.classify(p("[NCAAF] College Football"), "US | Sports", "[Hulu] ACC Network"))
+        assertEquals("Football", sports.classify(p("2026 FIFA U-17 World Cup"), "US | Sports", "Fox Soccer Plus HD"))
+        assertEquals("Football", sports.classify(p("Liverpool v Arsenal"), "UK | Sports", "Sky Sports Main Event"))
+        assertEquals("Football", sports.classify(p("Monday Night Football"), "UK | Sports", "Sky Sports Main Event"))
+        assertEquals("US sports", sports.classify(p("Monday Night Football"), "US | Sports", "ESPN"))
+        assertEquals(null, sports.classify(p("Tara vs Bilal (2022)"), "UK | Entertainment", "Sony Max FHD"))
+        assertEquals(null, sports.classify(p("Godzilla vs Kong"), "UK | Entertainment", "Film4 HD"))
+    }
+
+    @Test
+    fun catchupTitlesFromTheProvider() {
+        val x = com.titanejstudios.tuner.data.XtreamClient
+        assertEquals("Police Interceptors", x.decodeMaybeBase64("UG9saWNlIEludGVyY2VwdG9ycw=="))
+        assertEquals("Traffic Cops", x.decodeMaybeBase64("Traffic Cops"))
+        assertEquals(null, x.decodeMaybeBase64(""))
     }
 }

@@ -102,7 +102,30 @@ class Database private constructor(context: Context) :
         }
     }
 
-    fun loadChannels(sourceIds: List<String>): List<Channel> {
+    /**
+     * A big read (thousands of channels or programmes) comes back in pieces; if the guide or channel
+     * update changes the table between pieces, Android can fail with "Couldn't read row … from
+     * CursorWindow". Rather than close Flicker, the read is simply done again.
+     */
+    private fun <T> steadyRead(what: String, read: () -> T): T {
+        var last: Exception? = null
+        repeat(4) { attempt ->
+            try {
+                return read()
+            } catch (e: IllegalStateException) {
+                last = e
+            } catch (e: android.database.sqlite.SQLiteException) {
+                last = e
+            }
+            AppLog.info("Reading the $what changed underneath it – reading it again (${attempt + 1})")
+            Thread.sleep(150L * (attempt + 1))
+        }
+        throw last!!
+    }
+
+    fun loadChannels(sourceIds: List<String>): List<Channel> = steadyRead("channel list") { loadChannelsOnce(sourceIds) }
+
+    private fun loadChannelsOnce(sourceIds: List<String>): List<Channel> {
         val out = ArrayList<Channel>()
         for (sid in sourceIds) {
             readableDatabase.rawQuery(
@@ -229,6 +252,13 @@ class Database private constructor(context: Context) :
 
     /** Loads programmes overlapping [from, to]; channels with catch-up keep older ones too. */
     fun loadEpg(
+        sourceIds: List<String>,
+        from: Long,
+        to: Long,
+        catchupFrom: Map<String, Long>,
+    ): Map<String, List<Programme>> = steadyRead("TV guide") { loadEpgOnce(sourceIds, from, to, catchupFrom) }
+
+    private fun loadEpgOnce(
         sourceIds: List<String>,
         from: Long,
         to: Long,
