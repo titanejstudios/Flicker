@@ -367,6 +367,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var favouriteSet by mutableStateOf<Set<String>>(emptySet()); internal set
     var recents by mutableStateOf<List<String>>(emptyList()); private set
     var hiddenGroups by mutableStateOf<Set<String>>(emptySet()); internal set
+    /** Guide for hidden groups (declared here, before start-up reads the settings into it). */
+    var guideForHidden by mutableStateOf(false); private set
     var hiddenChannels by mutableStateOf<Set<String>>(emptySet()); internal set
     var lockedGroups by mutableStateOf<Set<String>>(emptySet()); private set
     private var groupOrder: List<String> = emptyList()
@@ -1910,7 +1912,6 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         viewModelScope.launch { runCatching { loadGuide() } }
     }
 
-    var guideForHidden by mutableStateOf(false); private set
 
     fun toggleGuideForHidden() {
         guideForHidden = !guideForHidden
