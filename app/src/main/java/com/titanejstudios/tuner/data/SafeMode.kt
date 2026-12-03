@@ -49,7 +49,26 @@ object SafeMode {
     /** What's happening now, e.g. "Watching South Park S29 E3 on Plex (0:15)". */
     @Volatile var doing: String = "Browsing"
 
+    /** The TV's screen is off (switched off, or asleep): no "still open" note until it's back on. */
+    @Volatile var screenOff = false
+        private set
+
+    /**
+     * The TV went off: a Fire TV Stick switched off with the TV often sleeps or loses power before
+     * Flicker closes properly, which used to look like a crash at the next start. So the note is
+     * cleared now, straight away.
+     */
+    fun onScreenOff() {
+        screenOff = true
+        cleanStopNow()
+    }
+
+    fun onScreenOn() {
+        screenOff = false
+    }
+
     fun heartbeat(context: Context) {
+        if (screenOff) return
         val p = prefs ?: return
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
@@ -63,7 +82,12 @@ object SafeMode {
                 MemoryWatch.check(context, s)
                 "; " + MemoryWatch.summary(context, s)
             }.getOrDefault("")
-        p.edit().putLong("hb_at", System.currentTimeMillis()).putString("hb_doing", doing).putString("hb_memory", memory).apply()
+        val now = System.currentTimeMillis()
+        p.edit().putLong("hb_at", now).putString("hb_doing", doing).putString("hb_memory", memory)
+            // To tell a crash from the TV being switched off: time awake, and when the TV last started.
+            .putLong("hb_up", android.os.SystemClock.uptimeMillis())
+            .putLong("hb_boot", now - android.os.SystemClock.elapsedRealtime())
+            .apply()
         CrashReports.update(doing, memory)
     }
 
@@ -90,8 +114,34 @@ object SafeMode {
         val doing = p.getString("hb_doing", null) ?: "using Flicker"
         val memory = p.getString("hb_memory", null).orEmpty()
         p.edit().remove("hb_at").apply()
+        // The TV restarted, or slept, after Flicker's last note: it was switched off, not a crash.
+        val now = System.currentTimeMillis()
+        val bootNow = now - android.os.SystemClock.elapsedRealtime()
+        val off = switchedOff(
+            lastNoteAt = at, lastNoteUptime = p.getLong("hb_up", -1L), lastBoot = p.getLong("hb_boot", 0L),
+            now = now, uptimeNow = android.os.SystemClock.uptimeMillis(), bootNow = bootNow,
+        )
+        if (off != null) {
+            AppLog.info("Flicker was closed while the TV was off ($off) – not a crash")
+            return null
+        }
         val time = java.text.SimpleDateFormat("d MMM HH:mm:ss", java.util.Locale.UK).format(java.util.Date(at))
         return "Flicker closed unexpectedly around $time while: $doing. Last memory check: $memory"
+    }
+
+    /**
+     * Why it wasn't a crash, or null if it may have been: the TV restarted since Flicker's last note
+     * (switched off at the wall, or by the TV), or it was asleep for a while in between (its awake
+     * time stopped while the clock went on).
+     */
+    fun switchedOff(lastNoteAt: Long, lastNoteUptime: Long, lastBoot: Long, now: Long, uptimeNow: Long, bootNow: Long): String? {
+        if (lastBoot > 0 && kotlin.math.abs(bootNow - lastBoot) > 60_000L) return "the TV restarted"
+        if (lastNoteUptime >= 0 && uptimeNow >= lastNoteUptime) {
+            val awake = uptimeNow - lastNoteUptime
+            val passed = now - lastNoteAt
+            if (passed - awake > 60_000L) return "it was asleep"
+        }
+        return null
     }
 
     /** A closing Flicker couldn't catch itself (out of memory, frozen, decoder crash): shown once at start. */

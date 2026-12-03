@@ -4,3 +4,13 @@
 # Compose and the other libraries bring their own profiles; this covers Flicker's code.
 HSPLcom/titanejstudios/tuner/**;->**(**)**
 Lcom/titanejstudios/tuner/**;
+# The video player, picture loading and background work Flicker leans on most (these libraries
+# don't all bring a profile of their own).
+HSPLandroidx/media3/exoplayer/**;->**(**)**
+Landroidx/media3/exoplayer/**;
+HSPLandroidx/media3/common/**;->**(**)**
+Landroidx/media3/common/**;
+HSPLcoil/**;->**(**)**
+Lcoil/**;
+HSPLkotlinx/coroutines/**;->**(**)**
+Lkotlinx/coroutines/**;

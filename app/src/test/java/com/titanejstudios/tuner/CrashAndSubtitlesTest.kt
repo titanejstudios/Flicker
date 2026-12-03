@@ -143,4 +143,22 @@ class CrashAndSubtitlesTest {
         assertEquals("Traffic Cops", x.decodeMaybeBase64("Traffic Cops"))
         assertEquals(null, x.decodeMaybeBase64(""))
     }
+
+    @Test
+    fun switchedOffIsNotACrash() {
+        val sm = com.titanejstudios.tuner.data.SafeMode
+        val boot = 1_000_000L
+        // The TV restarted (powered off with the TV) since the last note.
+        assertEquals("the TV restarted", sm.switchedOff(5_000_000, 4_000_000, boot, 9_000_000, 100_000, boot + 3_000_000))
+        // Slept: an hour passed on the clock but only seconds awake.
+        assertEquals("it was asleep", sm.switchedOff(5_000_000, 4_000_000, boot, 5_000_000 + 3_600_000, 4_010_000, boot))
+        // Awake the whole time: may really have crashed.
+        assertEquals(null, sm.switchedOff(5_000_000, 4_000_000, boot, 5_030_000, 4_030_000, boot))
+    }
+
+    @Test
+    fun smoothnessSummary() {
+        val s = com.titanejstudios.tuner.data.Smoothness.summary(mapOf("Guide" to (2_400 to 144), "Home" to (900 to 9), "Settings" to (50 to 40)))
+        assertEquals("Guide 6% late (of 2,400 frames) · Home 1% late (of 900 frames)", s)
+    }
 }
