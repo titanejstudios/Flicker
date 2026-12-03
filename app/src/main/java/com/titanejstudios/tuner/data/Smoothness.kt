@@ -40,7 +40,7 @@ object Smoothness {
         return worth.entries.sortedByDescending { it.value.second.toDouble() / it.value.first }
             .joinToString(" · ") { (name, v) ->
                 val pct = Math.round(v.second * 100.0 / v.first)
-                "$name $pct% late (of %,d frames)".format(java.util.Locale.UK, v.first)
+                "$name $pct% late (of " + "%,d".format(java.util.Locale.UK, v.first) + " frames)"
             }
     }
 }
