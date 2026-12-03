@@ -190,6 +190,14 @@ fun SettingsScreen(vm: TunerViewModel) {
             }
             item {
                 SettingRow(
+                    "Guide for hidden groups",
+                    subtitle = if (vm.guideForHidden) "Loaded – uses more memory" else "Not loaded: groups and languages you've hidden don't take any memory (show them again any time)",
+                    detail = if (vm.guideForHidden) "Loaded" else "Skipped",
+                    onClick = { vm.toggleGuideForHidden() },
+                )
+            }
+            item {
+                SettingRow(
                     "Update channels when Flicker starts",
                     subtitle = if (vm.refreshOnStart) "The channel list, if it's over a day old · the TV guide always updates once a day in the background"
                     else "Overnight only – the TV guide updates once a day in the background",
