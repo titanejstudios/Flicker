@@ -161,4 +161,17 @@ class CrashAndSubtitlesTest {
         val s = com.titanejstudios.tuner.data.Smoothness.summary(mapOf("Guide" to (2_400 to 144), "Home" to (900 to 9), "Settings" to (50 to 40)))
         assertEquals("Guide 6% late (of 2,400 frames) · Home 1% late (of 900 frames)", s)
     }
+
+    @Test
+    fun pictureStickOnlyWhenFramesFollowOn() {
+        val st = com.titanejstudios.tuner.data.Stutter
+        // Half a second between two frames 40 ms apart in the video: a stick.
+        assertTrue(st.isStick(500, 40))
+        // Normal 25 fps.
+        assertFalse(st.isStick(40, 40))
+        // A skip or a new channel (the video jumps): not a stick.
+        assertFalse(st.isStick(600, 30_000))
+        // Paused for a minute: not counted.
+        assertFalse(st.isStick(60_000, 40))
+    }
 }

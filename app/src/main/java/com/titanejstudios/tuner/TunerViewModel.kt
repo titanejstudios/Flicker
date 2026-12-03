@@ -1635,31 +1635,46 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             startExtras()
         }
 
+        // Notes picture sticks and hold-ups while something plays (see Stutter).
+        com.titanejstudios.tuner.data.Stutter.start()
         viewModelScope.launch {
             var ticks = 0
+            // Each step says what it is, so a stick at that moment can be traced to it.
+            fun step(name: String, block: () -> Unit) {
+                com.titanejstudios.tuner.data.Stutter.doing = name
+                block()
+            }
             while (true) {
-                now = System.currentTimeMillis()
-                checkReminders()
-                offerStartOver()
-                checkSaver()
-                trackUsage()
-                announceProgrammeChange()
-                trackCleanPlay()
-                checkStillWatching()
-                if (ticks % 2 == 0 && mode is PlayMode.Vod && playback.isPlaying) saveResume(syncHome = false)
+                // Full screen, the player doesn't redraw for the clock (only its overlays read it).
+                step("clock") { now = System.currentTimeMillis() }
+                step("reminders") { checkReminders() }
+                step("start-over offer") { offerStartOver() }
+                step("screensaver") { checkSaver() }
+                step("kids' time") { trackUsage() }
+                step("programme change") { announceProgrammeChange() }
+                step("stream health") { trackCleanPlay() }
+                step("still watching") { checkStillWatching() }
+                if (ticks % 2 == 0 && mode is PlayMode.Vod && playback.isPlaying) step("saving where you are") { saveResume(syncHome = false) }
                 if (ticks % 4 == 3) {
-                    refreshHomeFeed()
-                    refreshMoodPicks()
+                    // Home's rows aren't needed while you watch full screen: done when you're back.
+                    if (screen != Screen.Player || mode == null) step("Home picks") {
+                        refreshHomeFeed()
+                        refreshMoodPicks()
+                    }
                 }
-                if (ticks % 4 == 1) keepGuideFresh()
+                if (ticks % 4 == 1) step("guide check") { keepGuideFresh() }
                 // Every 5 minutes: offline channels with a match on come back (see matchDayCheck).
-                if (ticks % 20 == 2) matchDayCheck()
+                if (ticks % 20 == 2) step("match-day check") { matchDayCheck() }
                 // Tuner can stay open for days: look for updates (at most once a day).
-                if (ticks % 240 == 239) updates.autoCheck()
+                if (ticks % 240 == 239) step("update check") { updates.autoCheck() }
                 // A minute without crashing: start-up crashes no longer count towards safe mode.
                 if (ticks == 4) SafeMode.markStable()
-                trackStats(flush = ticks % 4 == 0)
-                recordings = store.recordings
+                step(if (ticks % 4 == 0) "saving stats" else "stats") { trackStats(flush = ticks % 4 == 0) }
+                com.titanejstudios.tuner.data.Stutter.doing = "recordings list"
+                // Read away from the screen, and only changed when it has (no redraw otherwise).
+                val recs = withContext(Dispatchers.IO) { runCatching { store.recordings }.getOrNull() }
+                if (recs != null && recs != recordings) recordings = recs
+                com.titanejstudios.tuner.data.Stutter.doing = ""
                 ticks++
                 delay(15_000)
             }
@@ -6512,6 +6527,26 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     /** Only when you ask: the YouTube app has its own "Who's watching?" and sign-in. */
+    var youTubeBlockedToApp by mutableStateOf(store.youTubeBlockedToApp); private set
+
+    fun toggleYouTubeBlockedToApp() {
+        youTubeBlockedToApp = !youTubeBlockedToApp
+        store.youTubeBlockedToApp = youTubeBlockedToApp
+    }
+
+    /** Any VPN on this device (Surfshark's app, or Flicker's own). */
+    fun anyVpnOn(): Boolean = vpn.connected || runCatching {
+        val cm = app.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
+    }.getOrDefault(false)
+
+    /** Why YouTube refused to play a video inside Flicker (it asks to confirm you're not a bot). */
+    fun youTubeRefusedReason(): String = when {
+        vpn.connected -> "YouTube won't play it here while Flicker's VPN is on – it wants to check you're not a bot. Turn the VPN off in Settings and try again, or open it in the YouTube app."
+        anyVpnOn() -> "A VPN is on (Surfshark or similar), so YouTube wants to check you're not a bot. Turn the VPN off and try again, or open it in the YouTube app."
+        else -> "YouTube won't play this one inside other apps (the owner's choice, or YouTube checking you're not a bot)."
+    }
+
     fun watchInYouTubeApp(id: String) {
         if (screen == Screen.YouTubePlayer) back()
         openInYouTubeApp(id)

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1328,26 +1329,40 @@ private fun WatchRail(
 /** Shown on Home after Tuner restarted itself in safe mode. */
 @Composable
 private fun SafeModeBanner(vm: TunerViewModel) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF5A3A0A)).padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
+    val words: @Composable (Modifier) -> Unit = { m ->
+        Column(m) {
             Text("Safe mode – Flicker closed unexpectedly, so the newer extras are switched off", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 vm.lastCrash?.let { "Last problem: $it" } ?: "Night mode, lip sync, frame-rate matching, Live tab, Plex and scores are off for now.",
                 color = Color(0xFFFFE2B0),
                 fontSize = 14.sp,
-                maxLines = 1,
+                maxLines = if (vm.isPhone) 3 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.width(12.dp))
+    }
+    val buttons: @Composable () -> Unit = {
         PillButton("Check everything", { vm.openSelfTest() }, compact = true)
         Spacer(Modifier.width(8.dp))
         PillButton("Turn off", { vm.leaveSafeMode() }, compact = true)
         Spacer(Modifier.width(8.dp))
         PillButton("Hide", { vm.safeModeBannerHidden = true }, compact = true)
+    }
+    val box = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF5A3A0A)).padding(horizontal = 18.dp, vertical = 10.dp)
+    if (vm.isPhone) {
+        // Phones: the words across the whole width, the buttons underneath (side by side they
+        // squeezed the words to a letter per line).
+        Column(box) {
+            words(Modifier.fillMaxWidth())
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { buttons() }
+        }
+    } else {
+        Row(box, verticalAlignment = Alignment.CenterVertically) {
+            words(Modifier.weight(1f))
+            Spacer(Modifier.width(12.dp))
+            buttons()
+        }
     }
 }
 

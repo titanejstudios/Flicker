@@ -257,8 +257,7 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
                         plainPage || failed != null -> Unit
                         // The owner doesn't allow other apps, or it's gone: no point trying again.
                         error == PlayerConstants.PlayerError.VIDEO_NOT_PLAYABLE_IN_EMBEDDED_PLAYER ->
-                            failed = if (vm.vpn.connected) "YouTube won't play it here while Flicker's VPN is on (it asks to confirm you're not a bot). Turn the VPN off in Settings and try again."
-                            else "YouTube won't play this one inside other apps (the owner's choice, or YouTube checking you're not a bot)."
+                            failed = vm.youTubeRefusedReason()
                         error == PlayerConstants.PlayerError.VIDEO_NOT_FOUND ->
                             failed = "This video has been removed or made private."
                         else -> {
@@ -360,7 +359,10 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
     ) {
         // key(view): a new player (subtitles switched, or the next video) must replace the old one
         // on screen – AndroidView otherwise keeps showing the first, released one (a blank screen).
-        if (!plainPage) androidx.compose.runtime.key(view) { AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) }
+        // Refused: YouTube's own page goes, so the remote reaches Flicker's buttons (it took the
+        // focus for its "Sign in" button, and nothing here could be pressed).
+        if (failed != null) Unit
+        else if (!plainPage) androidx.compose.runtime.key(view) { AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) }
         else PlainYouTubePage(
             video.id,
             startAt,
@@ -376,13 +378,22 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
             },
             onGiveUp = {
                 vm.youTubeFailed(video.id, "embed page didn't load")
-                if (failed == null) failed = "YouTube wouldn't play it inside Flicker."
+                if (failed == null) failed = if (vm.anyVpnOn()) vm.youTubeRefusedReason() else "YouTube wouldn't play it inside Flicker."
             },
         )
         failed?.let { why ->
             val openFocus = remember { FocusRequester() }
             LaunchedEffect(Unit) {
+                runCatching { player?.pause() }
+                // Settings: straight to the YouTube app instead (not for a removed video – nothing to open).
+                if (vm.youTubeBlockedToApp && !why.startsWith("This video has been removed")) {
+                    vm.watchInYouTubeApp(video.id)
+                    return@LaunchedEffect
+                }
+                // Twice: the first can land while YouTube's page is still letting go of the focus.
                 delay(100)
+                runCatching { openFocus.requestFocus() }
+                delay(400)
                 runCatching { openFocus.requestFocus() }
             }
             Column(

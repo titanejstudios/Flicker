@@ -279,6 +279,14 @@ fun SettingsScreen(vm: TunerViewModel) {
                     onClick = { vm.navigate(Screen.YouTube) },
                 )
             }
+            item {
+                SettingRow(
+                    "YouTube videos that won't play here",
+                    subtitle = "When YouTube refuses to play one inside Flicker (often with a VPN on): show why, or open it straight in the YouTube app",
+                    detail = if (vm.youTubeBlockedToApp) "Open in YouTube app" else "Show why",
+                    onClick = { vm.toggleYouTubeBlockedToApp() },
+                )
+            }
 
             item {
                 SettingRow(

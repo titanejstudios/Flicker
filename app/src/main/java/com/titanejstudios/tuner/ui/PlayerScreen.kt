@@ -528,8 +528,10 @@ fun PlayerScreen(vm: TunerViewModel) {
             // then just a small "−0:28" in the corner so it isn't in the way of the programme.
             var noteUntil by remember { mutableLongStateOf(0L) }
             LaunchedEffect(vm.buttonPressedAt, playback.timeshiftActive) { noteUntil = System.currentTimeMillis() + 5_000 }
-            val noteVisible = playback.isPaused || vm.now < noteUntil || System.currentTimeMillis() < noteUntil
+            // (Not vm.now: reading it here redrew the whole player every 15 seconds – a visible stick on some boxes.)
             var tick by remember { mutableLongStateOf(0L) }
+            // Read [tick] first: it changing (just after the note's time is up) redraws this.
+            val noteVisible = tick >= 0L && (playback.isPaused || System.currentTimeMillis() < noteUntil)
             LaunchedEffect(noteUntil) {
                 kotlinx.coroutines.delay((noteUntil - System.currentTimeMillis()).coerceAtLeast(0L) + 50)
                 tick = System.currentTimeMillis()
@@ -556,7 +558,7 @@ fun PlayerScreen(vm: TunerViewModel) {
 
             // Joined a film part way, and it's on Plex or in the provider's films.
             val liveChannelId = (vm.mode as? PlayMode.Live)?.channel?.id
-            LaunchedEffect(liveChannelId, vm.now / 60_000) { if (liveChannelId != null) vm.checkStartOver() }
+            StartOverCheck(vm, liveChannelId)
             vm.startOver?.takeIf { !vm.startOverChoosing }?.let { o ->
                 val where = listOfNotNull(if (o.plex.isNotEmpty()) "Plex" else null, if (o.film != null) "your films" else null).joinToString(" and ")
                 Row(
@@ -1640,4 +1642,14 @@ private fun LiveControls(vm: TunerViewModel, channel: Channel, onOverlay: (Overl
         if (audio.size > 1) item { PillButton("🔈  Audio", { onOverlay(Overlay.Audio) }, compact = true) }
         item { PillButton("⋮  More", { onOverlay(Overlay.Options) }, compact = true) }
     }
+}
+
+/**
+ * Once a minute on a live channel: is a film on that's worth starting again? Its own small piece
+ * of the screen, so the clock it reads redraws only this (nothing visible) and not the player.
+ */
+@Composable
+private fun StartOverCheck(vm: TunerViewModel, liveChannelId: String?) {
+    val minute = vm.now / 60_000
+    LaunchedEffect(liveChannelId, minute) { if (liveChannelId != null) vm.checkStartOver() }
 }

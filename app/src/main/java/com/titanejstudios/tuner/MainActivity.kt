@@ -142,6 +142,7 @@ class MainActivity : ComponentActivity() {
                 android.content.Intent.ACTION_DREAMING_STOPPED -> vm.onScreensaverEnded()
                 android.content.Intent.ACTION_SCREEN_ON -> com.titanejstudios.tuner.data.SafeMode.onScreenOn()
                 android.content.Intent.ACTION_SCREEN_OFF -> {
+                    heartbeatHandler.post { com.titanejstudios.tuner.data.SafeMode.cleanStopNow() }
                     com.titanejstudios.tuner.data.SafeMode.onScreenOff()
                     vm.onScreensaverStarted()
                 }
@@ -159,7 +160,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         com.titanejstudios.tuner.data.SafeMode.onScreenOn()
         vm.onAppStarted()
-        heartbeat.run()
+        heartbeatHandler.removeCallbacks(heartbeat)
+        heartbeatHandler.post(heartbeat)
         jank?.isTrackingEnabled = true
     }
 
@@ -172,10 +174,17 @@ class MainActivity : ComponentActivity() {
         runCatching { com.titanejstudios.tuner.data.Smoothness.flush() }
         heartbeatHandler.removeCallbacks(heartbeat)
         com.titanejstudios.tuner.data.SafeMode.cleanStop()
+        // Again after any heartbeat already under way on its thread (so it can't undo this).
+        heartbeatHandler.post { com.titanejstudios.tuner.data.SafeMode.cleanStop() }
     }
 
-    /** Every 5 seconds on screen: "still running, doing this" (see SafeMode – how a silent close is noticed). */
-    private val heartbeatHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    /**
+     * Every 5 seconds on screen: "still running, doing this" (see SafeMode – how a silent close is
+     * noticed). On its own thread: it reads Android's memory figures, which shouldn't hold up the screen.
+     */
+    private val heartbeatHandler by lazy {
+        android.os.Handler(android.os.HandlerThread("flicker-heartbeat", android.os.Process.THREAD_PRIORITY_BACKGROUND).apply { start() }.looper)
+    }
     private val heartbeat: Runnable = object : Runnable {
         override fun run() {
             runCatching { com.titanejstudios.tuner.data.SafeMode.heartbeat(this@MainActivity) }
