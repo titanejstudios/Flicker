@@ -394,6 +394,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
      * screen stays, so nothing heavy happens once you're using Flicker. Never longer than 45 s.
      */
     var readyForUse by mutableStateOf(false); private set
+
+    /** How long each start-up step took (written to the log once the whole guide's in). */
+    private val startupTimes = ArrayList<String>()
     /** What the start-up screen says it's doing. */
     var startupStep by mutableStateOf<String?>(null); private set
     var error by mutableStateOf<String?>(null); private set
@@ -1839,6 +1842,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         publishFavouritesRow()
         // Start-up: "now and next" first (a few hours of guide reads in a moment), then the lot.
         startupStep = "Loading the TV guide…"
+        val quickStarted = System.currentTimeMillis()
         if (epg.isEmpty()) runCatching {
             val t = System.currentTimeMillis()
             val quick = withContext(Dispatchers.IO) { shiftGuide(list, db.loadEpg(ids, t - 3 * 3600_000L, t + 4 * 3600_000L, emptyMap(), guideChannels(list))) }
@@ -1847,8 +1851,17 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 refreshHomeFeed()
             }
         }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        if (!readyForUse) {
+            startupTimes += "now and next %.1f s".format(java.util.Locale.UK, (System.currentTimeMillis() - quickStarted) / 1000.0)
+            // Home shows now: the rest of the guide (days of it) loads behind it.
+            getReady()
+        }
+        val fullStarted = System.currentTimeMillis()
         loadGuide()
-        if (!readyForUse) getReady()
+        if (startupTimes.isNotEmpty()) {
+            AppLog.info("Start-up: " + startupTimes.joinToString(" · ") + " · then the whole guide %.1f s (behind Home)".format(java.util.Locale.UK, (System.currentTimeMillis() - fullStarted) / 1000.0))
+            startupTimes.clear()
+        }
     }
 
     /**
@@ -1857,18 +1870,30 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
      */
     private suspend fun getReady() {
         val started = System.currentTimeMillis()
+        var logosAt = started
         runCatching {
             startupStep = "Getting Home ready…"
             refreshHomeFeed()
+            logosAt = System.currentTimeMillis()
+            startupTimes += "Home rows %.1f s".format(java.util.Locale.UK, (logosAt - started) / 1000.0)
             startupStep = "Loading channel logos…"
             val ctx = getApplication<Application>()
             val loader = coil.Coil.imageLoader(ctx)
-            // Favourites, recent channels, then the first groups – fewer on smaller boxes.
-            val limit = if (com.titanejstudios.tuner.data.Lite.on || !com.titanejstudios.tuner.data.MemoryWatch.is64) 80 else 240
-            val first = (channelsFor(FAVOURITES) + channelsFor(RECENT) + allGroups.take(3).flatMap { channelsFor(it).take(60) })
+            // Favourites and recent channels (what Home shows first) – at most 3 seconds' wait.
+            val limit = if (com.titanejstudios.tuner.data.Lite.on || !com.titanejstudios.tuner.data.MemoryWatch.is64) 40 else 80
+            val first = (channelsFor(FAVOURITES) + channelsFor(RECENT))
                 .mapNotNull { it.logo?.takeIf { l -> l.isNotBlank() } }.distinct().take(limit)
+            // The first groups' logos carry on loading behind Home (so lists still don't pop in).
+            val later = allGroups.take(3).flatMap { channelsFor(it).take(60) }
+                .mapNotNull { it.logo?.takeIf { l -> l.isNotBlank() } }.distinct().filter { it !in first }.take(if (limit == 40) 80 else 200)
+            viewModelScope.launch(Dispatchers.IO) {
+                delay(2_000)
+                later.chunked(4).forEach { batch ->
+                    batch.map { url -> async { runCatching { loader.execute(coil.request.ImageRequest.Builder(ctx).data(url).size(160, 100).crossfade(false).build()) } } }.awaitAll()
+                }
+            }
             withContext(Dispatchers.IO) {
-                kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                kotlinx.coroutines.withTimeoutOrNull(3_000) {
                     first.chunked(8).forEach { batch ->
                         batch.map { url ->
                             async {
@@ -1880,7 +1905,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 }
             }
         }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-        AppLog.info("Ready in %.1f s after the channels (guide, Home, logos)".format(java.util.Locale.UK, (System.currentTimeMillis() - started) / 1000.0))
+        startupTimes += "logos %.1f s".format(java.util.Locale.UK, (System.currentTimeMillis() - logosAt) / 1000.0)
+        AppLog.info("Ready in %.1f s after the channels (now and next, Home, logos)".format(java.util.Locale.UK, (System.currentTimeMillis() - started) / 1000.0))
         startupStep = null
         readyForUse = true
     }
