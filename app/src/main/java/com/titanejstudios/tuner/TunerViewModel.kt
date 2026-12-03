@@ -269,6 +269,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     fun back() {
         if (stack.size <= 1) return
+        if (screen == Screen.YouTubeList && youtube.backFromPlaylist(activeProfile.kids)) return
         val left = stack.removeAt(stack.size - 1)
         if (Screen.Settings !in stack) grownUpSettings = false
         places.returnedTo(screenKey)
@@ -1555,6 +1556,14 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     init {
+        // The channel layout changed here: tell the other devices (they pull it within a minute).
+        store.onLayoutChanged = {
+            viewModelScope.launch {
+                delay(3_000)
+                link.tellOthers()
+                cloud.syncSoon()
+            }
+        }
         store.forgetFootballScores()
         loadSettingsFromStore()
         playback.onEnded = { onPlaybackEnded() }
@@ -2840,6 +2849,14 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         groupOrder = list
         store.groupOrder = list
         recomputeVisible()
+    }
+
+    var syncLayout by mutableStateOf(store.syncLayout); private set
+
+    fun toggleSyncLayout() {
+        syncLayout = !syncLayout
+        store.syncLayout = syncLayout
+        showNotice(if (syncLayout) "This device's channel layout is now shared with your other devices" else "This device keeps its own channel layout")
     }
 
     fun resetGroupOrder() {
@@ -6377,6 +6394,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     val ytNext: com.titanejstudios.tuner.integrations.YouTube.Video?
         get() {
             val cur = ytVideo ?: return null
+            // Anything you lined up with "Play next" comes first.
+            youtube.queue.firstOrNull { it.id != cur.id }?.let { return it }
             val i = ytQueue.indexOfFirst { it.id == cur.id }
             return if (i >= 0) ytQueue.getOrNull(i + 1) else null
         }
@@ -6389,6 +6408,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             return false
         }
         ytVideo = n
+        youtube.dequeue(n.id)
         return true
     }
 
@@ -6431,6 +6451,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             return
         }
         ytVideo = v
+        youtube.dequeue(v.id)
         navigate(Screen.YouTubePlayer)
     }
 
@@ -6479,6 +6500,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
         ytQueue = rest
         ytVideo = v
+        youtube.dequeue(v.id)
         youtube.markSeen(v.channelId)
         return true
     }
@@ -6997,6 +7019,19 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             AppLog.info("Profiles synced from another device: " + profiles.joinToString { it.name })
         }
         if (com.titanejstudios.tuner.integrations.LinkSync.INTROS in changed) introEnds = store.introEnds
+        if (com.titanejstudios.tuner.integrations.LinkSync.LAYOUT in changed) {
+            hiddenGroups = store.hiddenGroups
+            hiddenChannels = store.hiddenChannels
+            lockedGroups = store.lockedGroups
+            groupOrder = store.groupOrder
+            groupRenames = store.groupRenames
+            customGroups = store.customGroups
+            hiddenLanguages = store.hiddenLanguages
+            hideDead = store.hideDead
+            recomputeVisible()
+            reloadGuideForHidden()
+            AppLog.info("Channel layout from another device")
+        }
         if (com.titanejstudios.tuner.integrations.LinkSync.OFFLINE in changed) {
             deadChannels = store.deadChannels
             healthCheckedAt = store.healthCheckedAt
@@ -7005,7 +7040,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
         val lists = changed - "pin" - com.titanejstudios.tuner.integrations.LinkSync.COLLECTIONS - com.titanejstudios.tuner.integrations.LinkSync.INTROS - com.titanejstudios.tuner.integrations.LinkSync.TEAMS -
             com.titanejstudios.tuner.integrations.LinkSync.STARTED - com.titanejstudios.tuner.integrations.LinkSync.PROFILES -
-            com.titanejstudios.tuner.integrations.LinkSync.YOUTUBE
+            com.titanejstudios.tuner.integrations.LinkSync.YOUTUBE - com.titanejstudios.tuner.integrations.LinkSync.LAYOUT
         if (com.titanejstudios.tuner.integrations.LinkSync.YOUTUBE in changed) youtube.reload()
         if (lists.isNotEmpty()) applySyncedChanges(lists)
         if (com.titanejstudios.tuner.integrations.LinkSync.STARTED in changed) started = store.started(activeProfile.id)

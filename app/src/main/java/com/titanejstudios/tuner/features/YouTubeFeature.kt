@@ -97,6 +97,66 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         saveHistory()
     }
 
+    /** "Mark as watched": counts as seen all the way through (drops out of Carry on and Hide watched). */
+    fun markWatched(v: YouTube.Video) {
+        val len = maxOf(v.seconds, 16).toFloat()
+        watched(v, len, len, closed = false)
+    }
+
+    fun isWatched(id: String): Boolean = history.any { it.video.id == id && !it.unfinished }
+
+    // ---------------- Your queue (per profile) ----------------
+
+    /** Videos lined up with "Play next": they play after the current video, in order. */
+    var queue by mutableStateOf(YouTube.fromJson(store.ytData("queue", startProfile))); private set
+
+    fun inQueue(id: String) = queue.any { it.id == id }
+
+    fun toggleQueue(v: YouTube.Video) {
+        queue = if (inQueue(v.id)) queue.filter { it.id != v.id } else queue + v
+        store.saveYtData("queue", pid, YouTube.toJson(queue.take(100)))
+    }
+
+    /** [id] is playing now: it comes off the queue. */
+    fun dequeue(id: String) {
+        if (!inQueue(id)) return
+        queue = queue.filter { it.id != id }
+        store.saveYtData("queue", pid, YouTube.toJson(queue))
+    }
+
+    fun clearQueue() {
+        queue = emptyList()
+        store.saveYtData("queue", pid, "[]")
+    }
+
+    // ---------------- The channels you watch most ----------------
+
+    /**
+     * Your subscriptions, the ones you actually watch most first (recently watched counts more),
+     * then any with new videos, then the rest.
+     */
+    fun favouriteChannels(): List<YouTube.Channel> {
+        val now = System.currentTimeMillis()
+        val score = HashMap<String, Double>()
+        for (w in history) {
+            val cid = w.video.channelId ?: continue
+            val ageDays = (now - w.at) / 86_400_000.0
+            score[cid] = (score[cid] ?: 0.0) + w.plays / (1.0 + ageDays / 14.0)
+        }
+        return subs.sortedWith(compareByDescending<YouTube.Channel> { score[it.id] ?: 0.0 }.thenByDescending { hasNew(it.id) })
+    }
+
+    /** True when there's enough watched to say which channels are your favourites. */
+    val knowsFavourites: Boolean get() = history.any { w -> w.video.channelId != null && subs.any { it.id == w.video.channelId } }
+
+    /** Subscriptions page: leave out videos you've already watched. */
+    var hideWatched by mutableStateOf(store.ytData("hide_watched", startProfile) == "1"); private set
+
+    fun toggleHideWatched() {
+        hideWatched = !hideWatched
+        store.saveYtData("hide_watched", pid, if (hideWatched) "1" else "0")
+    }
+
     /**
      * Picks from what this profile watches: the newest from the channels it watches most (that it
      * hasn't seen), plus YouTube's results for its most-watched kinds of video. Every 6 hours.
@@ -180,12 +240,14 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         recommended = YouTube.fromJson(store.ytRecsOf(pid)).filter { keep(it) }
         results = emptyList()
         query = ""
-        liked = emptyList()
-        playlists = emptyList()
+        liked = YouTube.fromJson(store.ytData("liked", pid))
+        playlists = YouTube.playlistsFromJson(store.ytData("playlists", pid))
         mineAt = 0L
+        queue = YouTube.fromJson(store.ytData("queue", pid))
+        hideWatched = store.ytData("hide_watched", pid) == "1"
         subs = YouTube.channelsFromJson(store.ytData("subs", pid))
         seen = loadSeen()
-        live = emptyList()
+        live = cachedLive()
         liveAt = 0L
         details = null
         related = emptyList()
@@ -248,6 +310,10 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
     fun notInterested(v: YouTube.Video) {
         hidden = (hidden + v.id).toList().takeLast(500).toSet()
         saveStrings("hide", hidden)
+        // Gone from everywhere on the page, not just the picks.
+        feed = feed.filter { it.id != v.id }
+        trending = trending.filter { it.id != v.id }
+        results = results.filter { it.id != v.id }
         recommended = recommended.filter { keep(it) }
         store.saveYtRecs(pid, YouTube.toJson(recommended))
     }
@@ -282,8 +348,9 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
 
     // ---------------- Liked videos and your playlists ----------------
 
-    var liked by mutableStateOf<List<YouTube.Video>>(emptyList()); private set
-    var playlists by mutableStateOf<List<YouTube.Playlist>>(emptyList()); private set
+    // Kept from last time, so the page shows them straight away while they're checked again.
+    var liked by mutableStateOf(YouTube.fromJson(store.ytData("liked", startProfile))); private set
+    var playlists by mutableStateOf(YouTube.playlistsFromJson(store.ytData("playlists", startProfile))); private set
     private var mineAt = 0L
 
     fun loadMine(force: Boolean = false) {
@@ -302,6 +369,8 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
             r.onSuccess { (l, p) ->
                 liked = l
                 playlists = p
+                store.saveYtData("liked", pid, YouTube.toJson(l.take(50)))
+                store.saveYtData("playlists", pid, YouTube.playlistsToJson(p))
             }.onFailure { AppLog.warn("YouTube liked/playlists failed", it) }
         }
     }
@@ -315,6 +384,10 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
     /** A channel page (with Newest / Most popular), else null. */
     var listChannelId by mutableStateOf<String?>(null); private set
     var listPopular by mutableStateOf(false); private set
+    /** A channel page's tab: "new", "popular", "live" or "playlists". */
+    var listTab by mutableStateOf("new"); private set
+    /** The channel's own playlists (its Playlists tab). */
+    var listPlaylists by mutableStateOf<List<YouTube.Playlist>>(emptyList()); private set
     var listIsLater by mutableStateOf(false); private set
     private var listJob: Job? = null
     /** A channel's newest videos load 50 at a time: where the next 50 are (null = no more). */
@@ -322,11 +395,46 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
     var listMoreLoading by mutableStateOf(false); private set
     val listHasMore: Boolean get() = listNext != null
 
-    fun openChannel(channelId: String, name: String, kids: Boolean, popular: Boolean = false) {
+    fun openChannel(channelId: String, name: String, kids: Boolean, popular: Boolean = false) =
+        openChannelTab(channelId, name, kids, if (popular) "popular" else "new")
+
+    fun openChannelTab(channelId: String, name: String, kids: Boolean, tab: String) {
+        val popular = tab == "popular"
+        backToChannel = null
         listTitle = name
         listChannelId = channelId
         listPopular = popular
+        listTab = tab
+        listPlaylists = emptyList()
         listIsLater = false
+        markSeen(channelId)
+        if (tab == "live") {
+            // Live now and coming up (from the channel's own live list).
+            loadList {
+                val token = runCatching { accessToken() }.getOrNull()
+                YouTube.liveNow(listOf(channelId), if (token == null) apiKey else null, token).filter { keep(it) }
+                    .also { if (it.isEmpty()) listStatus = "Nothing live on $name right now" }
+            }
+            return
+        }
+        if (tab == "playlists") {
+            listJob?.cancel()
+            listNext = null
+            listVideos = emptyList()
+            listStatus = null
+            listLoading = true
+            listJob = scope.launch {
+                val r = withContext(Dispatchers.IO) {
+                    runCatching { YouTube.channelPlaylists(channelId, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null) }
+                }
+                listLoading = false
+                r.onSuccess {
+                    listPlaylists = it
+                    if (it.isEmpty()) listStatus = "$name has no playlists"
+                }.onFailure { listStatus = it.message ?: "Couldn't load the playlists" }
+            }
+            return
+        }
         if (popular) {
             loadList { YouTube.channelVideos(channelId, true, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null, kids) }
             return
@@ -362,17 +470,31 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         }
     }
 
+    /** A playlist opened from a channel's Playlists tab: (channel id, name, tab) to go back to. */
+    var backToChannel: Triple<String, String, String>? = null
+
+    /** Back from a playlist to the channel it came from. True when it did. */
+    fun backFromPlaylist(kids: Boolean): Boolean {
+        val (cid, name, tab) = backToChannel ?: return false
+        backToChannel = null
+        openChannelTab(cid, name, kids, tab)
+        return true
+    }
+
     fun openPlaylist(p: YouTube.Playlist) {
         listTitle = p.title
         listChannelId = null
+        listPlaylists = emptyList()
         listIsLater = false
         loadList { YouTube.playlistVideos(p.id, apiKey, runCatching { accessToken() }.getOrNull()) }
     }
 
     fun openLater() {
         listJob?.cancel()
+        backToChannel = null
         listTitle = "Watch later"
         listChannelId = null
+        listPlaylists = emptyList()
         listIsLater = true
         listStatus = null
         listLoading = false
@@ -396,7 +518,7 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
             listLoading = false
             r.onSuccess {
                 listVideos = it
-                if (it.isEmpty()) listStatus = "No videos here"
+                if (it.isEmpty() && listStatus == null) listStatus = "No videos here"
             }.onFailure { listStatus = it.message ?: "Couldn't load this" }
         }
     }
@@ -613,6 +735,19 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
     var loadingTrending by mutableStateOf(false); private set
     private val trendingCache = HashMap<String, Pair<Long, List<YouTube.Video>>>()
 
+    init {
+        // Last time's "Trending in the UK" (all topics), shown at once while it's checked again.
+        runCatching {
+            val o = org.json.JSONObject(store.ytData("trending", "") ?: "{}")
+            val list = YouTube.fromJson(o.optString("list", "[]"))
+            if (list.isNotEmpty()) {
+                trending = list
+                // Under an hour old: good enough, no need to ask YouTube again.
+                trendingCache[""] = o.optLong("at") to list
+            }
+        }
+    }
+
     fun loadTrending(topic: String = trendingTopic, kids: Boolean = false) {
         trendingTopic = topic
         if (!canSearch) return
@@ -632,6 +767,7 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
                 val list = it.filter { v -> keep(v) }.let { l -> if (kids) l.filter { v -> topic != "25" } else l }
                 trendingCache[topic] = System.currentTimeMillis() to list
                 trending = list
+                if (topic.isEmpty()) store.saveYtData("trending", "", org.json.JSONObject().put("at", System.currentTimeMillis()).put("list", YouTube.toJson(list)).toString())
             }.onFailure {
                 trending = emptyList()
                 AppLog.warn("YouTube trending failed", it)
@@ -641,8 +777,14 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
 
     // ---------------- Live now on your channels ----------------
 
-    var live by mutableStateOf<List<YouTube.Video>>(emptyList()); private set
+    var live by mutableStateOf(cachedLive()); private set
     private var liveAt = 0L
+
+    /** What was live at the last check, if that was under 45 minutes ago (it's checked again anyway). */
+    private fun cachedLive(): List<YouTube.Video> = runCatching {
+        val o = org.json.JSONObject(store.ytData("live", pid) ?: "{}")
+        if (System.currentTimeMillis() - o.optLong("at") > 45 * 60_000L) emptyList() else YouTube.fromJson(o.optString("list", "[]"))
+    }.getOrDefault(emptyList())
     private var loadingLive = false
 
     /** Streams live now on the channels you subscribe to (every 30 minutes; about 1 unit per channel). */
@@ -659,7 +801,10 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
             }
             loadingLive = false
             if (forProfile != pid) return@launch
-            r.onSuccess { live = it.filter { v -> keep(v) } }.onFailure { AppLog.warn("YouTube live check failed", it) }
+            r.onSuccess {
+                live = it.filter { v -> keep(v) }
+                store.saveYtData("live", pid, org.json.JSONObject().put("at", System.currentTimeMillis()).put("list", YouTube.toJson(live)).toString())
+            }.onFailure { AppLog.warn("YouTube live check failed", it) }
         }
     }
 
@@ -805,14 +950,14 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
             // Someone else picked their profile meanwhile: keep it for the profile it was for.
             if (forProfile != pid) {
                 r.onSuccess { (c, v) ->
-                    store.saveYtFeed(forProfile, YouTube.toJson(v.take(120)))
+                    store.saveYtFeed(forProfile, YouTube.toJson(v.take(300)))
                     store.saveYtData("subs", forProfile, YouTube.channelsToJson(c))
                 }
                 return@launch
             }
             r.onSuccess { (c, v) ->
-                feed = v
-                store.saveYtFeed(pid, YouTube.toJson(v.take(120)))
+                feed = v.filter { it.id !in hidden }
+                store.saveYtFeed(pid, YouTube.toJson(v.take(300)))
                 if (c.isNotEmpty()) {
                     subs = c
                     store.saveYtData("subs", pid, YouTube.channelsToJson(c))

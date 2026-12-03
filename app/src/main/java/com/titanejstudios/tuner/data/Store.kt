@@ -163,19 +163,56 @@ class Store(context: Context) {
 
     var hiddenGroups: Set<String>
         get() = getList("hidden_groups").toSet()
-        set(value) = putList("hidden_groups", value)
+        set(value) {
+            if (value != getList("hidden_groups").toSet()) layoutTouched()
+            putList("hidden_groups", value)
+        }
 
     var hiddenChannels: Set<String>
         get() = getList("hidden_channels").toSet()
-        set(value) = putList("hidden_channels", value)
+        set(value) {
+            if (value != getList("hidden_channels").toSet()) layoutTouched()
+            putList("hidden_channels", value)
+        }
 
     var lockedGroups: Set<String>
         get() = getList("locked_groups").toSet()
-        set(value) = putList("locked_groups", value)
+        set(value) {
+            if (value != getList("locked_groups").toSet()) layoutTouched()
+            putList("locked_groups", value)
+        }
 
     var groupOrder: List<String>
         get() = getList("group_order")
-        set(value) = putList("group_order", value)
+        set(value) {
+            if (value != getList("group_order")) layoutTouched()
+            putList("group_order", value)
+        }
+
+    // ---- The channel layout, shared between your devices ----
+
+    /** Same channel layout on every device (on unless you turn it off, e.g. for the kids' TV). */
+    var syncLayout: Boolean
+        get() = prefs.getBoolean("sync_layout", true)
+        set(value) {
+            prefs.edit().putBoolean("sync_layout", value).apply()
+            // Turned back on: this device's layout is the newest, so the others take it.
+            if (value) layoutTouched()
+        }
+
+    /** Set while a layout from another device is being saved (so it isn't stamped as a change here). */
+    @Volatile
+    var applyingLayout = false
+
+    /** Told when the layout changes here, to let the other devices know. */
+    @Volatile
+    var onLayoutChanged: (() -> Unit)? = null
+
+    private fun layoutTouched() {
+        if (applyingLayout) return
+        setSyncStamp(com.titanejstudios.tuner.integrations.LinkSync.LAYOUT, System.currentTimeMillis())
+        onLayoutChanged?.invoke()
+    }
 
     var pin: String?
         get() = prefs.getString("pin", null)
@@ -440,7 +477,10 @@ class Store(context: Context) {
 
     var hideDead: Boolean
         get() = prefs.getBoolean("hide_dead", false)
-        set(value) = prefs.edit().putBoolean("hide_dead", value).apply()
+        set(value) {
+            if (value != prefs.getBoolean("hide_dead", false)) layoutTouched()
+            prefs.edit().putBoolean("hide_dead", value).apply()
+        }
 
     var healthNightly: Boolean
         get() = prefs.getBoolean("health_nightly", false)
@@ -512,11 +552,18 @@ class Store(context: Context) {
     /** Category editor: original name → new name (two renamed to the same name are merged). */
     var groupRenames: Map<String, String>
         get() = stringMap("group_renames")
-        set(value) = setStringMap("group_renames", value)
+        set(value) {
+            if (value != stringMap("group_renames")) layoutTouched()
+            setStringMap("group_renames", value)
+        }
     /** Your own categories: name → channel ids. */
     var customGroups: Map<String, List<String>>
         get() = stringMap("custom_groups").mapValues { (_, v) -> v.split('\n').filter { it.isNotEmpty() } }
-        set(value) = setStringMap("custom_groups", value.mapValues { it.value.joinToString("\n") })
+        set(value) {
+            val v = value.mapValues { it.value.joinToString("\n") }
+            if (v != stringMap("custom_groups")) layoutTouched()
+            setStringMap("custom_groups", v)
+        }
 
     /** Per playlist: shift the guide by this many minutes (for guides that are an hour out). */
     var epgShift: Map<String, String>
@@ -865,7 +912,10 @@ class Store(context: Context) {
     /** Country/language tags hidden everywhere (see Languages); "-" = things with no tag. */
     var hiddenLanguages: Set<String>
         get() = prefs.getStringSet("hidden_languages", emptySet())?.toSet() ?: emptySet()
-        set(value) = prefs.edit().putStringSet("hidden_languages", value).apply()
+        set(value) {
+            if (value != (prefs.getStringSet("hidden_languages", emptySet())?.toSet() ?: emptySet<String>())) layoutTouched()
+            prefs.edit().putStringSet("hidden_languages", value).apply()
+        }
 
     /** "tv" or "phone" – asked the first time Tuner opens; "" = not asked yet. */
     var deviceMode: String

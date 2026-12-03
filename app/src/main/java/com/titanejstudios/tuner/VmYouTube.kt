@@ -45,6 +45,9 @@ fun TunerViewModel.openYouTubeChannel(v: com.titanejstudios.tuner.integrations.Y
 }
 
 fun TunerViewModel.openYouTubePlaylist(p: com.titanejstudios.tuner.integrations.YouTube.Playlist) {
+    // From a channel's Playlists tab: Back comes back to that tab.
+    val cid = youtube.listChannelId
+    youtube.backToChannel = if (screen == Screen.YouTubeList && cid != null) Triple(cid, youtube.listTitle, youtube.listTab) else null
     youtube.openPlaylist(p)
     navigate(Screen.YouTubeList)
 }

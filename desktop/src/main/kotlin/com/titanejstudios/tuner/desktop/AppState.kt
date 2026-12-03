@@ -100,6 +100,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     var dueReminder by mutableStateOf<Reminder?>(null)
 
     private var saveJob: Job? = null
+    private var quietSaveJob: Job? = null
 
     fun say(message: String) {
         notice = message
@@ -181,9 +182,24 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     fun groupLabel(g: String) = config.groupNames[g] ?: g
 
     private fun managed(change: () -> Unit) {
+        val before = layoutNow()
         change()
         manageVersion++
-        changed(sync = false)
+        // The layout changed here: it's the newest, so the TV and phone take it at the next sync.
+        val layout = layoutNow() != before
+        if (layout) config.layoutAt = System.currentTimeMillis()
+        changed(sync = layout && config.syncLayout)
+    }
+
+    /** The layout without its date (to see whether a change touched it). */
+    private fun layoutNow(): String = config.layoutJson().apply { remove("at") }.toString()
+
+    fun toggleSyncLayout() {
+        config.syncLayout = !config.syncLayout
+        if (config.syncLayout) config.layoutAt = System.currentTimeMillis()
+        manageVersion++
+        changed(sync = config.syncLayout)
+        say(if (config.syncLayout) "This PC's channel layout is shared with your TV and phone" else "This PC keeps its own channel layout")
     }
 
     fun toggleGroupHidden(g: String) = managed { config.hiddenGroups = if (g in config.hiddenGroups) config.hiddenGroups - g else config.hiddenGroups + g }
@@ -347,6 +363,15 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         get() = config.resume.values.filter { it.dur <= 0 || it.pos < it.dur * 95 / 100 }.sortedByDescending { it.at }
 
     /** Saves soon, and (unless it's just the every-10-seconds place in a film) syncs. */
+    /** Saves the settings file soon (for small things that don't need anything else to update). */
+    fun saveSoon() {
+        quietSaveJob?.cancel()
+        quietSaveJob = scope.launch {
+            delay(1_500)
+            withContext(Dispatchers.IO) { config.save() }
+        }
+    }
+
     private fun changed(sync: Boolean = true) {
         listsVersion++
         saveJob?.cancel()
@@ -795,7 +820,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         when {
             ts != null && !timeshiftPlaying -> {
                 timeshiftPlaying = true
-                player.play(ts.file.toURI().toString())
+                player.play(ts.file.toURI().toString(), keepFrame = true)
                 player.setVolume(config.volume)
             }
             ts != null -> player.togglePause()
@@ -1306,19 +1331,13 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         mini = false
         fullHere = true
         secondScreen = r
-        scope.launch {
-            delay(500)
-            player.restart()
-        }
+        player.restartWhenShown()
     }
 
     fun leaveFull() {
         secondScreen = null
         fullHere = false
-        scope.launch {
-            delay(500)
-            player.restart()
-        }
+        player.restartWhenShown()
     }
 
     fun toggleSecondScreen() {
@@ -1331,10 +1350,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
             mini = false
             secondScreen = r
         }
-        scope.launch {
-            delay(500)
-            player.restart()
-        }
+        player.restartWhenShown()
     }
 
     /** The video's in its own window (mini player or the other screen). */
@@ -1475,10 +1491,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
             fullHere = false
         }
         // VLC has to be told where to draw once the video's moved window.
-        scope.launch {
-            delay(500)
-            player.restart()
-        }
+        player.restartWhenShown()
     }
 
     // ---------------- Multi-view ----------------
@@ -2727,6 +2740,10 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
                 syncStatus = null
                 if (res.linkKeyChanged) startLink()
                 if (res.listsChanged) listsVersion++
+                if (res.layoutChanged) {
+                    manageVersion++
+                    com.titanejstudios.tuner.data.AppLog.info("Channel layout from another device")
+                }
                 if (config.activeProfile == null && config.profiles.size > 1) askWhoIsWatching = true
                 profileId = config.profileKey
                 if (res.playlistsChanged) reload()

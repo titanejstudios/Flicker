@@ -150,19 +150,25 @@ fun YouTubeScreen(vm: TunerViewModel) {
                         }
                     }
                 } else {
-                    if (yt.subs.isNotEmpty()) item(key = "bubbles") { ChannelBubbles(vm, side) }
+                    if (yt.subs.isNotEmpty()) item(key = "bubbles") { ChannelBubbles(vm, side, "Your channels (most watched first)") }
                     if (yt.live.isNotEmpty()) item(key = "s-live") { VideoRow(vm, "● Live now", yt.live, side, cardW, narrow) }
                     item(key = "s-title") {
                         Row(Modifier.padding(horizontal = side), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Header(if (yt.feed.isEmpty() && yt.loadingFeed) "Loading your subscriptions…" else "Newest from your subscriptions", narrow)
                             PillButton(if (yt.loadingFeed) "Updating…" else "↻ Update", { yt.loadFeed(force = true) }, compact = true)
+                            PillButton(if (yt.hideWatched) "✓ Hiding watched" else "Hide watched", { yt.toggleHideWatched() }, selected = yt.hideWatched, compact = true)
                         }
                     }
-                    videoGrid(vm, "f", yt.feed, cols, side, narrow)
+                    val shown = if (yt.hideWatched) yt.feed.filter { !yt.isWatched(it.id) } else yt.feed
+                    if (shown.isEmpty() && yt.feed.isNotEmpty()) item(key = "s-all-seen") {
+                        Text("You've watched everything new – nice.", color = TunerColors.TextSecondary, fontSize = 15.sp, modifier = Modifier.padding(horizontal = side))
+                    }
+                    videoGrid(vm, "f", shown, cols, side, narrow)
                 }
             }
             "library" -> {
                 val watched = yt.history.take(30).map { it.video }
+                if (yt.queue.isNotEmpty()) item(key = "l-queue") { QueueRow(vm, side, cardW, narrow) }
                 if (watched.isNotEmpty()) item(key = "l-hist") { VideoRow(vm, "Recently watched", watched, side, cardW, narrow, details = false) }
                 if (yt.later.isNotEmpty()) item(key = "l-later") {
                     VideoRow(vm, "Watch later (${yt.later.size})", yt.later.take(30), side, cardW, narrow) {
@@ -219,7 +225,10 @@ fun YouTubeScreen(vm: TunerViewModel) {
                     ?: yt.trending.firstOrNull()?.let { it to "TRENDING IN THE UK" }
                 featured?.let { (v, label) -> item(key = "hero") { FeaturedVideo(vm, v, label, side, narrow) } }
                 if (yt.live.isNotEmpty()) item(key = "h-live") { VideoRow(vm, "● Live now on your channels", yt.live, side, cardW, narrow) }
+                if (yt.queue.isNotEmpty()) item(key = "h-queue") { QueueRow(vm, side, cardW, narrow) }
                 if (carryOn.isNotEmpty()) item(key = "h-carry") { VideoRow(vm, "Carry on watching", carryOn, side, cardW, narrow, details = false) }
+                // The channels you watch most, straight to their videos.
+                if (yt.signedIn && yt.subs.isNotEmpty() && yt.knowsFavourites) item(key = "h-yours") { ChannelBubbles(vm, side, "Your channels", max = 20) }
                 if (yt.recommended.isNotEmpty()) item(key = "h-recs") { VideoRow(vm, "Recommended for you", yt.recommended, side, cardW, narrow, recommended = true) }
                 if (yt.signedIn && yt.feed.isNotEmpty()) item(key = "h-feed") {
                     VideoRow(vm, "New from your subscriptions", yt.feed.take(20), side, cardW, narrow) {
@@ -390,14 +399,26 @@ private fun FeaturedVideo(vm: TunerViewModel, v: YouTube.Video, label: String, s
     }
 }
 
-/** Your subscribed channels' pictures; a red dot on any that have uploaded since you last looked. */
+/** Your queue ("Play next"): plays after whatever you're watching, or from here. */
 @Composable
-private fun ChannelBubbles(vm: TunerViewModel, side: Dp) {
+private fun QueueRow(vm: TunerViewModel, side: Dp, cardW: Dp, narrow: Boolean) {
     val yt = vm.youtube
-    // Channels with something new first.
-    val list = remember(yt.subs, yt.feed) { yt.subs.sortedByDescending { yt.hasNew(it.id) } }
+    VideoRow(vm, "Your queue (${yt.queue.size})", yt.queue, side, cardW, narrow) {
+        PillButton("▶ Play queue", { yt.queue.firstOrNull()?.let { vm.playYouTube(it, yt.queue) } }, compact = true)
+        PillButton("Clear", { yt.clearQueue() }, compact = true)
+    }
+}
+
+/**
+ * Your subscribed channels' pictures, the ones you watch most first; a red dot on any that have
+ * uploaded since you last looked.
+ */
+@Composable
+private fun ChannelBubbles(vm: TunerViewModel, side: Dp, title: String, max: Int = Int.MAX_VALUE) {
+    val yt = vm.youtube
+    val list = remember(yt.subs, yt.feed, yt.history) { yt.favouriteChannels().take(max) }
     Column {
-        SectionTitle("Your channels", side)
+        SectionTitle(title, side)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = side)) {
             items(list.size, key = { "sub" + list[it].id }) { i ->
                 val c = list[i]

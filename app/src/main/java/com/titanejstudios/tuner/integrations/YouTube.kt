@@ -127,8 +127,28 @@ object YouTube {
     }
 
     /** Your own playlists (signed in). 1 unit. */
-    fun myPlaylists(access: String): List<Playlist> {
-        val o = get("$API/playlists?part=snippet,contentDetails&mine=true&maxResults=50", null, access)
+    fun myPlaylists(access: String): List<Playlist> =
+        playlistsFrom(get("$API/playlists?part=snippet,contentDetails&mine=true&maxResults=50", null, access))
+
+    /** A channel's own playlists (its Playlists tab). 1 unit. */
+    fun channelPlaylists(channelId: String, apiKey: String?, access: String?): List<Playlist> =
+        playlistsFrom(get("$API/playlists?part=snippet,contentDetails&channelId=$channelId&maxResults=50", apiKey, access))
+
+    fun playlistsToJson(list: List<Playlist>): String {
+        val a = JSONArray()
+        list.forEach { a.put(JSONObject().put("id", it.id).put("t", it.title).put("img", it.thumb).put("n", it.count)) }
+        return a.toString()
+    }
+
+    fun playlistsFromJson(json: String?): List<Playlist> = runCatching {
+        val a = JSONArray(json ?: "[]")
+        (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            Playlist(o.getString("id"), o.optString("t"), o.optString("img").takeIf { it.isNotBlank() && it != "null" }, o.optInt("n"))
+        }
+    }.getOrDefault(emptyList())
+
+    private fun playlistsFrom(o: JSONObject): List<Playlist> {
         val items = o.optJSONArray("items") ?: return emptyList()
         return (0 until items.length()).mapNotNull { i ->
             val it = items.optJSONObject(i) ?: return@mapNotNull null
@@ -343,7 +363,7 @@ object YouTube {
     }
 
     /** The newest uploads from every channel you subscribe to, newest first. About 1 unit per channel. */
-    fun subscriptionsFeed(access: String, perChannel: Int = 3, channels: Int = 40): Pair<List<Channel>, List<Video>> {
+    fun subscriptionsFeed(access: String, perChannel: Int = 5, channels: Int = 80): Pair<List<Channel>, List<Video>> {
         val subs = mySubscriptions(access, channels)
         return subs to uploads(subs.map { it.id }, perChannel, null, access)
     }
@@ -368,19 +388,26 @@ object YouTube {
 
     /** The newest normal videos (no Shorts) from [channelIds], newest first. About 1 unit per channel. */
     fun uploads(channelIds: List<String>, perChannel: Int, apiKey: String?, access: String?): List<Video> {
-        val out = ArrayList<Video>()
-        for (ch in channelIds) {
-            // A channel's uploads playlist is its id with "UC" swapped for "UU"; "UULF" is the same
-            // without Shorts (or live streams). Not every channel has the second: then sort them out after.
-            val o = runCatching { get("$API/playlistItems?part=snippet&maxResults=$perChannel&playlistId=UULF${ch.drop(2)}", apiKey, access) }.getOrNull()
-                ?: runCatching { get("$API/playlistItems?part=snippet&maxResults=$perChannel&playlistId=UU${ch.drop(2)}", apiKey, access) }.getOrNull()
-                ?: continue
-            val items = o.optJSONArray("items") ?: continue
-            for (i in 0 until items.length()) {
-                val sn = items.optJSONObject(i)?.optJSONObject("snippet") ?: continue
-                val id = sn.optJSONObject("resourceId")?.optString("videoId")?.takeIf { it.isNotBlank() } ?: continue
-                video(id, sn)?.let { out += it }
-            }
+        // Six channels at a time (one after another took several seconds with lots of subscriptions).
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+        val out = try {
+            channelIds.map { ch ->
+                pool.submit<List<Video>> {
+                    // A channel's uploads playlist is its id with "UC" swapped for "UU"; "UULF" is the same
+                    // without Shorts (or live streams). Not every channel has the second: then sort them out after.
+                    val o = runCatching { get("$API/playlistItems?part=snippet&maxResults=$perChannel&playlistId=UULF${ch.drop(2)}", apiKey, access) }.getOrNull()
+                        ?: runCatching { get("$API/playlistItems?part=snippet&maxResults=$perChannel&playlistId=UU${ch.drop(2)}", apiKey, access) }.getOrNull()
+                        ?: return@submit emptyList()
+                    val items = o.optJSONArray("items") ?: return@submit emptyList()
+                    (0 until items.length()).mapNotNull { i ->
+                        val sn = items.optJSONObject(i)?.optJSONObject("snippet") ?: return@mapNotNull null
+                        val id = sn.optJSONObject("resourceId")?.optString("videoId")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        video(id, sn)
+                    }
+                }
+            }.flatMap { f -> runCatching { f.get(30, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
+        } finally {
+            pool.shutdown()
         }
         val all = out.distinctBy { it.id }.sortedByDescending { it.publishedAt }
         // Always asked now (1 unit per 50): it also gives each video's length and LIVE badge.

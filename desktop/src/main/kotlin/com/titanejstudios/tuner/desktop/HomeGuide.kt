@@ -531,10 +531,7 @@ fun GuidePage(app: AppState) {
     }
     // What's on, small in the corner, while you look through the guide.
     if (app.playingChannel != null && app.watching == null && !app.videoElsewhere) {
-        LaunchedEffect(Unit) {
-            kotlinx.coroutines.delay(400)
-            app.player.restart()
-        }
+        LaunchedEffect(Unit) { app.player.restartWhenShown() }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
             Column(Modifier.padding(18.dp).width(360.dp).clip(RoundedCornerShape(12.dp)).background(Ink)) {
                 VideoBox(app, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
