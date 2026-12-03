@@ -159,6 +159,8 @@ dependencies {
     // Tests of the pure logic (run with ./gradlew testDebugUnitTest, and on GitHub with every build).
     // Installs the baseline profile (src/main/baseline-prof.txt) on the TV, so screens are ready ahead.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    // Counting late (stuttering) frames per screen for the problem log.
+    implementation("androidx.metrics:metrics-performance:1.0.0-beta01")
     testImplementation("junit:junit:4.13.2")
     // The virtual-TV test (smoke.yml): androidTest only, nothing in the app itself.
     androidTestImplementation("androidx.test:runner:1.6.2")

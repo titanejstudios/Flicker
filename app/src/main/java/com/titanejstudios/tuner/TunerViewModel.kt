@@ -93,6 +93,7 @@ import com.titanejstudios.tuner.ui.dayLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -384,6 +385,14 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var status by mutableStateOf<String?>(null); internal set
     /** False until the saved channels have been read for the first time after start-up. */
     var initialLoadDone by mutableStateOf(false); private set
+
+    /**
+     * Everything's ready (channels, the guide, Home's rows, the first logos): until then the start-up
+     * screen stays, so nothing heavy happens once you're using Flicker. Never longer than 45 s.
+     */
+    var readyForUse by mutableStateOf(false); private set
+    /** What the start-up screen says it's doing. */
+    var startupStep by mutableStateOf<String?>(null); private set
     var error by mutableStateOf<String?>(null); private set
     var notice by mutableStateOf<String?>(null); private set
     var now by mutableLongStateOf(System.currentTimeMillis()); internal set
@@ -1534,6 +1543,18 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     internal var startupHandled = false
 
     init {
+        // Never stuck on the start-up screen: after 45 s Home shows whatever's ready.
+        viewModelScope.launch {
+            delay(45_000)
+            if (!readyForUse) {
+                AppLog.info("Start-up took over 45 s – showing Home anyway")
+                startupStep = null
+                readyForUse = true
+            }
+        }
+    }
+
+    init {
         store.forgetFootballScores()
         loadSettingsFromStore()
         playback.onEnded = { onPlaybackEnded() }
@@ -1571,8 +1592,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                         AppLog.info("TV guide out of date – updating it now: " + oldGuide.joinToString { it.name })
                     }
                     when {
-                        stale.isNotEmpty() -> refresh(stale, guide = oldGuide.isNotEmpty())
-                        oldGuide.isNotEmpty() -> refresh(oldGuide, channels = false)
+                        stale.isNotEmpty() -> refreshWhenNotWatching(stale, guide = oldGuide.isNotEmpty())
+                        oldGuide.isNotEmpty() -> refreshWhenNotWatching(oldGuide, channels = false)
                     }
                 }
             }
@@ -1791,6 +1812,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         handleStartup()
         publishFavouritesRow()
         // Start-up: "now and next" first (a few hours of guide reads in a moment), then the lot.
+        startupStep = "Loading the TV guide…"
         if (epg.isEmpty()) runCatching {
             val t = System.currentTimeMillis()
             val quick = withContext(Dispatchers.IO) { shiftGuide(list, db.loadEpg(ids, t - 3 * 3600_000L, t + 4 * 3600_000L, emptyMap(), guideChannels(list))) }
@@ -1800,7 +1822,64 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             }
         }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
         loadGuide()
+        if (!readyForUse) getReady()
     }
+
+    /**
+     * The last of the start-up work, behind the start-up screen: the first screens' channel logos
+     * (so lists don't pop in as you scroll), then Home is shown.
+     */
+    private suspend fun getReady() {
+        val started = System.currentTimeMillis()
+        runCatching {
+            startupStep = "Getting Home ready…"
+            refreshHomeFeed()
+            startupStep = "Loading channel logos…"
+            val ctx = getApplication<Application>()
+            val loader = coil.Coil.imageLoader(ctx)
+            // Favourites, recent channels, then the first groups – fewer on smaller boxes.
+            val limit = if (com.titanejstudios.tuner.data.Lite.on || !com.titanejstudios.tuner.data.MemoryWatch.is64) 80 else 240
+            val first = (channelsFor(FAVOURITES) + channelsFor(RECENT) + allGroups.take(3).flatMap { channelsFor(it).take(60) })
+                .mapNotNull { it.logo?.takeIf { l -> l.isNotBlank() } }.distinct().take(limit)
+            withContext(Dispatchers.IO) {
+                kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                    first.chunked(8).forEach { batch ->
+                        batch.map { url ->
+                            async {
+                                // The same size the lists ask for, so these are the very pictures they use.
+                                loader.execute(coil.request.ImageRequest.Builder(ctx).data(url).size(160, 100).crossfade(false).build())
+                            }
+                        }.awaitAll()
+                    }
+                }
+            }
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        AppLog.info("Ready in %.1f s after the channels (guide, Home, logos)".format(java.util.Locale.UK, (System.currentTimeMillis() - started) / 1000.0))
+        startupStep = null
+        readyForUse = true
+    }
+
+    /**
+     * An automatic guide update (once a day, internet back…) waits until you're not watching, so
+     * the big download and import never compete with the picture. Ones you ask for go straight away.
+     */
+    private fun refreshWhenNotWatching(targets: List<Source>, guide: Boolean = true, channels: Boolean = true) {
+        viewModelScope.launch {
+            val until = System.currentTimeMillis() + 3 * 3600_000L
+            var noted = false
+            while (watchingNow() && System.currentTimeMillis() < until) {
+                if (!noted) {
+                    AppLog.info("TV guide update waiting until you've finished watching")
+                    noted = true
+                }
+                delay(30_000)
+            }
+            refresh(targets, guide, channels)
+        }
+    }
+
+    /** Something's playing full screen (live TV, a film, YouTube). */
+    private fun watchingNow(): Boolean = screen == Screen.Player || screen == Screen.YouTubePlayer
 
     /** The channels whose guide is read into memory: all but hidden groups and languages (unless Settings says otherwise). */
     private fun guideChannels(chs: List<Channel>): Set<String>? {
@@ -1894,7 +1973,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             val old = activeSources().filter { t - store.lastGuide(it.id) > 24 * 3600_000L }
             if (old.isNotEmpty()) {
                 guideTriedAt = t // a failed attempt waits an hour before trying again
-                refresh(old, channels = false)
+                refreshWhenNotWatching(old, channels = false)
             }
         }
     }
@@ -2015,9 +2094,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                         val t = System.currentTimeMillis()
                         val old = activeSources().filter { t - store.lastGuide(it.id) > 20 * 3600_000L }
                         if (old.isNotEmpty()) {
-                            AppLog.info("Internet's back – updating the TV guide now")
+                            AppLog.info("Internet's back – updating the TV guide")
                             guideTriedAt = t
-                            refresh(old, channels = false)
+                            refreshWhenNotWatching(old, channels = false)
                         }
                     }
                 }
@@ -2699,6 +2778,32 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     private fun addRecent(channelId: String) {
         recents = (listOf(channelId) + recents.filter { it != channelId }).take(30)
         store.setRecents(activeProfile.id, recents)
+        noteWatched("c:$channelId")
+    }
+
+    // ---------------- When things were last watched (Carry on watching's order) ----------------
+
+    /** Key ("c:channel", "p:ratingKey") to when it was last watched here, this profile. */
+    private var watchedAt: Map<String, Long> = emptyMap()
+
+    private fun loadWatchedAt() {
+        watchedAt = runCatching {
+            val o = org.json.JSONObject(store.watchedAtJson(activeProfile.id))
+            o.keys().asSequence().associateWith { o.optLong(it) }
+        }.getOrDefault(emptyMap())
+    }
+
+    /** Notes that [key] was just watched (the newest 200 kept). */
+    internal fun noteWatched(key: String) {
+        val next = (watchedAt + (key to System.currentTimeMillis())).entries.sortedByDescending { it.value }.take(200).associate { it.key to it.value }
+        watchedAt = next
+        store.setWatchedAtJson(activeProfile.id, org.json.JSONObject(next as Map<*, *>).toString())
+    }
+
+    /** When [key] was last watched here (0 = not since this was added). */
+    fun watchedAt(key: String): Long {
+        if (watchedAt.isEmpty()) loadWatchedAt()
+        return watchedAt[key] ?: 0L
     }
 
     fun toggleHiddenChannel(channelId: String) {
@@ -2934,6 +3039,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             becauseFilms = emptyList()
             becauseFilmOf = null
             recents = store.recents(p.id)
+            watchedAt = emptyMap()
             selectedGroupState = store.lastGroup(p.id) ?: ALL
             loadTheme()
             loadHomeRows()
@@ -4535,6 +4641,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     fun playPlex(item: Plex.Item, fromStart: Boolean = false, fallback: (() -> Unit)? = null) {
+        noteWatched("p:" + item.ratingKey)
         val url = item.playUrl
         if (url == null) {
             // Search results can leave out the file's address: ask Plex for it.
@@ -7062,7 +7169,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             // Kept in Flicker: this profile's own part-watched films and episodes.
             !reportsToPlex() -> plexPrivate.values.filter { !it.watched && it.positionMs > 0 }.sortedByDescending { it.at }.take(20).mapNotNull { m ->
                 val srv = plexFeature.servers.firstOrNull { it.machineId == m.server } ?: return@mapNotNull null
-                Plex.Item(m.ratingKey, m.title, m.subtitle, m.image, null, m.positionMs, m.durationMs, srv)
+                Plex.Item(m.ratingKey, m.title, m.subtitle, m.image, null, m.positionMs, m.durationMs, srv, lastViewedMs = m.at)
             }
             !ownContinue -> plexItems
             else -> started.let { s -> plexItems.filter { plexKey(it.title) in s } }

@@ -568,13 +568,16 @@ fun HomeScreen(vm: TunerViewModel) {
         vm.familyPicks, vm.comingSoon, vm.collections, vm.bookmarks,
     ) {
         buildMap {
-            put(HomeRow.Continue, buildList {
-                vm.finishable.take(4).forEach { add(unfinishedCard(vm, it)) }
-                vm.myPlexItems.take(8).forEach { item -> add(plexItemCard(vm, item) { plexMenu = item }) }
-                if (vm.hasVod) vm.myResume.values.sortedByDescending { it.updatedAt }.take(8).forEach { add(resumeCard(vm, it)) }
-                if (vm.youTubeAllowed) vm.youtube.history.filter { it.unfinished }.take(4).forEach { add(youTubeResumeCard(vm, it)) }
-                recent.forEach { add(channelCard(vm, it, recent, now, followed)) }
-            })
+            // Everything you were watching, newest first – Plex, films, YouTube and channels mixed by
+            // when you last watched them (each source still limited so one can't fill the row).
+            put(HomeRow.Continue, buildList<Pair<Long, HomeCard>> {
+                vm.finishable.take(4).forEach { add(it.at to unfinishedCard(vm, it)) }
+                vm.myPlexItems.take(8).forEach { item -> add(maxOf(item.lastViewedMs, vm.watchedAt("p:" + item.ratingKey)) to plexItemCard(vm, item) { plexMenu = item }) }
+                if (vm.hasVod) vm.myResume.values.sortedByDescending { it.updatedAt }.take(8).forEach { add(it.updatedAt to resumeCard(vm, it)) }
+                if (vm.youTubeAllowed) vm.youtube.history.filter { it.unfinished }.take(4).forEach { add(it.at to youTubeResumeCard(vm, it)) }
+                // Channels watched before this was added have no time yet: they keep their order, after the rest.
+                recent.forEachIndexed { i, c -> add((vm.watchedAt("c:" + c.id).takeIf { it > 0 } ?: (i * -1L - 1)) to channelCard(vm, c, recent, now, followed)) }
+            }.sortedByDescending { it.first }.map { it.second })
             put(HomeRow.Sport, vm.sportNow.map { channelCard(vm, it, vm.sportNow, now, followed) })
             put(HomeRow.PlexNew, vm.plexRecent.map { plexEntryCard(vm, it) })
             put(HomeRow.Trending, vm.trending.map { trendingCard(vm, it) })

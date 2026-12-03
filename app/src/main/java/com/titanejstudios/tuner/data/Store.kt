@@ -451,6 +451,10 @@ class Store(context: Context) {
         get() = prefs.getString("health_scope", "favourites") ?: "favourites"
         set(value) = prefs.edit().putString("health_scope", value).apply()
 
+    /** When each channel / Plex item was last watched, per profile (Carry on watching's order). */
+    fun watchedAtJson(profile: String): String = prefs.getString("watched_at_$profile", "{}") ?: "{}"
+    fun setWatchedAtJson(profile: String, json: String) = prefs.edit().putString("watched_at_$profile", json).apply()
+
     /** Load the TV guide for hidden groups and languages too (off: they're skipped, saving memory). */
     var guideForHidden: Boolean
         get() = prefs.getBoolean("guide_for_hidden", false)

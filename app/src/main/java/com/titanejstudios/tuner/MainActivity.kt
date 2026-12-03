@@ -91,9 +91,19 @@ class MainActivity : ComponentActivity() {
             addAction(android.content.Intent.ACTION_DREAMING_STARTED)
             addAction(android.content.Intent.ACTION_DREAMING_STOPPED)
             addAction(android.content.Intent.ACTION_SCREEN_OFF)
+            addAction(android.content.Intent.ACTION_SCREEN_ON)
         }
         androidx.core.content.ContextCompat.registerReceiver(this, screensaverReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         addOnPictureInPictureModeChangedListener { info -> vm.inPip = info.isInPictureInPictureMode }
+        // Late frames per screen, for the problem log (see Smoothness).
+        runCatching {
+            jank = androidx.metrics.performance.JankStats.createAndTrack(window) { frame ->
+                com.titanejstudios.tuner.data.Smoothness.onFrame(frame.isJank)
+            }
+        }
+        lifecycleScope.launch {
+            androidx.compose.runtime.snapshotFlow { vm.screen }.collect { com.titanejstudios.tuner.data.Smoothness.screen = it.name }
+        }
         // Buttons pressed on the phone remote arrive here as real key presses.
         lifecycleScope.launch {
             vm.remoteKeys.collect { code ->
@@ -130,6 +140,11 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
             when (intent.action) {
                 android.content.Intent.ACTION_DREAMING_STOPPED -> vm.onScreensaverEnded()
+                android.content.Intent.ACTION_SCREEN_ON -> com.titanejstudios.tuner.data.SafeMode.onScreenOn()
+                android.content.Intent.ACTION_SCREEN_OFF -> {
+                    com.titanejstudios.tuner.data.SafeMode.onScreenOff()
+                    vm.onScreensaverStarted()
+                }
                 else -> vm.onScreensaverStarted()
             }
         }
@@ -142,13 +157,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        com.titanejstudios.tuner.data.SafeMode.onScreenOn()
         vm.onAppStarted()
         heartbeat.run()
+        jank?.isTrackingEnabled = true
     }
+
+    private var jank: androidx.metrics.performance.JankStats? = null
 
     override fun onStop() {
         super.onStop()
         vm.onAppStopped()
+        jank?.isTrackingEnabled = false
+        runCatching { com.titanejstudios.tuner.data.Smoothness.flush() }
         heartbeatHandler.removeCallbacks(heartbeat)
         com.titanejstudios.tuner.data.SafeMode.cleanStop()
     }
@@ -487,8 +508,9 @@ private fun TunerApp(vm: TunerViewModel) {
             vm.pinPrompt?.let { p -> PinDialog(p, onCancel = { vm.cancelPin() }) }
             vm.bedtimeSoon?.let { com.titanejstudios.tuner.ui.BedtimeSoonCard(it, Modifier.align(Alignment.TopCenter)) }
             vm.notice?.let { NoticeToast(it, Modifier.align(Alignment.BottomCenter)) }
-            if (vm.screen == Screen.Home && !vm.initialLoadDone && vm.channels.isEmpty() && vm.sources.isNotEmpty()) {
-                com.titanejstudios.tuner.ui.StartUpScreen(vm.status)
+            // Stays until everything's ready (see TunerViewModel.readyForUse), so Home is smooth from the start.
+            if (vm.screen == Screen.Home && !vm.readyForUse && vm.sources.isNotEmpty()) {
+                com.titanejstudios.tuner.ui.StartUpScreen(vm.status ?: vm.startupStep)
             }
             if (vm.saverOn) com.titanejstudios.tuner.ui.ArtScreensaver(vm)
         }

@@ -42,6 +42,21 @@ class TunerApplication : Application(), ImageLoaderFactory {
         if (com.titanejstudios.tuner.data.SafeMode.active) AppLog.info("Started in safe mode")
         AppLog.info("Device: " + com.titanejstudios.tuner.data.Lite.summary())
         runCatching { AppLog.info("At start: " + com.titanejstudios.tuner.data.MemoryWatch.summary(this)) }
+        // Whether Android has prepared Flicker's code ahead (the baseline profile) – it does this in the
+        // background a while after an update, so the first starts after one can be a little slower.
+        runCatching {
+            val f = androidx.profileinstaller.ProfileVerifier.getCompilationStatusAsync()
+            f.addListener({
+                runCatching {
+                    val st = f.get()
+                    AppLog.info("Ready-made code: " + when {
+                        st.isCompiledWithProfile -> "prepared"
+                        st.hasProfileEnqueuedForCompilation() -> "waiting for Android to prepare it (happens when the box is idle)"
+                        else -> "not prepared (code ${st.profileInstallResultCode})"
+                    })
+                }
+            }, { it.run() })
+        }
         AppLog.info("Speed (typical): " + com.titanejstudios.tuner.data.Timings.summary())
         logHowItLastClosed()
         // Older Android (Fire OS 6/7) keeps no record of why: Flicker's own note tells us.

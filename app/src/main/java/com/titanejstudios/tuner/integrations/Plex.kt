@@ -32,6 +32,8 @@ class Plex(private val clientId: String) {
         val viewOffsetMs: Long,
         val durationMs: Long,
         val server: Server,
+        /** When it was last watched (ms), for Carry on watching's order; 0 if unknown. */
+        val lastViewedMs: Long = 0L,
     )
 
     private val PAGE = 200
@@ -246,6 +248,7 @@ class Plex(private val clientId: String) {
                         else "$title|${m.optString("year")}".lowercase()
                     out += Triple(m.optLong("lastViewedAt"), same, Item(
                         m.optString("ratingKey"), title, sub, image, playUrl, m.optLong("viewOffset"), m.optLong("duration"), s,
+                        lastViewedMs = m.optLong("lastViewedAt") * 1000,
                     ))
                 }
             } catch (e: Exception) {
