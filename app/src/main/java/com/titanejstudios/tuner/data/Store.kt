@@ -475,6 +475,11 @@ class Store(context: Context) {
         get() = prefs.getLong("health_checked_at", 0L)
         set(value) = prefs.edit().putLong("health_checked_at", value).apply()
 
+    /** A YouTube video that won't play inside Flicker opens straight in the YouTube app. */
+    var youTubeBlockedToApp: Boolean
+        get() = prefs.getBoolean("yt_blocked_to_app", false)
+        set(value) = prefs.edit().putBoolean("yt_blocked_to_app", value).apply()
+
     var hideDead: Boolean
         get() = prefs.getBoolean("hide_dead", false)
         set(value) {

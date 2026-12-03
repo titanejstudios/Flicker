@@ -243,6 +243,10 @@ class PlaybackController(private val context: Context) {
 
     /** Listens to a player; events from the standby player are ignored until it's swapped in. */
     private fun attach(p: ExoPlayer) {
+        // Each frame about to be shown: a long wait between two is a stick (see Stutter).
+        p.setVideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, _, _ ->
+            if (p === player) com.titanejstudios.tuner.data.Stutter.onFrame(presentationTimeUs, releaseTimeNs)
+        }
         // Remember which decoders are in use – shown in Stream info to help diagnose playback problems.
         p.addAnalyticsListener(object : AnalyticsListener {
             override fun onVideoDecoderInitialized(
@@ -299,6 +303,12 @@ class PlaybackController(private val context: Context) {
             override fun onIsPlayingChanged(playing: Boolean) {
                 if (p !== player) return
                 isPlaying = playing
+                com.titanejstudios.tuner.data.Stutter.reset()
+                com.titanejstudios.tuner.data.Stutter.playing = if (!playing) "" else when {
+                    ts != null -> "live TV, timeshifted"
+                    live -> "live TV"
+                    else -> "a film or programme"
+                }
                 if (playing) {
                     error = null
                     reconnecting = false
@@ -309,6 +319,10 @@ class PlaybackController(private val context: Context) {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (p !== player) return
                 isPaused = !playWhenReady && !priming
+            }
+
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (p === player) com.titanejstudios.tuner.data.Stutter.reset()
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -498,6 +512,7 @@ class PlaybackController(private val context: Context) {
             .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
             .build()
         player = sb
+        com.titanejstudios.tuner.data.Stutter.reset()
         sb.volume = VolumeLevels.linear(volumeDb)
         session?.player = sb
         nightMode.apply(sb.audioSessionId, nightModeOn, speechOn)
