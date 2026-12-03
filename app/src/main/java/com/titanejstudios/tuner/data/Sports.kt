@@ -8,6 +8,11 @@ object Sports {
     )
 
     private val patterns: List<Pair<String, Regex>> = listOf(
+        // American football first: "College Football" and "Sunday Night Football" aren't football as the UK means it.
+        "US sports" to Regex(
+            "\\b(nfl|ncaaf?|ncaa|cfb|college football|american football|super bowl|nfl redzone|red ?zone|" +
+                "sunday night football|thursday night football|nba|nhl|mlb|wnba|college basketball)\\b"
+        ),
         "Darts & Snooker" to Regex("\\b(darts|snooker|pdc|world matchplay|grand slam of darts)\\b"),
         "Cricket" to Regex(
             "\\b(cricket|test match|the hundred|ipl|t20i?|odis?|ashes|\\d(st|nd|rd|th) test|test day|asia ?cup|" +
@@ -28,7 +33,6 @@ object Sports {
         "Tennis" to Regex("\\b(tennis|wimbledon|atp|wta|roland garros|davis cup)\\b"),
         "Golf" to Regex("\\b(golf|pga|ryder cup|dp world tour|lpga)\\b"),
         "Boxing & UFC" to Regex("\\b(boxing|ufc|mma|bellator|fight night|wwe)\\b"),
-        "US sports" to Regex("\\b(nfl|nba|nhl|mlb|super bowl|ncaa)\\b"),
         "Racing" to Regex("\\b(horse racing|cheltenham|grand national|royal ascot|greyhound racing|itv racing)\\b"),
     )
 
@@ -37,6 +41,11 @@ object Sports {
 
     private const val CODES = "eng|aus|ind|sa|rsa|nz|pak|sl|si|ban|afg|wi|zim|ire|sco|ned|uae|nep|oma|usa|can"
     private val cricketCodes = Regex("\\b($CODES)\\s+(v|vs\\.?)\\s+($CODES)\\b", RegexOption.IGNORE_CASE)
+
+    private val filmYear = Regex("\\((19|20)\\d\\d\\)\\s*$")
+    private val mnf = Regex("monday night football", RegexOption.IGNORE_CASE)
+    private val usChannel = Regex("\\b(espn\\d?|abc|nbc|cbs|fox|acc network|sec network|big ten|nfl network|usa|us|hulu|peacock)\\b", RegexOption.IGNORE_CASE)
+    private val filmChannel = Regex("\\b(movies?|films?|film4|cinema|flix|sony max|max (1|2)|great!? movies|talking pictures)\\b", RegexOption.IGNORE_CASE)
 
     /** Guide categories and channel groups that are plainly not sport ("Alex vs. America" on Food Network). */
     private val notSport = Regex(
@@ -49,9 +58,14 @@ object Sports {
      * @return the sport type, or null if this isn't sport. [channelGroup] (the channel's group)
      * helps rule out match-ups that aren't sport, like a cookery show called "Alex vs. America".
      */
-    fun classify(p: Programme, channelGroup: String? = null): String? {
+    fun classify(p: Programme, channelGroup: String? = null, channelName: String? = null): String? {
         val cat = p.category?.lowercase() ?: ""
         if ("news" in cat) return null
+        val sportCategory0 = "sport" in cat
+        // "Tara vs Bilal (2022)": a year in brackets is a film, not a match.
+        if (!sportCategory0 && filmYear.containsMatchIn(p.title)) return null
+        // Monday Night Football: Premier League on Sky, the NFL on American channels.
+        if (mnf.containsMatchIn(p.title) && usChannel.containsMatchIn((channelName.orEmpty() + " " + channelGroup.orEmpty()))) return "US sports"
         val text = (p.title + " " + cat + " " + (p.desc ?: "").take(160)).lowercase()
         val titleText = (p.title + " " + cat).lowercase()
         for ((name, re) in patterns) if (re.containsMatchIn(titleText)) return name
@@ -64,6 +78,8 @@ object Sports {
                 if (cat.isNotBlank() && notSport.containsMatchIn(cat)) return null
                 val group = channelGroup.orEmpty()
                 if (group.isNotBlank() && !group.contains("sport", ignoreCase = true) && notSport.containsMatchIn(group)) return null
+                // Film channels (Sony Max, Film4, Sky Cinema…): "A vs B" there is a film.
+                if (filmChannel.containsMatchIn(channelName.orEmpty())) return null
             }
             // "SA v BAN", "IND vs AUS" – short country codes are how cricket is listed.
             if (cricketCodes.containsMatchIn(p.title)) return "Cricket"

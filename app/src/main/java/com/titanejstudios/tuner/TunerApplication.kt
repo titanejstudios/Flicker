@@ -8,6 +8,14 @@ import coil.memory.MemoryCache
 import com.titanejstudios.tuner.data.AppLog
 
 class TunerApplication : Application(), ImageLoaderFactory {
+    override fun attachBaseContext(base: android.content.Context) {
+        // Boxes that run apps as 32-bit only have about 3–4 GB of room for everything, and each
+        // background thread takes some: Flicker's pool of download/database threads is kept to 16
+        // there (instead of up to 64). Has to be set before anything uses it, so it's done first.
+        if (!com.titanejstudios.tuner.data.MemoryWatch.is64) System.setProperty("kotlinx.coroutines.io.parallelism", "16")
+        super.attachBaseContext(base)
+    }
+
     override fun onCreate() {
         super.onCreate()
         com.titanejstudios.tuner.data.Timings.appStartedAt = android.os.SystemClock.elapsedRealtime()
@@ -19,7 +27,15 @@ class TunerApplication : Application(), ImageLoaderFactory {
         com.titanejstudios.tuner.data.Lite.init(this)
         com.titanejstudios.tuner.data.Timings.init(this)
         // After Lite (it uses the memory check).
-        runCatching { com.titanejstudios.tuner.subtitles.LiveSubtitles.init(this) }
+        // Live subtitles were removed in 6.10.7: free the space their speech model took.
+        runCatching {
+            val old = java.io.File(filesDir, "live_subtitles")
+            if (old.exists()) {
+                val mb = old.walkBottomUp().filter { it.isFile }.sumOf { it.length() } / 1_048_576
+                old.deleteRecursively()
+                AppLog.info("Removed the old live subtitles speech model ($mb MB)")
+            }
+        }
         // Writes down what Flicker was doing if the screen stops responding.
         runCatching { com.titanejstudios.tuner.data.FreezeWatch.start() }
         com.titanejstudios.tuner.ui.ProfilePhotos.dir = java.io.File(filesDir, "avatars")
@@ -149,6 +165,8 @@ class TunerApplication : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         // Lite mode: half the pictures kept in memory, each at half the size (no see-through needed for posters).
         // Also on boxes that run apps as 32-bit: they only get about 3 GB of room in all for everything, pictures included.
+        // 32-bit: no more than 3 pictures decoded at once.
+        .apply { if (!com.titanejstudios.tuner.data.MemoryWatch.is64) dispatcher(kotlinx.coroutines.Dispatchers.IO.limitedParallelism(3)) }
         .memoryCache { MemoryCache.Builder(this).maxSizePercent(if (com.titanejstudios.tuner.data.Lite.on || !com.titanejstudios.tuner.data.MemoryWatch.is64) 0.10 else 0.20).build() }
         .allowRgb565(com.titanejstudios.tuner.data.Lite.on)
         .diskCache {

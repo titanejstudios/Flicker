@@ -231,6 +231,8 @@ class PlaybackController(private val context: Context) {
 
     init {
         attach(primary)
+        // Room running short (32-bit boxes): the muted standby channel lets go of its stream.
+        com.titanejstudios.tuner.data.MemoryWatch.onShortOfRoom += { handler.post { releaseStandby() } }
         // A media session lets "Hey Google, pause" and the remote's media keys control Tuner.
         session = try {
             MediaSession.Builder(context, primary).setId("tuner-main").build()

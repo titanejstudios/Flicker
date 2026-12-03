@@ -70,7 +70,7 @@ internal fun TunerViewModel.channelsShowing(m: Espn.Fixture): List<Pair<Channel,
             // Named in the description only: a live show about this match, not highlights or a preview.
             val inDesc = !both && desc.isNotBlank() &&
                 homes.any { SportFollow.mentions(desc, it) } && aways.any { SportFollow.mentions(desc, it) } &&
-                !Sports.looksLikeReplay(raw) && (Sports.looksLive(raw) || Sports.classify(raw, c.group) != null)
+                !Sports.looksLikeReplay(raw) && (Sports.looksLive(raw) || Sports.classify(raw, c.group, c.name) != null)
             if (!both && !inDesc) continue
             // Event-channel listings say when the match is; otherwise the programme itself must be on at kick-off.
             val p = Sports.normalise(raw, now)

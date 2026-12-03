@@ -90,7 +90,6 @@ object CrashReports {
         runCatching {
             io.sentry.Sentry.configureScope { s ->
                 s.setTag("doing", scrubbed(doing).take(190))
-                s.setTag("live_subtitles", com.titanejstudios.tuner.subtitles.LiveSubtitles.let { if (it.listening) "listening" else if (it.on) "on" else "off" })
                 s.setExtra("memory", scrubbed(memory))
             }
         }

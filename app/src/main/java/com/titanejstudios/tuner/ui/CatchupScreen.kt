@@ -165,7 +165,7 @@ fun CatchupScreen(vm: TunerViewModel) {
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(c.name, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${c.catchupDays} day${if (c.catchupDays == 1) "" else "s"}", color = TunerColors.TextSecondary, fontSize = 12.sp)
+                                Text(if (vm.catchupArchive.containsKey(c.id)) vm.catchupRangeLabel(c) else "${c.catchupDays} day${if (c.catchupDays == 1) "" else "s"}", color = TunerColors.TextSecondary, fontSize = 12.sp)
                             }
                         }
                     }
@@ -179,9 +179,12 @@ fun CatchupScreen(vm: TunerViewModel) {
 
 @Composable
 private fun CatchupList(vm: TunerViewModel, ch: Channel, channels: List<Channel>) {
-    val progs = remember(ch.id, vm.epg, vm.now / 300_000) { vm.catchupProgrammes(ch) }
+    // The full list from the provider (up to its 28 days), not just the saved guide.
+    LaunchedEffect(ch.id) { vm.loadCatchupArchive(ch) }
+    val full = vm.catchupArchive[ch.id]
+    val progs = remember(ch.id, vm.epg, full, vm.now / 300_000) { vm.catchupProgrammes(ch) }
     if (progs.isEmpty()) {
-        Text("No catch-up guide for ${ch.name} yet", color = TunerColors.TextSecondary, fontSize = 17.sp, modifier = Modifier.padding(16.dp))
+        Text(if (vm.catchupLoading == ch.id) "Getting ${ch.name}'s catch-up list…" else "No catch-up guide for ${ch.name} yet", color = TunerColors.TextSecondary, fontSize = 17.sp, modifier = Modifier.padding(16.dp))
         return
     }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(4.dp)) {

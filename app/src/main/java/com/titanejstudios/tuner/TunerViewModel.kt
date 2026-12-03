@@ -4142,7 +4142,45 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** Programmes on [channel] that can be watched again, newest first, grouped by day label. */
     fun catchupProgrammes(channel: Channel): List<Programme> {
         val t = System.currentTimeMillis()
-        return epg[channel.id].orEmpty().filter { Catchup.isAvailable(channel, it, t) }.sortedByDescending { it.start }
+        // The provider's own full list when it's come in; Flicker's saved guide fills any gaps.
+        val full = catchupArchive[channel.id].orEmpty()
+        val saved = epg[channel.id].orEmpty()
+        val all = if (full.isEmpty()) saved else (full + saved.filter { s -> full.none { kotlin.math.abs(it.start - s.start) < 120_000L } })
+        return all.filter { Catchup.isAvailable(channel, it, t) }.sortedByDescending { it.start }
+    }
+
+    /** Each channel's full catch-up list from the provider (fetched when it's opened in Catch-up). */
+    val catchupArchive = androidx.compose.runtime.mutableStateMapOf<String, List<Programme>>()
+    var catchupLoading by mutableStateOf<String?>(null); private set
+    private val catchupFetchedAt = HashMap<String, Long>()
+
+    /** Asks the provider for [channel]'s full catch-up list (Xtream only; others use the saved guide). */
+    fun loadCatchupArchive(channel: Channel) {
+        val now = System.currentTimeMillis()
+        if (now - (catchupFetchedAt[channel.id] ?: 0L) < 15 * 60_000L) return
+        val src = store.sources.firstOrNull { it.id == channel.sourceId } as? Source.Xtream ?: return
+        val streamId = channel.id.substringAfter("/x:", "").takeIf { it.isNotBlank() } ?: return
+        catchupFetchedAt[channel.id] = now
+        catchupLoading = channel.id
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { XtreamClient.archive(src, streamId) } }
+            if (catchupLoading == channel.id) catchupLoading = null
+            r.onSuccess { list ->
+                if (list.isNotEmpty()) catchupArchive[channel.id] = list
+                AppLog.info("Catch-up: ${list.size} programmes for ${channel.name} from ${src.name}" +
+                    (list.firstOrNull()?.let { " (back to " + java.text.SimpleDateFormat("d MMM", java.util.Locale.UK).format(java.util.Date(it.start)) + ")" } ?: ""))
+            }.onFailure {
+                catchupFetchedAt.remove(channel.id)
+                AppLog.warn("Catch-up: couldn't get ${channel.name}'s full list – showing the saved guide", it)
+            }
+        }
+    }
+
+    /** "28 days · back to 3 Nov" (how far the list really goes once it's in). */
+    fun catchupRangeLabel(channel: Channel): String {
+        val days = "${channel.catchupDays} day${if (channel.catchupDays == 1) "" else "s"}"
+        val earliest = catchupProgrammes(channel).lastOrNull()?.start ?: return days
+        return days + " · back to " + java.text.SimpleDateFormat("d MMM", java.util.Locale.UK).format(java.util.Date(earliest))
     }
 
     // ---------------- Look & sound ----------------

@@ -94,7 +94,7 @@ fun WhatsOnScreen(vm: TunerViewModel) {
             val p = e.programme
             val rating = vm.filmLookups[p.title.trim()]?.rating ?: 0.0
             e.yourTeam || p.isPremiere || p.isNew || e.reason != null || rating >= 7.0 ||
-                (com.titanejstudios.tuner.data.Sports.classify(p, e.channel.group) != null && com.titanejstudios.tuner.data.Sports.looksLive(p))
+                (com.titanejstudios.tuner.data.Sports.classify(p, e.channel.group, e.channel.name) != null && com.titanejstudios.tuner.data.Sports.looksLive(p))
         }.take(16)
     }
     val byKind = remember(result) {
@@ -266,7 +266,7 @@ private fun badgesFor(e: WhatsOn.Entry, now: Long): List<Pair<String, Color>> = 
     val p = e.programme
     if (e.yourTeam) add("YOUR TEAM" to Color(0xFF2E9E5B))
     // A live broadcast says so before it starts too ("Live: Champions League" in Starting soon).
-    if (com.titanejstudios.tuner.data.Sports.classify(p, e.channel.group) != null && com.titanejstudios.tuner.data.Sports.looksLive(p)) add("LIVE" to Color(0xFFE5243B))
+    if (com.titanejstudios.tuner.data.Sports.classify(p, e.channel.group, e.channel.name) != null && com.titanejstudios.tuner.data.Sports.looksLive(p)) add("LIVE" to Color(0xFFE5243B))
     if (p.isPremiere) add("PREMIERE" to Color(0xFF8E44AD))
     else if (p.isNew) add("NEW" to Color(0xFF1E88E5))
     if (p.isFinal) add("FINAL" to Color(0xFFD35400))
