@@ -451,6 +451,11 @@ class Store(context: Context) {
         get() = prefs.getString("health_scope", "favourites") ?: "favourites"
         set(value) = prefs.edit().putString("health_scope", value).apply()
 
+    /** Load the TV guide for hidden groups and languages too (off: they're skipped, saving memory). */
+    var guideForHidden: Boolean
+        get() = prefs.getBoolean("guide_for_hidden", false)
+        set(value) = prefs.edit().putBoolean("guide_for_hidden", value).apply()
+
     var fastSwitch: Boolean
         get() = prefs.getBoolean("fast_switch", false)
         set(value) = prefs.edit().putBoolean("fast_switch", value).apply()

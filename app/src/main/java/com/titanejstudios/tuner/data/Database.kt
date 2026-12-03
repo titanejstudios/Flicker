@@ -256,13 +256,16 @@ class Database private constructor(context: Context) :
         from: Long,
         to: Long,
         catchupFrom: Map<String, Long>,
-    ): Map<String, List<Programme>> = steadyRead("TV guide") { loadEpgOnce(sourceIds, from, to, catchupFrom) }
+        onlyChannels: Set<String>? = null,
+    ): Map<String, List<Programme>> = steadyRead("TV guide") { loadEpgOnce(sourceIds, from, to, catchupFrom, onlyChannels) }
 
+    /** [onlyChannels]: just these channels' programmes (the rest stay on disk, not in memory). */
     private fun loadEpgOnce(
         sourceIds: List<String>,
         from: Long,
         to: Long,
         catchupFrom: Map<String, Long>,
+        onlyChannels: Set<String>? = null,
     ): Map<String, List<Programme>> {
         if (sourceIds.isEmpty()) return emptyMap()
         val earliest = minOf(from, catchupFrom.values.minOrNull() ?: from)
@@ -274,6 +277,7 @@ class Database private constructor(context: Context) :
         ).use { c ->
             while (c.moveToNext()) {
                 val id = c.getString(0)
+                if (onlyChannels != null && id !in onlyChannels) continue
                 val stop = c.getLong(2)
                 if (stop <= (catchupFrom[id] ?: from)) continue
                 val list = out.getOrPut(id) { ArrayList() }

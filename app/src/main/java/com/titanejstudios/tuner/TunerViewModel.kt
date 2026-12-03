@@ -1326,7 +1326,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         val ids = activeSources().map { it.id }
         val chs = allChannels
         epgMoreJob = viewModelScope.launch {
-            val more = runCatching { withContext(Dispatchers.IO) { shiftGuide(chs, db.loadEpg(ids, from, to, emptyMap())) } }
+            val more = runCatching { withContext(Dispatchers.IO) { shiftGuide(chs, db.loadEpg(ids, from, to, emptyMap(), guideChannels(chs))) } }
                 .onFailure { if (it !is kotlinx.coroutines.CancellationException) AppLog.warn("Couldn't read more of the guide", it) }
                 .getOrNull() ?: return@launch
             if (epgUntil != from) return@launch // the whole guide was re-read meanwhile
@@ -1707,7 +1707,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         healthNightly = store.healthNightly
         healthScope = store.healthScope
         healthCheckedAt = store.healthCheckedAt
-        fastSwitch = store.fastSwitch && !SafeMode.active
+        // Not on Lite-mode boxes (Fire TV Stick…): the muted standby channel is a whole extra video player.
+        fastSwitch = store.fastSwitch && !SafeMode.active && !com.titanejstudios.tuner.data.Lite.on
+        guideForHidden = store.guideForHidden
         playback.fastSwitch = fastSwitch
         timeshiftEnabled = store.timeshiftEnabled
         remoteEnabled = store.remoteEnabled
@@ -1791,13 +1793,41 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         // Start-up: "now and next" first (a few hours of guide reads in a moment), then the lot.
         if (epg.isEmpty()) runCatching {
             val t = System.currentTimeMillis()
-            val quick = withContext(Dispatchers.IO) { shiftGuide(list, db.loadEpg(ids, t - 3 * 3600_000L, t + 4 * 3600_000L, emptyMap())) }
+            val quick = withContext(Dispatchers.IO) { shiftGuide(list, db.loadEpg(ids, t - 3 * 3600_000L, t + 4 * 3600_000L, emptyMap(), guideChannels(list))) }
             if (epg.isEmpty()) {
                 epg = quick
                 refreshHomeFeed()
             }
         }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
         loadGuide()
+    }
+
+    /** The channels whose guide is read into memory: all but hidden groups and languages (unless Settings says otherwise). */
+    private fun guideChannels(chs: List<Channel>): Set<String>? {
+        if (store.guideForHidden) return null
+        val hiddenG = hiddenGroups
+        val hiddenL = hiddenLanguages
+        if (hiddenG.isEmpty() && hiddenL.isEmpty()) return null
+        val renames = groupRenames
+        return chs.filter { c ->
+            (renames[c.group] ?: c.group) !in hiddenG && (hiddenL.isEmpty() || languageShown(Languages.tagOf(c)?.code, hiddenL))
+        }.mapTo(HashSet()) { it.id }.also { kept ->
+            AppLog.info("TV guide: reading ${kept.size} of ${chs.size} channels (hidden groups and languages skipped)")
+        }
+    }
+
+    /** Hiding or showing groups changes whose guide is needed: read it again (quietly). */
+    private fun reloadGuideForHidden() {
+        if (store.guideForHidden) return
+        viewModelScope.launch { runCatching { loadGuide() } }
+    }
+
+    var guideForHidden by mutableStateOf(false); private set
+
+    fun toggleGuideForHidden() {
+        guideForHidden = !guideForHidden
+        store.guideForHidden = guideForHidden
+        viewModelScope.launch { runCatching { loadGuide() } }
     }
 
     /** Reads the next 36 hours of guide (plus catch-up history) for the channels in memory. */
@@ -1814,12 +1844,18 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 val k = c.group + "|" + ChannelMerge.key(c.name)
                 familyDays[k] = maxOf(familyDays[k] ?: 0, c.catchupDays)
             }
+            val xtream = sources.filterIsInstance<Source.Xtream>().mapTo(HashSet()) { it.id }
             for (c in chs) {
+                // Lite mode (Fire TV Stick…): catch-up history for Xtream channels isn't kept in
+                // memory – Catch-up asks the provider for the full list when you open a channel.
+                if (com.titanejstudios.tuner.data.Lite.on && c.sourceId in xtream) continue
                 val days = if (c.hasCatchup) c.catchupDays else familyDays[c.group + "|" + ChannelMerge.key(c.name)] ?: 0
                 if (days > 0) catchupFrom[c.id] = t - days.coerceAtMost(com.titanejstudios.tuner.data.Lite.catchupDays) * 86_400_000L
             }
+            // Only the channels you can see: hidden groups and languages aren't read into memory.
+            val only = guideChannels(chs)
             // Lite mode reads 12 hours now; scrolling the guide further reads more (guideNeeds).
-            shiftGuide(chs, db.loadEpg(ids, t - 3 * 3600_000L, t + com.titanejstudios.tuner.data.Lite.guideHours * 3600_000L, catchupFrom))
+            shiftGuide(chs, db.loadEpg(ids, t - 3 * 3600_000L, t + com.titanejstudios.tuner.data.Lite.guideHours * 3600_000L, catchupFrom, only))
         }
         epg = guide
         epgLoadedAt = t
@@ -2675,6 +2711,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         hiddenGroups = if (group in hiddenGroups) hiddenGroups - group else hiddenGroups + group
         store.hiddenGroups = hiddenGroups
         recomputeVisible()
+        reloadGuideForHidden()
     }
 
     fun toggleLockedGroup(group: String) {
@@ -3378,6 +3415,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         hiddenLanguages = hidden
         store.hiddenLanguages = hidden
         recomputeVisible()
+        reloadGuideForHidden()
         // Films and series are filtered as they load: load them again from the saved lists.
         movies = null
         series = null
@@ -4001,6 +4039,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     fun toggleFastSwitch() {
+        if (!fastSwitch && com.titanejstudios.tuner.data.Lite.on) {
+            showNotice("Not in Lite mode – keeping a second channel ready needs more memory than this box has")
+            return
+        }
         fastSwitch = !fastSwitch
         store.fastSwitch = fastSwitch
         playback.fastSwitch = fastSwitch
