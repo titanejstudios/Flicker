@@ -24,6 +24,12 @@ object LinkSync {
     const val TASTE = "taste"
     /** Which channels are offline (shared only within one house: same playlist, same provider). */
     const val OFFLINE = "offline"
+    /**
+     * How your channel list is arranged: category order, hidden and locked categories, renamed
+     * ones, your own categories, hidden languages and channels, and "Hide offline channels".
+     * Shared within one house (same playlist), newest change wins; off per device in Settings.
+     */
+    const val LAYOUT = "layout"
     /** Each profile's own Plex progress (profiles that don't report to the Plex account). */
     const val PLEX_PRIVATE = "plexpriv"
     private const val DONE = "done"
@@ -103,6 +109,7 @@ object LinkSync {
             JSONObject().put("at", store.syncStamp(OFFLINE)).put("checked", store.healthCheckedAt)
                 .put("ids", JSONArray(store.deadChannels.toList())),
         )
+        if (store.syncLayout) sections.put(LAYOUT, layoutJson(store))
         // Kids' weeks (watch time and anything blocked), read by a grown-up's phone for the report.
         val kids = JSONObject()
         for (p in store.profiles) if (p.kids) {
@@ -146,6 +153,45 @@ object LinkSync {
             }
             store.setSyncStamp(TvSync.FAVOURITES, now)
         }
+        return true
+    }
+
+    /** This device's channel layout (see [LAYOUT]). */
+    fun layoutJson(store: Store): JSONObject = JSONObject()
+        .put("at", store.syncStamp(LAYOUT))
+        .put("order", JSONArray(store.groupOrder))
+        .put("hidden_groups", JSONArray(store.hiddenGroups.toList()))
+        .put("locked_groups", JSONArray(store.lockedGroups.toList()))
+        .put("hidden_channels", JSONArray(store.hiddenChannels.toList()))
+        .put("hidden_languages", JSONArray(store.hiddenLanguages.toList()))
+        .put("renames", JSONObject(store.groupRenames as Map<*, *>))
+        .put("custom", JSONObject().also { o -> store.customGroups.forEach { (k, v) -> o.put(k, JSONArray(v)) } })
+        .put("hide_offline", store.hideDead)
+
+    /** Takes [o] (another device's layout) if it's newer than this one's. True when it changed anything. */
+    fun applyLayout(store: Store, o: JSONObject): Boolean {
+        if (!store.syncLayout) return false
+        val at = o.optLong("at")
+        if (at <= store.syncStamp(LAYOUT)) return false
+        fun list(key: String) = o.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } }
+        store.applyingLayout = true
+        try {
+            list("order")?.let { store.groupOrder = it }
+            list("hidden_groups")?.let { store.hiddenGroups = it.toSet() }
+            list("locked_groups")?.let { store.lockedGroups = it.toSet() }
+            list("hidden_channels")?.let { store.hiddenChannels = it.toSet() }
+            list("hidden_languages")?.let { store.hiddenLanguages = it.toSet() }
+            o.optJSONObject("renames")?.let { r -> store.groupRenames = r.keys().asSequence().associateWith { r.optString(it) } }
+            o.optJSONObject("custom")?.let { c ->
+                store.customGroups = c.keys().asSequence().associateWith { k ->
+                    c.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+                }
+            }
+            if (o.has("hide_offline")) store.hideDead = o.optBoolean("hide_offline")
+        } finally {
+            store.applyingLayout = false
+        }
+        store.setSyncStamp(LAYOUT, at)
         return true
     }
 
@@ -384,6 +430,7 @@ object LinkSync {
                 changed += INTROS
             }
         }
+        sections.optJSONObject(LAYOUT)?.let { if (applyLayout(store, it)) changed += LAYOUT }
         // Offline channels: the newest list wins (the result of a check, a recheck, or clearing by hand).
         sections.optJSONObject(OFFLINE)?.let { o ->
             val at = o.optLong("at")

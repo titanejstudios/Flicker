@@ -31,7 +31,7 @@ class Sync(private val config: Config) {
     }
 
     /** What changed, so the screens can reload. */
-    class Result(val playlistsChanged: Boolean, val listsChanged: Boolean, val devices: List<String>, val linkKeyChanged: Boolean = false, val guideChanged: Boolean = false)
+    class Result(val playlistsChanged: Boolean, val listsChanged: Boolean, val devices: List<String>, val linkKeyChanged: Boolean = false, val guideChanged: Boolean = false, val layoutChanged: Boolean = false)
 
     private fun deviceName(): String =
         "PC – " + (runCatching { InetAddress.getLocalHost().hostName }.getOrNull() ?: System.getenv("COMPUTERNAME") ?: "Windows")
@@ -52,6 +52,8 @@ class Sync(private val config: Config) {
             .put("offline", JSONObject().put("at", config.offlineChangedAt).put("checked", config.offlineCheckedAt).put("ids", JSONArray(config.offline.toList())))
             // Each profile's own Plex progress (profiles that don't report to the Plex account).
             .put("plexpriv", config.plexPrivateAll)
+        // How the channel list is arranged (category order, hidden, renamed…), shared in the house.
+        if (config.syncLayout && config.layoutAt > 0) sections.put("layout", config.layoutJson())
         // Profiles changed on this PC go back to the TV (the newest change wins there).
         if (config.profilesAt > 0) {
             val list = runCatching { JSONArray(config.profilesRaw) }.getOrDefault(JSONArray())
@@ -73,6 +75,7 @@ class Sync(private val config: Config) {
         var guideChanged = false
         var listsChanged = false
         var linkKeyChanged = false
+        var layoutChanged = false
         var teamsAt = -1L
         val names = ArrayList<String>()
 
@@ -209,6 +212,10 @@ class Sync(private val config: Config) {
                     listsChanged = true
                 }
             }
+            // The channel layout: only from devices in this house (the same playlist), newest wins.
+            sections.optJSONObject("layout")?.let { o ->
+                if (d.optString("house").equals(config.house, true) && config.applyLayout(o)) layoutChanged = true
+            }
             // Offline channels: the newest list wins.
             sections.optJSONObject("offline")?.let { o ->
                 val stamp = o.optLong("at")
@@ -249,6 +256,33 @@ class Sync(private val config: Config) {
                 val tokens = HashMap(config.youtubeTokens)
                 for (k in y.keys()) y.optJSONObject(k)?.optString("tok")?.takeIf { it.isNotBlank() && it != "null" }?.let { tokens[k] = it }
                 config.youtubeTokens = tokens
+                // What each profile's watched, Watch later and picks (for Carry on watching and the rest).
+                val shared = config.youtubeShared
+                val sharedBefore = shared.toString()
+                for (k in y.keys().asSequence().toList()) {
+                    val theirs = y.optJSONObject(k) ?: continue
+                    val mine = shared.optJSONObject(k) ?: JSONObject()
+                    // Watched: video by video, the newest wins.
+                    val byId = LinkedHashMap<String, JSONObject>()
+                    fun add(a: JSONArray?) {
+                        a ?: return
+                        for (i in 0 until a.length()) {
+                            val e = a.optJSONObject(i) ?: continue
+                            val id = e.optJSONObject("v")?.optString("id") ?: continue
+                            if ((byId[id]?.optLong("at") ?: -1L) < e.optLong("at")) byId[id] = e
+                        }
+                    }
+                    add(mine.optJSONArray("h"))
+                    add(theirs.optJSONArray("h"))
+                    mine.put("h", JSONArray(byId.values.sortedByDescending { it.optLong("at") }.take(100)))
+                    if (theirs.optLong("lat") >= mine.optLong("lat")) theirs.optJSONArray("l")?.let { mine.put("l", it).put("lat", theirs.optLong("lat")) }
+                    if (theirs.optLong("rat") >= mine.optLong("rat")) theirs.optString("rec").takeIf { it.isNotBlank() && it != "null" }?.let { mine.put("rec", it).put("rat", theirs.optLong("rat")) }
+                    shared.put(k, mine)
+                }
+                if (shared.toString() != sharedBefore) {
+                    config.youtubeShared = shared
+                    listsChanged = true
+                }
             }
         }
         // Finished somewhere: off Continue watching.
@@ -298,6 +332,6 @@ class Sync(private val config: Config) {
         config.driveFileId = drive.write(token, found?.first ?: config.driveFileId, root.toString())
         config.lastSync = System.currentTimeMillis()
         config.save()
-        return Result(playlistsChanged, listsChanged, names, linkKeyChanged, guideChanged)
+        return Result(playlistsChanged, listsChanged, names, linkKeyChanged, guideChanged, layoutChanged)
     }
 }

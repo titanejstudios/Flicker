@@ -343,6 +343,7 @@ fun SettingsPage(app: AppState) {
                     val mv = app.manageVersion
                     Pill(if (app.config.hideOffline) "✓ Hide channels that don't answer" else "Hide channels that don't answer") { app.setHideOffline(!app.config.hideOffline) }
                     if (app.config.offline.isNotEmpty()) Pill("Clear the list (${app.config.offline.size})") { app.clearOffline() }
+                    Pill(if (app.config.syncLayout) "✓ Same layout as my TV and phone" else "Same layout as my TV and phone") { app.toggleSyncLayout() }
                 }
                 Text(
                     "Hide, rename, reorder or lock groups; hide channels; fix a channel's missing guide. " +

@@ -79,7 +79,17 @@ class Player {
 
             // The first picture of a channel (for "Changing channel" in Speed on this PC).
             override fun videoOutput(mediaPlayer: uk.co.caprica.vlcj.player.base.MediaPlayer?, newCount: Int) {
-                if (newCount > 0) PcSpeed.end(PcSpeed.ZAP)
+                if (newCount > 0) {
+                    PcSpeed.end(PcSpeed.ZAP)
+                    lastPictureAt = System.currentTimeMillis()
+                    javax.swing.SwingUtilities.invokeLater { pictureArrived() }
+                }
+            }
+
+            // The video's moving (after pressing play): the paused picture can go.
+            override fun timeChanged(mediaPlayer: uk.co.caprica.vlcj.player.base.MediaPlayer?, newTime: Long) {
+                lastPictureAt = System.currentTimeMillis()
+                if (resuming) javax.swing.SwingUtilities.invokeLater { pictureArrived() }
             }
         })
         c.videoSurfaceComponent().addMouseListener(object : java.awt.event.MouseAdapter() {
@@ -114,14 +124,15 @@ class Player {
     private fun player() = if (ready) component?.mediaPlayer() else null
 
     /** Plays [url]; [startMs] jumps there once it's going (films you're part way through). */
-    fun play(url: String, startMs: Long = 0L) {
-        unfreeze()
+    fun play(url: String, startMs: Long = 0L, keepFrame: Boolean = false) {
+        if (keepFrame && frozenFrame != null) holdFrameUntilPlaying() else unfreeze()
         lastUrl = url
         // Still warming up: start it as soon as the player's ready (rather than freezing the window).
         // …or the picture isn't on screen yet (you clicked a channel on another page and Live TV is
         // still opening): VLC can't draw into a window that isn't there, so wait for it.
         if (!ready || component?.isDisplayable != true) {
             pending = url to startMs
+            pendingKeepFrame = keepFrame
             if (ready) waitForScreen()
             return
         }
@@ -134,6 +145,8 @@ class Player {
         if (nightMode) opts += listOf(":compressor-ratio=8", ":compressor-threshold=-24", ":compressor-makeup-gain=10")
         if (subtitleScale != 100) opts += ":sub-text-scale=$subtitleScale"
         if (startMs > 0) opts += ":start-time=${startMs / 1000}"
+        // A file on this PC (live TV paused and recorded): a short wait is plenty, so it starts quickly.
+        if (url.startsWith("file:")) opts += ":file-caching=300"
         runCatching { player()?.media()?.play(url, *opts.toTypedArray()) }
             .onFailure { com.titanejstudios.tuner.data.AppLog.warn("Couldn't start playing", it) }
         applySoundTweaks()
@@ -153,7 +166,7 @@ class Player {
                 screenTimer?.stop()
                 screenTimer = null
                 pending = null
-                play(p.first, p.second)
+                play(p.first, p.second, pendingKeepFrame)
             }
         }.apply { start() }
     }
@@ -229,9 +242,72 @@ class Player {
     }
 
     fun resume() {
+        if (frozenFrame != null && isPaused) holdFrameUntilPlaying() else unfreeze()
         player()?.controls()?.setPause(false)
-        unfreeze()
     }
+
+    /**
+     * True between pressing play and the video moving again: the paused picture stays (with
+     * "Resuming…") rather than a black screen while VLC gets going.
+     */
+    var resuming by androidx.compose.runtime.mutableStateOf(false)
+        private set
+
+    @Volatile
+    private var lastPictureAt = 0L
+    private var resumeTimer: javax.swing.Timer? = null
+
+    private fun holdFrameUntilPlaying() {
+        resuming = true
+        lastPictureAt = 0L
+        resumeTimer?.stop()
+        // Never stuck on the still picture: after 10 seconds show whatever VLC has.
+        resumeTimer = javax.swing.Timer(10_000) { pictureArrived() }.apply { isRepeats = false; start() }
+    }
+
+    private fun pictureArrived() {
+        if (!resuming) return
+        resuming = false
+        resumeTimer?.stop()
+        resumeTimer = null
+        frozenFrame = null
+    }
+
+    /** True when a picture has come through since [sinceMs]. */
+    fun pictureSince(sinceMs: Long): Boolean = lastPictureAt >= sinceMs
+
+    /**
+     * After the video moves (full screen, back again, the other screen): waits until the new place
+     * is really on screen and has settled, then starts it again there. If there's still no picture
+     * 3 seconds later, it tries once more.
+     */
+    fun restartWhenShown() {
+        moveTimer?.stop()
+        var lastSize: java.awt.Dimension? = null
+        var steady = 0
+        var waited = 0
+        moveTimer = javax.swing.Timer(100) {
+            waited += 100
+            val c = component
+            val size = c?.takeIf { it.isShowing }?.size
+            if (size != null && size.width > 8 && size.height > 8 && size == lastSize) steady++ else steady = 0
+            lastSize = size
+            if (steady >= 2 || waited >= 3_000) {
+                moveTimer?.stop()
+                moveTimer = null
+                val started = System.currentTimeMillis()
+                restart()
+                javax.swing.Timer(3_000) {
+                    if (lastUrl != null && !pictureSince(started) && frozenFrame == null) {
+                        com.titanejstudios.tuner.data.AppLog.info("No picture after moving the video: starting it again")
+                        restart()
+                    }
+                }.apply { isRepeats = false; start() }
+            }
+        }.apply { start() }
+    }
+
+    private var moveTimer: javax.swing.Timer? = null
 
     /** "Stream info": picture size, codecs and sound. */
     fun streamInfo(): List<String> = runCatching {
@@ -250,11 +326,16 @@ class Player {
         lastUrl = null
         pending = null
         if (!keepFrame) unfreeze()
+        if (resuming) {
+            resuming = false
+            resumeTimer?.stop()
+        }
         player()?.controls()?.stop()
     }
 
     /** Something asked to play before the player was ready. */
     private var pending: Pair<String, Long>? = null
+    private var pendingKeepFrame = false
 
     /** What's playing (null when stopped). */
     var lastUrl: String? = null

@@ -915,8 +915,10 @@ fun YouTubeVideoMenu(vm: TunerViewModel) {
         if (!vm.youTubeApprovedOnly) add(MenuItem("ℹ About this video") { vm.openYouTubeVideo(v) })
         add(MenuItem(if (yt.isLater(v.id)) "Remove from Watch later" else "🕘 Watch later") { vm.toggleYouTubeLater(v) })
         if (!vm.youTubeApprovedOnly && v.channel.isNotBlank()) add(MenuItem("Go to ${v.channel}") { vm.openYouTubeChannel(v) })
+        if (v.live != "live") add(MenuItem(if (yt.inQueue(v.id)) "Take off my queue" else "➕ Play next (add to my queue)") { yt.toggleQueue(v) })
+        if (!yt.isWatched(v.id)) add(MenuItem("✓ Mark as watched") { yt.markWatched(v) })
         if (yt.history.any { it.video.id == v.id }) add(MenuItem("Remove from what I've watched") { yt.forget(v.id) })
-        if (vm.ytMenuRecommended) {
+        if (!vm.youTubeApprovedOnly) {
             add(MenuItem("Not interested") { yt.notInterested(v) })
             if (v.channelId != null) add(MenuItem("Fewer from ${v.channel}") { yt.lessFromChannel(v) })
         }
@@ -949,16 +951,24 @@ fun YouTubeListScreen(vm: TunerViewModel) {
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton("▶ Play all", { if (videos.isNotEmpty()) vm.playYouTube(videos.first(), videos) }, Modifier.focusRequester(first), compact = true)
-                    val cid = yt.listChannelId
-                    if (cid != null) {
-                        PillButton("Newest", { yt.openChannel(cid, yt.listTitle, vm.activeProfile.kids, popular = false) }, selected = !yt.listPopular, compact = true)
-                        PillButton("Most popular", { yt.openChannel(cid, yt.listTitle, vm.activeProfile.kids, popular = true) }, selected = yt.listPopular, compact = true)
+                }
+                val cid = yt.listChannelId
+                if (cid != null) {
+                    Spacer(Modifier.height(8.dp))
+                    // A channel's tabs, like YouTube's own.
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val tabs = listOf("new" to "Newest", "popular" to "Most popular", "live" to "● Live", "playlists" to "Playlists")
+                        tabs.forEach { (k, label) ->
+                            item(key = "ct$k") { PillButton(label, { yt.openChannelTab(cid, yt.listTitle, vm.activeProfile.kids, k) }, selected = yt.listTab == k, compact = true) }
+                        }
                     }
                 }
                 yt.listStatus?.let { Text(it, color = TunerColors.Gold, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp)) }
             }
         }
         if (yt.listLoading) item(span = { GridItemSpan(maxLineSpan) }) { Header("Loading…", narrow) }
+        val pls = yt.listPlaylists
+        items(pls.size, key = { "p" + pls[it].id }) { i -> PlaylistCard(vm, pls[i], narrow) }
         items(videos.size, key = { "v" + videos[it].id }) { i ->
             VideoCard(vm, videos[i], narrow, videos, details = true)
             // Near the end of a channel's videos: fetch the next 50, so you can keep scrolling back.

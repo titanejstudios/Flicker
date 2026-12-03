@@ -161,6 +161,43 @@ class Config {
     /** Channels that didn't answer the last check. */
     var offline: Set<String> get() = moreSet("offline"); set(v) { more.put("offline", JSONArray(v.toList())) }
     var hideOffline: Boolean get() = more.optBoolean("hideOffline"); set(v) { more.put("hideOffline", v) }
+
+    // The channel layout, shared with your TV and phone (the newest change in the house wins).
+    /** Same channel layout as your other devices (on unless turned off). */
+    var syncLayout: Boolean get() = more.optBoolean("syncLayout", true); set(v) { more.put("syncLayout", v) }
+    var layoutAt: Long get() = more.optLong("layoutAt"); set(v) { more.put("layoutAt", v) }
+    /** The TV's own categories and hidden languages: kept here so the PC passes them back unchanged. */
+    var layoutCustom: JSONObject get() = more.optJSONObject("layoutCustom") ?: JSONObject(); set(v) { more.put("layoutCustom", v) }
+    var layoutLangs: List<String> get() = moreList("layoutLangs"); set(v) { more.put("layoutLangs", JSONArray(v)) }
+
+    /** This PC's layout, in the same shape as the TV's. */
+    fun layoutJson(): JSONObject = JSONObject()
+        .put("at", layoutAt)
+        .put("order", JSONArray(groupOrder))
+        .put("hidden_groups", JSONArray(hiddenGroups.toList()))
+        .put("locked_groups", JSONArray(lockedGroups.toList()))
+        .put("hidden_channels", JSONArray(hiddenChannels.toList()))
+        .put("hidden_languages", JSONArray(layoutLangs))
+        .put("renames", JSONObject(groupNames))
+        .put("custom", layoutCustom)
+        .put("hide_offline", hideOffline)
+
+    /** Takes another device's layout if it's newer. True when it did. */
+    fun applyLayout(o: JSONObject): Boolean {
+        val at = o.optLong("at")
+        if (!syncLayout || at <= layoutAt) return false
+        fun list(key: String) = o.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } }
+        list("order")?.let { groupOrder = it }
+        list("hidden_groups")?.let { hiddenGroups = it.toSet() }
+        list("locked_groups")?.let { lockedGroups = it.toSet() }
+        list("hidden_channels")?.let { hiddenChannels = it.toSet() }
+        list("hidden_languages")?.let { layoutLangs = it }
+        o.optJSONObject("renames")?.let { r -> groupNames = r.keys().asSequence().associateWith { r.optString(it) } }
+        o.optJSONObject("custom")?.let { layoutCustom = it }
+        if (o.has("hide_offline")) hideOffline = o.optBoolean("hide_offline")
+        layoutAt = at
+        return true
+    }
     var offlineCheckedAt: Long get() = more.optLong("offlineAt"); set(v) { more.put("offlineAt", v) }
     /** When the offline list last changed (here or on another device in the house): the newest wins. */
     /** YouTube: when each profile last looked at each channel ("profile|channelId"), and when this started. */
@@ -168,6 +205,23 @@ class Config {
         get() = more.optJSONObject("ytSeen")?.let { o -> o.keys().asSequence().associateWith { o.optLong(it) } } ?: emptyMap()
         set(v) { more.put("ytSeen", JSONObject(v as Map<*, *>)) }
     var youtubeSeenBase: Long get() = more.optLong("ytSeenBase"); set(v) { more.put("ytSeenBase", v) }
+
+    /**
+     * Each profile's YouTube from the TV, by profile name: "h" what's been watched (and how far),
+     * "l" Watch later, "rec" recommendations.
+     */
+    var youtubeShared: JSONObject get() = more.optJSONObject("ytShared") ?: JSONObject(); set(v) { more.put("ytShared", v) }
+
+    /** Last time's YouTube lists (subscriptions, live, trending…), so the page fills at once. */
+    fun ytCache(key: String): String? = more.optJSONObject("ytCache")?.optString(key)?.takeIf { it.isNotBlank() }
+    fun setYtCache(key: String, value: String) {
+        val o = more.optJSONObject("ytCache") ?: JSONObject()
+        o.put(key, value)
+        more.put("ytCache", o)
+    }
+
+    /** Subscriptions page: leave out what you've already watched. */
+    var ytHideWatched: Boolean get() = more.optBoolean("ytHideWatched"); set(v) { more.put("ytHideWatched", v) }
 
     /** Lite mode: "auto", "on" or "off"; and whether it's been suggested. */
     var lite: String get() = more.optString("lite").ifBlank { "auto" }; set(v) { more.put("lite", v) }

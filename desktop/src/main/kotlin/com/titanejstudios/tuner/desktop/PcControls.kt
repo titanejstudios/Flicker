@@ -64,6 +64,22 @@ private fun progressOf(app: AppState): Pair<Long, Long>? {
 fun BoxScope.PauseScreen(app: AppState) {
     val (title, detail) = nowShowing(app)
     val liveTs = app.timeshift != null
+    // Ticks once a second, so "behind live" counts up while you're paused.
+    var tick by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(liveTs) {
+        while (liveTs) {
+            kotlinx.coroutines.delay(1000)
+            tick++
+        }
+    }
+    // Pressed play: the paused picture stays until the video's really moving again.
+    if (app.player.resuming) {
+        Box(Modifier.matchParentSize().background(Color(0x55000000)))
+        Box(Modifier.align(Alignment.Center).clip(RoundedCornerShape(24.dp)).background(Color(0xCC000000)).padding(horizontal = 22.dp, vertical = 12.dp)) {
+            Text("Resuming…", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+        return
+    }
     Box(
         Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x33000000), Color(0x22000000), Color(0xCC000000))))
             .clickable { app.togglePauseAny() },
@@ -77,7 +93,7 @@ fun BoxScope.PauseScreen(app: AppState) {
         Text("⏸ Paused", color = Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         detail?.let { Text(it, color = Color(0xDDFFFFFF), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        if (liveTs) Text("Recording while paused · ${clock(app.behindLiveMs())} behind live", color = Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+        if (liveTs) Text("Recording while paused · ${clock(tick.let { app.behindLiveMs() })} behind live", color = Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
         progressOf(app)?.let { (pos, len) -> ProgressLine(app, pos, len, Modifier.padding(top = 10.dp)) }
         Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Pill("▶ Play") { app.togglePauseAny() }
