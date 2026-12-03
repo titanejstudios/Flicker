@@ -532,7 +532,7 @@ private fun YouTubeVideoPage(
                 }
             }
         }
-        if (more.isNotEmpty()) item { VideoRowPc("More from ${v.channel}", more, onOpen) }
+        if (more.isNotEmpty()) item { VideoRowPc("More from ${v.channel}", more, onClick = onOpen) }
         item {
             val l = like
             if (l == null) {
@@ -549,7 +549,7 @@ private fun YouTubeVideoPage(
                     }
                 }
             } else if (l.isEmpty()) Text("Nothing similar found", color = Soft, fontSize = 14.sp)
-            else VideoRowPc("More like this", l, onOpen)
+            else VideoRowPc("More like this", l, onClick = onOpen)
         }
     }
 }
