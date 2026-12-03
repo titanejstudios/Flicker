@@ -480,6 +480,34 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         scope.launch(Dispatchers.IO) { config.save() }
     }
 
+    /** Each channel's full catch-up list from the provider (up to its 28 days), fetched when it's looked at. */
+    val catchupArchive = androidx.compose.runtime.mutableStateMapOf<String, List<Programme>>()
+    private val catchupFetchedAt = HashMap<String, Long>()
+
+    fun loadCatchupArchive(c: Channel) {
+        val now = System.currentTimeMillis()
+        if (now - (catchupFetchedAt[c.id] ?: 0L) < 15 * 60_000L) return
+        val src = config.sources.firstOrNull { it.id == c.sourceId } as? com.titanejstudios.tuner.data.Source.Xtream ?: return
+        val streamId = c.id.substringAfter("/x:", "").takeIf { it.isNotBlank() } ?: return
+        catchupFetchedAt[c.id] = now
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { com.titanejstudios.tuner.data.XtreamClient.archive(src, streamId) } }
+            r.onSuccess { if (it.isNotEmpty()) catchupArchive[c.id] = it }
+                .onFailure {
+                    catchupFetchedAt.remove(c.id)
+                    com.titanejstudios.tuner.data.AppLog.warn("Catch-up: couldn't get ${c.name}'s full list", it)
+                }
+        }
+    }
+
+    /** What can be watched again on [c], newest first: the provider's full list, plus the saved guide. */
+    fun catchupList(c: Channel, now: Long): List<Programme> {
+        val full = catchupArchive[c.id].orEmpty()
+        val saved = guide[c.id].orEmpty()
+        val all = if (full.isEmpty()) saved else full + saved.filter { s -> full.none { kotlin.math.abs(it.start - s.start) < 120_000L } }
+        return all.filter { it.stop <= now && Catchup.isAvailable(c, it, now) }.sortedByDescending { it.start }
+    }
+
     fun playCatchup(c: Channel, p: Programme) {
         if (blockedForKids()) return
         endTimeshift()
@@ -774,8 +802,9 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
             c != null && catchupOf == null -> {
                 val file = java.io.File(System.getProperty("java.io.tmpdir"), "flicker-pause-${System.currentTimeMillis()}.ts")
                 val rec = PcRecording("timeshift", c.id, c.name, c.name, System.currentTimeMillis(), Long.MAX_VALUE, file.absolutePath, "recording")
-                // One connection to the provider: stop watching, record from here.
-                player.stop()
+                // One connection to the provider: stop watching, record from here (the paused picture stays).
+                player.freezeFrame()
+                player.stop(keepFrame = true)
                 if (!recorder.start(rec, c.url)) {
                     player.play(c.url)
                     return say("Couldn't pause live TV")
@@ -792,6 +821,11 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         val ts = timeshift ?: return 0L
         val watchedTo = if (timeshiftPlaying) ts.pausedAt + player.positionMs else ts.pausedAt
         return (System.currentTimeMillis() - watchedTo).coerceAtLeast(0L)
+    }
+
+    /** Space, the pause screen's ▶ and the controls bar: pause or carry on, whatever's playing. */
+    fun togglePauseAny() {
+        if (watching != null || catchupOf != null) player.togglePause() else togglePauseLive()
     }
 
     fun goLive() {
@@ -2765,8 +2799,30 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
                 reportsToPlex() -> offsetMs
                 else -> profile?.let { p -> config.plexPrivate(p.name)[ratingKey]?.takeIf { !it.watched }?.positionMs } ?: 0L
             }
-            player.play(url, start)
+            player.play(plexUrlToPlay(server, ratingKey, url, title), start)
             player.setVolume(config.volume)
+        }
+    }
+
+    /**
+     * Away from home with Plex quality on Auto: a film too big for the connection is converted by
+     * Plex to fit (as Plex's own app does); at home, or set to Original, the file itself.
+     */
+    private suspend fun plexUrlToPlay(server: Plex.Server, ratingKey: String, original: String, title: String): String {
+        if (config.plexQuality == "original" || server.local) return original
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val info = plex.playInfo(server, ratingKey)
+                val plan = com.titanejstudios.tuner.data.PlexQuality.plan("auto", server.local, server.relay, info?.bitrateKbps ?: 0, 0f)
+                val first = plan.first() ?: return@runCatching info?.originalUrl ?: original
+                val session = "flicker-pc-" + java.util.UUID.randomUUID()
+                if (!plex.canTranscode(server, ratingKey, first, session)) {
+                    com.titanejstudios.tuner.data.AppLog.info("Plex: ${server.name} won't convert films – playing the original")
+                    return@runCatching info?.originalUrl ?: original
+                }
+                com.titanejstudios.tuner.data.AppLog.info("Plex: $title is ${(info?.bitrateKbps ?: 0) / 1000} Mbps – playing at ${com.titanejstudios.tuner.data.PlexQuality.label(first)}")
+                plex.transcodeUrl(server, ratingKey, first, session)
+            }.getOrDefault(original)
         }
     }
 }

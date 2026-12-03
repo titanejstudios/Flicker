@@ -133,6 +133,8 @@ class Config {
     private var more = JSONObject()
     private fun moreStr(k: String, d: String) = more.optString(k, d)
     var familyPicksJson: String get() = moreStr("picks", "[]"); set(v) { more.put("picks", v) }
+    /** Plex films away from home: "auto" (big ones converted to fit, like Plex's own app) or "original". */
+    var plexQuality: String get() = moreStr("plexQuality", "auto"); set(v) { more.put("plexQuality", v) }
     var familyPicksAt: Long get() = more.optLong("picksAt"); set(v) { more.put("picksAt", v) }
     var comingSoonJson: String get() = moreStr("coming", "[]"); set(v) { more.put("coming", v) }
     var comingSoonAt: Long get() = more.optLong("comingAt"); set(v) { more.put("comingAt", v) }

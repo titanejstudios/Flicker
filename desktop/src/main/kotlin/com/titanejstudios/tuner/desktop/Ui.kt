@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -140,7 +141,16 @@ fun VideoBox(app: AppState, modifier: Modifier, inMini: Boolean = false) {
             color = Soft, fontSize = 15.sp,
             modifier = Modifier.clickable { if (app.secondScreen != null) app.toggleSecondScreen() else app.toggleMini() }.padding(24.dp),
         )
-        else if (video != null) SwingPanel(factory = { video }, modifier = Modifier.fillMaxSize())
+        else if (video != null) {
+            val frozen = player.frozenFrame
+            // Paused: the picture as it was, with the pause screen over it. VLC's window stays (shrunk
+            // out of sight) so the video carries on in the same place when you press play.
+            SwingPanel(factory = { video }, modifier = if (frozen != null) Modifier.size(1.dp).align(Alignment.TopStart) else Modifier.fillMaxSize())
+            if (frozen != null) {
+                androidx.compose.foundation.Image(frozen, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+                PauseScreen(app)
+            }
+        }
         else if (!player.ready) Text("Starting the video player…", color = Soft, fontSize = 15.sp)
         else Text(
             "Flicker couldn't start its video player.\nInstall VLC (64-bit) from videolan.org, then open Flicker again.",

@@ -159,6 +159,8 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
             ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.bounds
         app.goFull(r)
     }
+    // On-screen controls over the video (see ControlsBar), once the video player exists.
+    val controlsBar = remember { ControlsBar(app) { toggleFullScreen() } }
     fun rememberWindow() {
         if (windowState.placement == WindowPlacement.Floating) {
             config.windowW = windowState.size.width.value.toInt()
@@ -177,9 +179,11 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
         runCatching { app.recorder.release() }
         runCatching { app.multi.release() }
         runCatching { app.link.stop() }
+        runCatching { controlsBar.dispose() }
         player.release()
         exitApplication()
     }
+    LaunchedEffect(player.ready) { if (player.ready) controlsBar.install() }
     LaunchedEffect(Unit) {
         player.onFinished { app.finished() }
         player.onDoubleClick { toggleFullScreen() }
@@ -233,6 +237,8 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
     val onKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = handler@{ e ->
         app.activity()
         if (e.type != KeyEventType.KeyDown) return@handler false
+        // Any key while something's playing brings up the on-screen controls for a moment.
+        if (player.lastUrl != null) controlsBar.show()
         val watching = app.watching != null && !app.mini
         when {
             e.key == Key.F11 || (e.key == Key.F && e.isCtrlPressed) -> { toggleFullScreen(); true }

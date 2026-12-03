@@ -113,6 +113,15 @@ fun PlexPage(app: AppState) {
                     loadSection(s)
                 }
             }
+            // Away from home: Auto converts big films to fit the connection; Original always plays the file.
+            item {
+                var q by remember { mutableStateOf(app.config.plexQuality) }
+                Pill(if (q == "auto") "Quality away from home: Auto" else "Quality away from home: Original") {
+                    q = if (q == "auto") "original" else "auto"
+                    app.config.plexQuality = q
+                    runCatching { app.config.save() }
+                }
+            }
         }
         val secNow = section
         if (secNow != null && show == null) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
