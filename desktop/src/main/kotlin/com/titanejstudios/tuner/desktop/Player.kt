@@ -2,6 +2,7 @@ package com.titanejstudios.tuner.desktop
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.sun.jna.NativeLibrary
 import uk.co.caprica.vlcj.factory.discovery.NativeDiscovery
 import uk.co.caprica.vlcj.player.component.EmbeddedMediaPlayerComponent
@@ -208,7 +209,7 @@ class Player {
     /** Takes the picture now on screen for [frozenFrame]. */
     fun freezeFrame() {
         frozenFrame = runCatching {
-            player()?.snapshots()?.get()?.let { androidx.compose.ui.graphics.toComposeImageBitmap(it) }
+            player()?.snapshots()?.get()?.toComposeImageBitmap()
         }.getOrNull() ?: frozenFrame ?: blankFrame
     }
 
@@ -218,8 +219,8 @@ class Player {
     }
 
     /** No picture to keep (nothing had played yet): a plain dark one, so the pause screen still shows. */
-    private val blankFrame by lazy {
-        androidx.compose.ui.graphics.toComposeImageBitmap(java.awt.image.BufferedImage(16, 9, java.awt.image.BufferedImage.TYPE_INT_RGB))
+    private val blankFrame: androidx.compose.ui.graphics.ImageBitmap by lazy {
+        java.awt.image.BufferedImage(16, 9, java.awt.image.BufferedImage.TYPE_INT_RGB).toComposeImageBitmap()
     }
 
     fun pause() {

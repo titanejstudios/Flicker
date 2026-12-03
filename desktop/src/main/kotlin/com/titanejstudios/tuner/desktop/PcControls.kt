@@ -2,6 +2,7 @@ package com.titanejstudios.tuner.desktop
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -101,7 +102,7 @@ private fun ProgressLine(app: AppState, pos: Long, len: Long, modifier: Modifier
             Modifier.weight(1f).height(16.dp)
                 .onSizeChanged { width = it.width }
                 .pointerInput(len) {
-                    androidx.compose.foundation.gestures.detectTapGestures { o ->
+                    detectTapGestures { o ->
                         val f = (o.x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
                         app.player.resume()
                         app.player.seekTo((len * f).toLong())
