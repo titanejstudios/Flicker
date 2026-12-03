@@ -72,32 +72,20 @@ fun HomePage(app: AppState) {
     val myList = remember(version) { if (app.kids) emptyList() else app.watchlist }
 
     // Everything on now and later today, scored: films, sport and drama on your channels first.
-    val picks = remember(minute, app.guide, app.visibleChannels, version) {
-        val recent = app.config.recents.toSet()
-        app.visibleChannels.asSequence()
-            .filter { it.id in favourites || (!WhatsOn.isClutter(it) && !WhatsOn.isWorld(it)) }
-            .flatMap { c -> app.guide[c.id].orEmpty().asSequence().filter { it.stop > now && it.start < now + 12 * 3_600_000L }.map { c to it } }
-            .map { (c, p) ->
-                val kind = Genres.of(p.category, p.title, c.group)
-                var score = when (kind) { "Film" -> 30; "Sport" -> 25; "Drama" -> 20; "Entertainment" -> 15; "Factual" -> 12; "Kids" -> if (app.kids) 30 else 0; "News" -> 2; else -> 5 }
-                if (c.id in favourites) score += 25
-                if (c.id in recent) score += 15
-                if (!p.image.isNullOrBlank()) score += 8
-                if (p.desc.isNullOrBlank()) score -= 5
-                OnNow(c, p, score)
-            }
-            .toList()
-            .distinctBy { it.programme.title.lowercase() + "@" + it.programme.start }
+    // Worked out away from the screen's thread (it goes through every channel's guide), so the
+    // window never stalls; the rows appear a moment later and update once a minute.
+    val guideNow = app.guide
+    val visible = app.visibleChannels
+    val kids = app.kids
+    val rows by androidx.compose.runtime.produceState(HomeRows(), minute, guideNow, visible, version, favourites, kids) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            homeRows(app, visible, guideNow, favourites, kids, now)
+        }
     }
-    val onNow = picks.filter { it.programme.start <= now }.sortedByDescending { it.score }.distinctBy { it.programme.title.lowercase() }.take(20)
-    val sport = picks.filter { Sports.classify(it.programme, it.channel.group) != null && it.programme.start < now + 6 * 3_600_000L }
-        .sortedBy { it.programme.start }.distinctBy { it.programme.title.lowercase() }.take(20)
-    val filmsOnTv = picks.filter { Genres.of(it.programme.category, it.programme.title, it.channel.group) == "Film" }
-        .sortedBy { it.programme.start }.distinctBy { it.programme.title.lowercase() }.take(20)
-    val tonight = picks.filter {
-        val h = java.util.Calendar.getInstance().apply { timeInMillis = it.programme.start }.get(java.util.Calendar.HOUR_OF_DAY)
-        it.programme.start > now && h in 19..22
-    }.sortedByDescending { it.score }.distinctBy { it.programme.title.lowercase() }.take(20)
+    val onNow = rows.onNow
+    val sport = rows.sport
+    val filmsOnTv = rows.filmsOnTv
+    val tonight = rows.tonight
     val topFilms = remember(app.movies, version) {
         app.movies.orEmpty().filter { (it.rating?.toDoubleOrNull() ?: 0.0) >= 7.0 && it.id !in app.config.done }
             .sortedByDescending { it.rating?.toDoubleOrNull() ?: 0.0 }.distinctBy { it.name.lowercase() }.take(24)
@@ -673,4 +661,42 @@ private fun KidsHome(app: AppState) {
             }
         }
     }
+}
+
+/** Home's guide rows, worked out together. */
+private class HomeRows(
+    val onNow: List<OnNow> = emptyList(),
+    val sport: List<OnNow> = emptyList(),
+    val filmsOnTv: List<OnNow> = emptyList(),
+    val tonight: List<OnNow> = emptyList(),
+)
+
+private fun homeRows(app: AppState, visible: List<Channel>, guide: Map<String, List<Programme>>, favourites: Set<String>, kids: Boolean, now: Long): HomeRows {
+    val recent = app.config.recents.toHashSet()
+    val picks = visible.asSequence()
+        .filter { it.id in favourites || (!WhatsOn.isClutter(it) && !WhatsOn.isWorld(it)) }
+        .flatMap { c -> guide[c.id].orEmpty().asSequence().filter { it.stop > now && it.start < now + 12 * 3_600_000L }.map { c to it } }
+        .map { (c, p) ->
+            val kind = Genres.of(p.category, p.title, c.group)
+            var score = when (kind) { "Film" -> 30; "Sport" -> 25; "Drama" -> 20; "Entertainment" -> 15; "Factual" -> 12; "Kids" -> if (kids) 30 else 0; "News" -> 2; else -> 5 }
+            if (c.id in favourites) score += 25
+            if (c.id in recent) score += 15
+            if (!p.image.isNullOrBlank()) score += 8
+            if (p.desc.isNullOrBlank()) score -= 5
+            OnNow(c, p, score)
+        }
+        .toList()
+        .distinctBy { it.programme.title.lowercase() + "@" + it.programme.start }
+    val cal = java.util.Calendar.getInstance()
+    return HomeRows(
+        onNow = picks.filter { it.programme.start <= now }.sortedByDescending { it.score }.distinctBy { it.programme.title.lowercase() }.take(20),
+        sport = picks.filter { Sports.classify(it.programme, it.channel.group, it.channel.name) != null && it.programme.start < now + 6 * 3_600_000L }
+            .sortedBy { it.programme.start }.distinctBy { it.programme.title.lowercase() }.take(20),
+        filmsOnTv = picks.filter { Genres.of(it.programme.category, it.programme.title, it.channel.group) == "Film" }
+            .sortedBy { it.programme.start }.distinctBy { it.programme.title.lowercase() }.take(20),
+        tonight = picks.filter {
+            cal.timeInMillis = it.programme.start
+            it.programme.start > now && cal.get(java.util.Calendar.HOUR_OF_DAY) in 19..22
+        }.sortedByDescending { it.score }.distinctBy { it.programme.title.lowercase() }.take(20),
+    )
 }

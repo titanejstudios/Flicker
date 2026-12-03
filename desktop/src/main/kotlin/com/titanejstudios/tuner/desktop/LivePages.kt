@@ -66,16 +66,22 @@ fun LivePage(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Unit) {
             addAll(channels.map { it.group }.distinct())
         }
     }
-    val shown = remember(channels, group, search, favourites, guide) {
-        val base = when (group) {
-            ALL -> channels
-            FAVOURITES -> channels.filter { it.id in favourites }
-            RECENT -> app.recentChannels
-            else -> channels.filter { it.group == group }
-        }
-        val q = search.trim().lowercase()
-        if (q.isEmpty()) base else channels.filter { c ->
-            c.name.lowercase().contains(q) || guide[c.id]?.any { it.stop > now && it.start < now + 6 * 3_600_000L && it.title.lowercase().contains(q) } == true
+    // Worked out away from the screen's thread, and only once you pause typing: searching 10,000
+    // channels and their guide on every letter is what made typing here sluggish.
+    val recentNow = app.recentChannels
+    val shown by androidx.compose.runtime.produceState(channels, channels, group, search, favourites, guide) {
+        if (search.isNotBlank()) kotlinx.coroutines.delay(180)
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val base = when (group) {
+                ALL -> channels
+                FAVOURITES -> channels.filter { it.id in favourites }
+                RECENT -> recentNow
+                else -> channels.filter { it.group == group }
+            }
+            val q = search.trim().lowercase()
+            if (q.isEmpty()) base else channels.filter { c ->
+                c.name.lowercase().contains(q) || guide[c.id]?.any { it.stop > now && it.start < now + 6 * 3_600_000L && it.title.lowercase().contains(q) } == true
+            }
         }
     }
     LaunchedEffect(shown) { app.liveList = shown }
@@ -217,9 +223,12 @@ fun LivePage(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Unit) {
                     }
                     cur?.desc?.let { Text(it, color = Soft, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
                     if (c.hasCatchup) {
-                        val earlier = list.filter { it.stop <= now && Catchup.isAvailable(c, it, now) }.sortedByDescending { it.start }.take(30)
+                        // The provider's full list (up to its 28 days), not just what the saved guide still has.
+                        LaunchedEffect(c.id) { app.loadCatchupArchive(c) }
+                        val full = app.catchupArchive[c.id]
+                        val earlier = remember(c.id, full, list, now / 300_000) { app.catchupList(c, now).take(400) }
                         if (earlier.isNotEmpty()) {
-                            Text("Earlier (catch-up)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+                            Text("Earlier (catch-up)" + (earlier.lastOrNull()?.let { " · back to " + java.text.SimpleDateFormat("d MMM", java.util.Locale.UK).format(java.util.Date(it.start)) } ?: ""), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
                             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 items(earlier, key = { it.start }) { p ->
                                     Text(

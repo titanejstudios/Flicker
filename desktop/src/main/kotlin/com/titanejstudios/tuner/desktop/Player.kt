@@ -2,6 +2,7 @@ package com.titanejstudios.tuner.desktop
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.sun.jna.NativeLibrary
 import uk.co.caprica.vlcj.factory.discovery.NativeDiscovery
 import uk.co.caprica.vlcj.player.component.EmbeddedMediaPlayerComponent
@@ -114,6 +115,7 @@ class Player {
 
     /** Plays [url]; [startMs] jumps there once it's going (films you're part way through). */
     fun play(url: String, startMs: Long = 0L) {
+        unfreeze()
         lastUrl = url
         // Still warming up: start it as soon as the player's ready (rather than freezing the window).
         // …or the picture isn't on screen yet (you clicked a channel on another page and Live TV is
@@ -196,12 +198,39 @@ class Player {
     /** Paused by you (not just buffering). */
     val isPaused: Boolean get() = player()?.status()?.state() == uk.co.caprica.vlcj.player.base.State.PAUSED
 
+    /**
+     * The picture when you paused: shown (with the pause screen over it) instead of the video,
+     * because VLC's own window can't have Flicker's controls drawn on top of it – and on live TV the
+     * stream stops while it's recorded, which used to leave a black screen.
+     */
+    var frozenFrame by androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+        private set
+
+    /** Takes the picture now on screen for [frozenFrame]. */
+    fun freezeFrame() {
+        frozenFrame = runCatching {
+            player()?.snapshots()?.get()?.toComposeImageBitmap()
+        }.getOrNull() ?: frozenFrame ?: blankFrame
+    }
+
+    /** Back to the moving picture. */
+    fun unfreeze() {
+        frozenFrame = null
+    }
+
+    /** No picture to keep (nothing had played yet): a plain dark one, so the pause screen still shows. */
+    private val blankFrame: androidx.compose.ui.graphics.ImageBitmap by lazy {
+        java.awt.image.BufferedImage(16, 9, java.awt.image.BufferedImage.TYPE_INT_RGB).toComposeImageBitmap()
+    }
+
     fun pause() {
         player()?.controls()?.setPause(true)
+        freezeFrame()
     }
 
     fun resume() {
         player()?.controls()?.setPause(false)
+        unfreeze()
     }
 
     /** "Stream info": picture size, codecs and sound. */
@@ -216,9 +245,11 @@ class Player {
         out
     }.getOrDefault(emptyList())
 
-    fun stop() {
+    /** [keepFrame]: pausing live TV stops the stream, but the paused picture stays on screen. */
+    fun stop(keepFrame: Boolean = false) {
         lastUrl = null
         pending = null
+        if (!keepFrame) unfreeze()
         player()?.controls()?.stop()
     }
 
@@ -296,7 +327,7 @@ class Player {
     }
 
     fun togglePause() {
-        player()?.controls()?.pause()
+        if (isPaused || frozenFrame != null) resume() else pause()
     }
 
     val isPlaying: Boolean get() = player()?.status()?.isPlaying == true

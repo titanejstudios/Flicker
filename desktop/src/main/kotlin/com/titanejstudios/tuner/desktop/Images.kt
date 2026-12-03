@@ -26,6 +26,22 @@ object ImageCache {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap?>?) = size > limit
     }
 
+    /**
+     * Pictures are kept no bigger than they're ever shown (posters and logos often come at full
+     * size): less memory, and quicker to draw when scrolling.
+     */
+    private fun shrink(img: org.jetbrains.skia.Image, max: Int = 480): org.jetbrains.skia.Image {
+        val w = img.width
+        val h = img.height
+        if (w <= max && h <= max) return img
+        val scale = max.toFloat() / maxOf(w, h)
+        val nw = (w * scale).toInt().coerceAtLeast(1)
+        val nh = (h * scale).toInt().coerceAtLeast(1)
+        val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(nw, nh)
+        surface.canvas.drawImageRect(img, org.jetbrains.skia.Rect.makeWH(nw.toFloat(), nh.toFloat()))
+        return surface.makeImageSnapshot()
+    }
+
     fun cached(url: String): ImageBitmap? = synchronized(cache) { cache[url] }
 
     suspend fun load(url: String): ImageBitmap? {
@@ -37,7 +53,7 @@ object ImageCache {
                 c.readTimeout = 10_000
                 c.setRequestProperty("User-Agent", "Tuner")
                 val bytes = c.inputStream.use { it.readBytes() }
-                org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
+                shrink(org.jetbrains.skia.Image.makeFromEncoded(bytes)).toComposeImageBitmap()
             }.getOrNull()
         }
         synchronized(cache) { cache[url] = img }
