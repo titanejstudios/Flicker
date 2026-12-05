@@ -891,6 +891,11 @@ class Store(context: Context) {
     var autoRemindersRetired: Boolean
         get() = prefs.getBoolean("auto_reminders_retired", false)
         set(value) = prefs.edit().putBoolean("auto_reminders_retired", value).apply()
+    /** Dodge the adverts: learned break lengths per channel (see AdBreaks). */
+    var adBreaksJson: String
+        get() = prefs.getString("ad_breaks", "{}") ?: "{}"
+        set(value) = prefs.edit().putString("ad_breaks", value).apply()
+
     var themeGlow: Boolean
         get() = prefs.getBoolean("theme_glow", false)
         set(value) = prefs.edit().putBoolean("theme_glow", value).apply()

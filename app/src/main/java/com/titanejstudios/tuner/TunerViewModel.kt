@@ -2623,6 +2623,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         startOver = null
         startOverChoosing = false
         if (current is PlayMode.Live && current.channel.id != channel.id) previousChannel = current.channel
+        if (!preview) noteDodgeSwitch(channel)
         if (current is PlayMode.Vod) saveResume(syncHome = true)
         mode = PlayMode.Live(channel)
         focusChannelId = channel.id
@@ -2787,7 +2788,107 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         else com.titanejstudios.tuner.listen.ListenService.stop(app)
     }
 
+    // ---------------- Dodge the adverts ----------------
+
+    /** Flicked away from [back] during the adverts; comes back at [until]. */
+    class AdDodge(val back: Channel, val to: Channel, val startedAt: Long, val until: Long, val extended: Boolean = false)
+
+    var adDodge by mutableStateOf<AdDodge?>(null); private set
+    private var adDodgeJob: Job? = null
+    /** True while Flicker itself is changing channel for the dodge (so it doesn't count as you). */
+    private var dodgeSwitching = false
+
+    /** How long this channel's breaks usually are, in seconds (learned; 3 minutes to start). */
+    fun adBreakSeconds(channel: Channel): Int = com.titanejstudios.tuner.data.AdBreaks.lengthFor(store.adBreaksJson, channel.id)
+
+    /** Starts a dodge (for [seconds], or the channel's usual break); while one's going, adds a minute. */
+    fun dodgeAdverts(seconds: Int? = null) {
+        val d = adDodge
+        if (d != null) {
+            adDodge = AdDodge(d.back, d.to, d.startedAt, d.until + 60_000L, extended = true)
+            scheduleDodge()
+            showNotice("+1 minute – back to ${d.back.name} at ${hhmm(d.until + 60_000L)}")
+            return
+        }
+        val m = mode as? PlayMode.Live
+        if (m == null) {
+            showNotice("Dodge the adverts works on live channels")
+            return
+        }
+        val here = m.channel
+        val secs = seconds ?: adBreakSeconds(here)
+        val pool = zapList.ifEmpty { channelsFor(ALL) }
+        val to = previousChannel?.takeIf { it.id != here.id && isAllowed(it) }
+            ?: favourites.let { f -> val i = f.indexOf(here.id); (f.drop(i + 1) + f.take(maxOf(i, 0))).firstNotNullOfOrNull { id -> pool.firstOrNull { it.id == id } ?: allowedAll.firstOrNull { it.id == id } } }
+                ?.takeIf { it.id != here.id }
+            ?: zapNeighbours(here.id, 1).firstOrNull { it.id != here.id }
+        if (to == null) {
+            showNotice("There's no other channel to flick to")
+            return
+        }
+        val now = System.currentTimeMillis()
+        adDodge = AdDodge(here, to, now, now + secs * 1000L)
+        dodgeSwitching = true
+        try { startLive(to) } finally { dodgeSwitching = false }
+        scheduleDodge()
+    }
+
+    private fun scheduleDodge() {
+        adDodgeJob?.cancel()
+        val d = adDodge ?: return
+        adDodgeJob = viewModelScope.launch {
+            val warn = d.until - 10_000L - System.currentTimeMillis()
+            if (warn > 0) {
+                delay(warn)
+                showNotice("Back to ${d.back.name} in 10 seconds")
+            }
+            delay((d.until - System.currentTimeMillis()).coerceAtLeast(0L))
+            val now = adDodge ?: return@launch
+            // Added a minute: that's how long this channel's breaks really are.
+            if (now.extended) learnBreak(now.back, ((now.until - now.startedAt) / 1000).toInt())
+            endDodge()
+            dodgeSwitching = true
+            try { startLive(now.back) } finally { dodgeSwitching = false }
+        }
+    }
+
+    private fun learnBreak(channel: Channel, seconds: Int) {
+        store.adBreaksJson = com.titanejstudios.tuner.data.AdBreaks.learn(store.adBreaksJson, channel.id, seconds)
+    }
+
+    /** Back now (before the time's up): that's a break length to learn from. */
+    fun dodgeBackNow() {
+        val d = adDodge ?: return
+        startLive(d.back)
+    }
+
+    /** Stay on the channel you flicked to. */
+    fun stayAfterDodge() {
+        if (adDodge == null) return
+        endDodge()
+        showNotice("Staying here")
+    }
+
+    private fun endDodge() {
+        adDodgeJob?.cancel()
+        adDodgeJob = null
+        adDodge = null
+    }
+
+    /** You changed channel during a dodge: going back early teaches the break's length; anything else ends it. */
+    private fun noteDodgeSwitch(channel: Channel) {
+        val d = adDodge ?: return
+        if (dodgeSwitching) return
+        if (channel.id == d.back.id) {
+            val secs = ((System.currentTimeMillis() - d.startedAt) / 1000).toInt()
+            // A few seconds in is a change of mind, not the end of the break.
+            if (secs >= 45) learnBreak(d.back, secs)
+        }
+        endDodge()
+    }
+
     fun stopPlayback() {
+        endDodge()
         setListenOnly(false)
         stopPlexConversion()
         trackStats(flush = true)
@@ -4356,8 +4457,17 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     // ---------------- Sleep timer ----------------
 
     /** [minutes] > 0 sets a timer, 0 turns it off, -1 = at the end of what's on now. */
+    /** Sleep timer's last minute: how dark the screen is (0 = normal, up to 0.85). */
+    var sleepDim by mutableStateOf(0f); private set
+
+    private fun endSleepFade() {
+        sleepDim = 0f
+        playback.fade = 1f
+    }
+
     fun setSleepTimer(minutes: Int) {
         sleepJob?.cancel()
+        endSleepFade()
         val t = System.currentTimeMillis()
         sleepAt = when {
             minutes == 0 -> 0L
@@ -4375,10 +4485,23 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 delay(warnAt - System.currentTimeMillis())
                 showNotice("Sleep timer: stopping in 1 minute (set it again to keep watching)")
             }
-            delay((sleepAt - System.currentTimeMillis()).coerceAtLeast(0L))
+            // The last minute: the sound fades and the screen dims, rather than stopping dead.
+            try {
+                while (true) {
+                    val left = sleepAt - System.currentTimeMillis()
+                    if (left <= 0L) break
+                    val f = (left / 60_000f).coerceIn(0f, 1f)
+                    playback.fade = f
+                    sleepDim = (1f - f) * 0.85f
+                    delay(minOf(1_000L, left))
+                }
+            } finally {
+                if (sleepAt != 0L && System.currentTimeMillis() < sleepAt) endSleepFade()
+            }
             sleepAt = 0L
             if (mode is PlayMode.Vod) saveResume(syncHome = true)
             stopPlayback()
+            endSleepFade()
             goHome()
             showNotice("Sleep timer – stopped")
             // Lets Home Assistant turn the TV off too.

@@ -89,9 +89,16 @@ class PlaybackController(private val context: Context) {
             applyVolume()
         }
 
+    /** Sleep timer: 1 = normal, down to 0 as it fades out in the last minute. */
+    var fade = 1f
+        set(value) {
+            field = value.coerceIn(0f, 1f)
+            applyVolume()
+        }
+
     private fun applyVolume() {
         val p = player
-        p.volume = VolumeLevels.linear(volumeDb)
+        p.volume = VolumeLevels.linear(volumeDb) * fade
         boost.apply(p.audioSessionId, VolumeLevels.boostMb(volumeDb))
     }
 

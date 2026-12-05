@@ -475,6 +475,9 @@ fun PlayerScreen(vm: TunerViewModel) {
     ) {
         if (vm.listenOnly) ListeningCard(vm, Modifier.fillMaxSize())
         else VideoSurface(playback.player, Modifier.fillMaxSize(), resizeMode = vm.pictureMode, keepLastFrame = isLive)
+        // Sleep timer's last minute: the screen dims as the sound fades.
+        if (vm.sleepDim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = vm.sleepDim)))
+        vm.adDodge?.let { d -> DodgeBar(vm, d, Modifier.align(Alignment.TopCenter).padding(top = if (vm.isPhone) 76.dp else 28.dp)) }
 
         if (vm.isPhone && !vm.inPip) {
             gestureLabel?.let {
@@ -910,6 +913,16 @@ private fun OptionsMenu(
                 if (!vm.activeProfile.kids) {
                     add(MenuItem(if (vm.seriesLinkFor(channel, current) != null) "Cancel series link" else "🔁 Series link", current.title) { vm.toggleSeriesLink(channel, current) })
                 }
+            }
+            val dodge = vm.adDodge
+            if (dodge == null) {
+                val usual = vm.adBreakSeconds(channel)
+                add(MenuItem("⏱ Dodge the adverts", "flick away and back in ${com.titanejstudios.tuner.data.AdBreaks.text(usual)}") { vm.dodgeAdverts() })
+                listOf(2, 3, 4).forEach { m -> add(MenuItem("⏱ Dodge the adverts: $m min") { vm.dodgeAdverts(m * 60) }) }
+            } else {
+                add(MenuItem("⏱ +1 minute", "back to ${dodge.back.name} at ${hhmm(dodge.until + 60_000L)}") { vm.dodgeAdverts() })
+                add(MenuItem("⏱ Back to ${dodge.back.name} now") { vm.dodgeBackNow() })
+                add(MenuItem("⏱ Stay here") { vm.stayAfterDodge() })
             }
             add(MenuItem("● Record for an hour") { vm.recordNow(channel, 60) })
             add(MenuItem("Multi-view: 2 channels") { vm.startMultiView(2) })
@@ -1549,6 +1562,10 @@ private fun PhoneControls(
             Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             RoundButton(if (vm.listenOnly) "🖼" else "🎧", 44) { vm.toggleListenOnly() }
             Spacer(Modifier.width(10.dp))
+            if (isLive) {
+                RoundButton("⏱", 44) { vm.dodgeAdverts() }
+                Spacer(Modifier.width(10.dp))
+            }
             if (vm.mode !is PlayMode.RecordingPlay) {
                 RoundButton("📺", 44, onSend)
                 Spacer(Modifier.width(10.dp))
@@ -1677,6 +1694,39 @@ private fun ListeningCard(vm: TunerViewModel, modifier: Modifier) {
             Text(sub, color = TunerColors.TextSecondary, fontSize = 15.sp, maxLines = 1)
             Spacer(Modifier.height(10.dp))
             Text("Listening only · lock your phone and it keeps playing", color = TunerColors.TextSecondary, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+    }
+}
+
+/** Dodging the adverts: where you'll go back to, and when (phones can tap +1 min, back now or stay). */
+@Composable
+private fun DodgeBar(vm: TunerViewModel, d: TunerViewModel.AdDodge, modifier: Modifier) {
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(d) {
+        while (true) {
+            now = System.currentTimeMillis()
+            kotlinx.coroutines.delay(500)
+        }
+    }
+    val left = ((d.until - now) / 1000).toInt().coerceAtLeast(0)
+    Row(
+        modifier.clip(RoundedCornerShape(22.dp)).background(Color(0xDD0B1020)).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "⏱ Back to ${d.back.name} in ${com.titanejstudios.tuner.data.AdBreaks.text(left)}",
+            color = if (left <= 10) Color(0xFFFFC46B) else Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+        )
+        if (vm.isPhone) {
+            Spacer(Modifier.width(10.dp))
+            listOf("+1 min" to { vm.dodgeAdverts() }, "Back now" to { vm.dodgeBackNow() }, "Stay here" to { vm.stayAfterDodge() }).forEach { (label, act) ->
+                Text(
+                    label, color = TunerColors.Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).tvClickable({ act() }).padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        } else {
+            Text("  ·  hold OK for +1 min or stay", color = TunerColors.TextSecondary, fontSize = 13.sp)
         }
     }
 }

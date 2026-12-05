@@ -139,7 +139,7 @@ class ParsingTest {
 
     @Test
     fun profilePlexChoiceSurvivesSync() {
-        val p = com.titanejstudios.tuner.data.Profile("p1", "Hannah", plexReports = 0)
+        val p = com.titanejstudios.tuner.data.Profile("p1", "Sam", plexReports = 0)
         val back = com.titanejstudios.tuner.data.Store.profilesFromJson(com.titanejstudios.tuner.data.Store.profilesToJson(listOf(p)))
         assertEquals(0, back.single().plexReports)
         val old = com.titanejstudios.tuner.data.Store.profilesFromJson(org.json.JSONArray("[{\"id\":\"a\",\"name\":\"Mark\"}]"))

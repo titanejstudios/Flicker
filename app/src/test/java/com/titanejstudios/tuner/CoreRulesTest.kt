@@ -165,3 +165,21 @@ class MultiPresetsTest {
         assertTrue(mp.fromJson("not json").isEmpty())
     }
 }
+
+class AdBreaksTest {
+    private val ab = com.titanejstudios.tuner.data.AdBreaks
+
+    @Test
+    fun breaksAreLearnedPerChannel() {
+        assertEquals(180, ab.lengthFor("{}", "itv"))
+        var j = ab.learn("{}", "itv", 140)          // came back after 2:20
+        assertEquals(160, ab.lengthFor(j, "itv"))   // half-way to start with
+        j = ab.learn(j, "itv", 140)
+        assertTrue(ab.lengthFor(j, "itv") in 141..159)
+        assertEquals(180, ab.lengthFor(j, "c4"))    // other channels unchanged
+        j = ab.learn(j, "c4", 5000)                 // silly values are capped
+        assertTrue(ab.lengthFor(j, "c4") <= 420)
+        assertEquals("2:40", ab.text(160))
+        assertEquals("0:09", ab.text(9))
+    }
+}
