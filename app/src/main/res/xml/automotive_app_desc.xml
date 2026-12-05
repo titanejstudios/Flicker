@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Auto: Flicker plays the sound of your channels (see car/CarAudioService). -->
+<automotiveApp>
+    <uses name="media" />
+</automotiveApp>
