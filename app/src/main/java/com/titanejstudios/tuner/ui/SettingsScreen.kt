@@ -190,14 +190,6 @@ fun SettingsScreen(vm: TunerViewModel) {
             }
             item {
                 SettingRow(
-                    "Guide for hidden groups",
-                    subtitle = if (vm.guideForHidden) "Loaded – uses more memory" else "Not loaded: groups and languages you've hidden don't take any memory (show them again any time)",
-                    detail = if (vm.guideForHidden) "Loaded" else "Skipped",
-                    onClick = { vm.toggleGuideForHidden() },
-                )
-            }
-            item {
-                SettingRow(
                     "Update channels when Flicker starts",
                     subtitle = if (vm.refreshOnStart) "The channel list, if it's over a day old · the TV guide always updates once a day in the background"
                     else "Overnight only – the TV guide updates once a day in the background",
@@ -233,6 +225,8 @@ fun SettingsScreen(vm: TunerViewModel) {
                 )
             }
             item { SettingRow("Add a profile", subtitle = "Each profile has its own favourites; kids profiles can have limits", onClick = { vm.startAddProfile() }) }
+            item { SettingRow("Watch time", subtitle = "What each profile watched this week", onClick = { vm.openStats() }) }
+
             section("Start-up")
             item {
                 SettingRow(
@@ -252,39 +246,38 @@ fun SettingsScreen(vm: TunerViewModel) {
                 )
             }
 
+            item {
+                SettingRow(
+                    "🪶 Lite mode",
+                    // On a TV the row has one line, so just what it found; phones also get the explanation.
+                    subtitle = (if (!vm.liteOn) com.titanejstudios.tuner.data.Lite.adviceReason(com.titanejstudios.tuner.data.Lite.lowMemoryDevice, com.titanejstudios.tuner.data.Lite.reason, com.titanejstudios.tuner.data.Lite.freeAtStartMb, false, false)?.let { "Suggested: $it " } ?: "" else "") +
+                        com.titanejstudios.tuner.data.Lite.summary(vm.liteChoice) + if (vm.isPhone) "\nFor older sticks with little memory: fewer pictures held at once, the guide read a few hours at a time" else "",
+                    detail = run {
+                        when (vm.liteChoice) {
+                            "on" -> "On"
+                            "off" -> "Off"
+                            else -> if (com.titanejstudios.tuner.data.Lite.lowMemoryDevice) "Auto (on)" else "Auto (off)"
+                        }
+                    },
+                    onClick = { vm.cycleLite() },
+                )
+            }
+
             section("Devices & sync")
+            if (vm.isPhone) item {
+                SettingRow(
+                    "🚗 Android Auto",
+                    subtitle = "Listen to your favourites, recent channels and radio in the car (sound only – Android Auto doesn't allow video). " +
+                        "First time: in Android Auto's settings, tap Version 10 times, then ⋮ › Developer settings › tick Unknown sources",
+                    onClick = { vm.showNotice("In the car, Flicker is in Android Auto's app list. If it isn't: Android Auto settings › tap Version 10 times › ⋮ › Developer settings › Unknown sources") },
+                )
+            }
             if (vm.isPhone) item {
                 SettingRow(
                     "📺 TV remote",
                     subtitle = "Control a linked TV from this phone: buttons, and its channels with what's on",
                     detail = if (vm.link.linked) null else "Link first",
                     onClick = { vm.navigate(Screen.Remote) },
-                )
-            }
-
-            if (vm.isPhone) item {
-                SettingRow(
-                    "⬇ Downloads",
-                    subtitle = "Films and episodes saved on this phone to watch offline",
-                    detail = vm.downloads.size.takeIf { it > 0 }?.toString(),
-                    onClick = { vm.navigate(Screen.Downloads) },
-                )
-            }
-
-            item {
-                SettingRow(
-                    "▶ YouTube",
-                    subtitle = "Search YouTube and play it here; sign in for your subscriptions on Home",
-                    detail = if (vm.youtube.signedIn) (vm.youtube.email ?: "Signed in") else "Not signed in",
-                    onClick = { vm.navigate(Screen.YouTube) },
-                )
-            }
-            item {
-                SettingRow(
-                    "YouTube videos that won't play here",
-                    subtitle = "When YouTube refuses to play one inside Flicker (often with a VPN on): show why, or open it straight in the YouTube app",
-                    detail = if (vm.youTubeBlockedToApp) "Open in YouTube app" else "Show why",
-                    onClick = { vm.toggleYouTubeBlockedToApp() },
                 )
             }
 
@@ -310,6 +303,14 @@ fun SettingsScreen(vm: TunerViewModel) {
                         else -> "Linked"
                     },
                     onClick = { vm.navigate(Screen.Link) },
+                )
+            }
+            item {
+                SettingRow(
+                    "Keep TVs in sync",
+                    subtitle = vm.syncStatus ?: "Favourites, My list and where you got to, shared through your network drive",
+                    detail = if (vm.syncEnabled) "On" else if (vm.nasUrl == null) "Needs a network drive" else "Off",
+                    onClick = { vm.toggleSync() },
                 )
             }
 
@@ -379,19 +380,27 @@ fun SettingsScreen(vm: TunerViewModel) {
 
             item {
                 SettingRow(
-                    "Languages & countries",
-                    subtitle = "Hide everything that isn't in English – or pick countries one by one",
-                    detail = if (vm.hiddenLanguages.isEmpty()) "Everything" else "${vm.hiddenLanguages.size} hidden",
-                    onClick = { vm.navigate(Screen.Languages) },
-                )
-            }
-
-            item {
-                SettingRow(
                     "Home rows",
                     subtitle = "Show, hide and reorder Home's rows for this profile – and whether they change with the time of day",
                     detail = if (vm.homeRowsHidden.isEmpty()) "All shown" else "${vm.homeRowsHidden.size} hidden",
                     onClick = { vm.navigate(Screen.HomeRows) },
+                )
+            }
+
+            section("Screensaver")
+            item {
+                SettingRow(
+                    "Artwork screensaver",
+                    subtitle = "When nothing's playing: your Plex and programme pictures with the time. OK watches what's showing.",
+                    detail = if (vm.artSaverMinutes == 0) "Off" else "After ${vm.artSaverMinutes} min",
+                    onClick = { vm.cycleArtSaver() },
+                )
+            }
+            if (!vm.isPhone) item {
+                SettingRow(
+                    "Screensaver",
+                    subtitle = "Clock + what's on now on your favourites. Choose \"Flicker – what's on\" in the TV's screensaver settings (see README)",
+                    onClick = { vm.showNotice("Pick \"Flicker – what's on\" in the TV's screensaver / ambient settings") },
                 )
             }
 
@@ -407,14 +416,6 @@ fun SettingsScreen(vm: TunerViewModel) {
             }
 
             section("Playback")
-            item {
-                SettingRow(
-                    "Combine HD / SD copies of a channel",
-                    subtitle = "Shows BBC One once and plays the best quality – change version from the player menu",
-                    detail = if (vm.mergeVersions) "On" else "Off",
-                    onClick = { vm.toggleMergeVersions() },
-                )
-            }
             item {
                 SettingRow(
                     "Are you still watching?",
@@ -439,6 +440,7 @@ fun SettingsScreen(vm: TunerViewModel) {
                     onClick = { vm.toggleFastSwitch() },
                 )
             }
+            item { SettingRow("Sleep timer", subtitle = "Also in the player's menu (hold OK)", detail = vm.sleepLabel, onClick = { vm.setSleepTimer(if (vm.sleepAt == 0L) 60 else 0) }) }
 
             advanced()
             item {
@@ -484,7 +486,6 @@ fun SettingsScreen(vm: TunerViewModel) {
                     onClick = { vm.toggleSubtitleBox() },
                 )
             }
-            item { SettingRow("Sleep timer", subtitle = "Also in the player's menu (hold OK)", detail = vm.sleepLabel, onClick = { vm.setSleepTimer(if (vm.sleepAt == 0L) 60 else 0) }) }
 
             section("Look")
             item {
@@ -495,22 +496,6 @@ fun SettingsScreen(vm: TunerViewModel) {
                     subtitle = "Evening, Ocean, Cinema, Festive, High contrast and more – each profile has its own",
                     detail = theme.name + (accent?.let { " · $it" } ?: ""),
                     onClick = { vm.themePickerOpen = true },
-                )
-            }
-            item {
-                SettingRow(
-                    "🪶 Lite mode",
-                    // On a TV the row has one line, so just what it found; phones also get the explanation.
-                    subtitle = (if (!vm.liteOn) com.titanejstudios.tuner.data.Lite.adviceReason(com.titanejstudios.tuner.data.Lite.lowMemoryDevice, com.titanejstudios.tuner.data.Lite.reason, com.titanejstudios.tuner.data.Lite.freeAtStartMb, false, false)?.let { "Suggested: $it " } ?: "" else "") +
-                        com.titanejstudios.tuner.data.Lite.summary(vm.liteChoice) + if (vm.isPhone) "\nFor older sticks with little memory: fewer pictures held at once, the guide read a few hours at a time" else "",
-                    detail = run {
-                        when (vm.liteChoice) {
-                            "on" -> "On"
-                            "off" -> "Off"
-                            else -> if (com.titanejstudios.tuner.data.Lite.lowMemoryDevice) "Auto (on)" else "Auto (off)"
-                        }
-                    },
-                    onClick = { vm.cycleLite() },
                 )
             }
             if (!vm.isPhone) item {
@@ -527,14 +512,6 @@ fun SettingsScreen(vm: TunerViewModel) {
                     subtitle = "Home, Films & TV and Plex take on the colours of what's highlighted",
                     detail = if (vm.tintFromPicture) "On" else "Off",
                     onClick = { vm.toggleTintFromPicture() },
-                )
-            }
-            item {
-                SettingRow(
-                    "Artwork screensaver",
-                    subtitle = "When nothing's playing: your Plex and programme pictures with the time. OK watches what's showing.",
-                    detail = if (vm.artSaverMinutes == 0) "Off" else "After ${vm.artSaverMinutes} min",
-                    onClick = { vm.cycleArtSaver() },
                 )
             }
 
@@ -584,6 +561,15 @@ fun SettingsScreen(vm: TunerViewModel) {
                     onClick = { vm.toggleTrailerAutoplay() },
                 )
             }
+            if (vm.traktAvailable) item {
+                SettingRow(
+                    "Trakt",
+                    subtitle = vm.traktStatus ?: if (vm.traktUser != null) "Films and episodes you finish are logged; films you've seen there show as watched here. OK to unlink."
+                    else "Log what you watch on trakt.tv, and bring your watched films across",
+                    detail = vm.traktCode ?: vm.traktUser?.let { "Linked · $it" } ?: "Not linked",
+                    onClick = { if (vm.traktUser != null) vm.unlinkTrakt() else vm.linkTrakt() },
+                )
+            }
             advanced()
             item {
                 SettingRow(
@@ -594,32 +580,35 @@ fun SettingsScreen(vm: TunerViewModel) {
                 )
             }
 
-            section("Plex & scores")
-            if (vm.traktAvailable) item {
+            section("YouTube")
+            item {
                 SettingRow(
-                    "Trakt",
-                    subtitle = vm.traktStatus ?: if (vm.traktUser != null) "Films and episodes you finish are logged; films you've seen there show as watched here. OK to unlink."
-                    else "Log what you watch on trakt.tv, and bring your watched films across",
-                    detail = vm.traktCode ?: vm.traktUser?.let { "Linked · $it" } ?: "Not linked",
-                    onClick = { if (vm.traktUser != null) vm.unlinkTrakt() else vm.linkTrakt() },
+                    "▶ YouTube",
+                    subtitle = "Search YouTube and play it here; sign in for your subscriptions on Home",
+                    detail = if (vm.youtube.signedIn) (vm.youtube.email ?: "Signed in") else "Not signed in",
+                    onClick = { vm.navigate(Screen.YouTube) },
                 )
             }
             item {
                 SettingRow(
-                    "⚽ My teams",
-                    subtitle = "Your teams' fixtures and which channel shows each one; their games stand out in the guide",
-                    detail = vm.footballTeams.sorted().joinToString(", ").ifEmpty { "Pick" },
-                    onClick = { vm.navigate(Screen.Teams) },
+                    "YouTube videos that won't play here",
+                    subtitle = "When YouTube refuses to play one inside Flicker (often with a VPN on): show why, or open it straight in the YouTube app",
+                    detail = if (vm.youTubeBlockedToApp) "Open in YouTube app" else "Show why",
+                    onClick = { vm.toggleYouTubeBlockedToApp() },
                 )
             }
-            item {
+
+            section("Downloads")
+            if (vm.isPhone) item {
                 SettingRow(
-                    "Your teams' matches",
-                    subtitle = "Flicker finds your teams' matches in the guide and pops up 5 minutes before kick-off (sport recordings run 30 min over)",
-                    detail = vm.sportFollowLabel,
-                    onClick = { vm.cycleSportFollow() },
+                    "⬇ Downloads",
+                    subtitle = "Films and episodes saved on this phone to watch offline",
+                    detail = vm.downloads.size.takeIf { it > 0 }?.toString(),
+                    onClick = { vm.navigate(Screen.Downloads) },
                 )
             }
+
+            section("Plex, Emby & Jellyfin")
             item {
                 SettingRow(
                     "Plex",
@@ -665,6 +654,24 @@ fun SettingsScreen(vm: TunerViewModel) {
                 }
             }
 
+            section("Sport")
+            item {
+                SettingRow(
+                    "⚽ My teams",
+                    subtitle = "Your teams' fixtures and which channel shows each one; their games stand out in the guide",
+                    detail = vm.footballTeams.sorted().joinToString(", ").ifEmpty { "Pick" },
+                    onClick = { vm.navigate(Screen.Teams) },
+                )
+            }
+            item {
+                SettingRow(
+                    "Your teams' matches",
+                    subtitle = "Flicker finds your teams' matches in the guide and pops up 5 minutes before kick-off (sport recordings run 30 min over)",
+                    detail = vm.sportFollowLabel,
+                    onClick = { vm.cycleSportFollow() },
+                )
+            }
+
             section("Google TV")
             item {
                 SettingRow(
@@ -679,13 +686,6 @@ fun SettingsScreen(vm: TunerViewModel) {
                     "Voice",
                     subtitle = "Say \"Hey Google, play BBC One on Flicker\" – or use tuner://play links from Home Assistant",
                     onClick = { vm.showNotice("Try: \"Hey Google, play Sky Sports Main Event on Flicker\"") },
-                )
-            }
-            if (!vm.isPhone) item {
-                SettingRow(
-                    "Screensaver",
-                    subtitle = "Clock + what's on now on your favourites. Choose \"Flicker – what's on\" in the TV's screensaver settings (see README)",
-                    onClick = { vm.showNotice("Pick \"Flicker – what's on\" in the TV's screensaver / ambient settings") },
                 )
             }
 
@@ -776,6 +776,30 @@ fun SettingsScreen(vm: TunerViewModel) {
                     onClick = { vm.toggleSyncLayout() },
                 )
             }
+            item {
+                SettingRow(
+                    "Combine HD / SD copies of a channel",
+                    subtitle = "Shows BBC One once and plays the best quality – change version from the player menu",
+                    detail = if (vm.mergeVersions) "On" else "Off",
+                    onClick = { vm.toggleMergeVersions() },
+                )
+            }
+            item {
+                SettingRow(
+                    "Languages & countries",
+                    subtitle = "Hide everything that isn't in English – or pick countries one by one",
+                    detail = if (vm.hiddenLanguages.isEmpty()) "Everything" else "${vm.hiddenLanguages.size} hidden",
+                    onClick = { vm.navigate(Screen.Languages) },
+                )
+            }
+            item {
+                SettingRow(
+                    "Guide for hidden groups",
+                    subtitle = if (vm.guideForHidden) "Loaded – uses more memory" else "Not loaded: groups and languages you've hidden don't take any memory (show them again any time)",
+                    detail = if (vm.guideForHidden) "Loaded" else "Skipped",
+                    onClick = { vm.toggleGuideForHidden() },
+                )
+            }
 
             section("Parental controls")
             item {
@@ -842,8 +866,7 @@ fun SettingsScreen(vm: TunerViewModel) {
                 )
             }
 
-            section("This TV")
-            item { SettingRow("Watch time", subtitle = "What each profile watched this week", onClick = { vm.openStats() }) }
+            section("Copy settings")
             item { SettingRow(if (vm.isPhone) "Copy to another device" else "Copy to another TV", subtitle = if (vm.isPhone) "Send playlists, favourites and settings to a TV or phone on the same Wi-Fi" else "Send playlists, favourites and settings to a TV on the same Wi-Fi", onClick = { vm.startShareSend() }) }
             item { SettingRow(if (vm.isPhone) "Copy from another device" else "Copy from another TV", subtitle = if (vm.isPhone) "Get everything from a TV or phone running Flicker" else "Get everything from another TV running Flicker", onClick = { vm.startShareReceive() }) }
 
@@ -925,14 +948,6 @@ fun SettingsScreen(vm: TunerViewModel) {
             }
 
             section("Backup")
-            item {
-                SettingRow(
-                    "Keep TVs in sync",
-                    subtitle = vm.syncStatus ?: "Favourites, My list and where you got to, shared through your network drive",
-                    detail = if (vm.syncEnabled) "On" else if (vm.nasUrl == null) "Needs a network drive" else "Off",
-                    onClick = { vm.toggleSync() },
-                )
-            }
             item {
                 SettingRow(
                     "Nightly backup to the network drive",

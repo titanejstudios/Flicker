@@ -16,15 +16,17 @@ object SettingsGroups {
     val all = listOf(
         // The ones people change most, in one place (they also stay in their own groups).
         Group("quick", "⭐  Quick settings", setOf(QUICK)),
-        Group("channels", "📺  Channels & guide", setOf("Playlists", "Channel health", "Channels")),
+        Group("channels", "📺  Channels & guide", setOf("Playlists", "Channels", "Channel health")),
         Group("watching", "▶  Watching", setOf("Playback", "Skipping & previews", "Sound & subtitles", "Languages")),
-        Group("look", "🎨  Look & Home", setOf("Look", "Easier to see and hear", "Home & recommendations")),
+        Group("look", "🎨  Look & Home", setOf("Look", "Easier to see and hear", "Home & recommendations", "Screensaver")),
+        Group("films", "🎬  Films, series & YouTube", setOf("Films & series", "YouTube", "Downloads")),
+        Group("servers", "🍿  Plex, Emby & Jellyfin", setOf("Plex, Emby & Jellyfin")),
+        Group("sport", "⚽  Sport", setOf("Sport")),
         Group("profiles", "👤  Profiles & parental controls", setOf("Profiles", "Parental controls")),
-        Group("films", "🎬  Films, series & Plex", setOf("Films & series", "Plex & scores")),
         Group("recordings", "⏺  Recordings & reminders", setOf("Recordings", "Reminders")),
-        Group("startup", "🚀  Start-up", setOf("Start-up", "When the TV turns on", "Your usual channel")),
-        Group("connected", "🔗  Devices, apps & sync", setOf("Devices & sync", "This TV", "Google TV", "Phone remote", "Apps", "VPN", "Home Assistant")),
-        Group("help", "❓  Updates, help & backup", setOf("Updates", "Help", "Backup", "About")),
+        Group("startup", "🚀  Start-up & this device", setOf("Start-up", "When the TV turns on", "Your usual channel")),
+        Group("connected", "🔗  Devices & sync", setOf("Devices & sync", "Copy settings", "Google TV", "Phone remote", "Apps", "VPN", "Home Assistant")),
+        Group("help", "❓  Help, updates & backup", setOf("Updates", "Help", "Backup", "About")),
     )
 
     const val QUICK = "Quick settings"
