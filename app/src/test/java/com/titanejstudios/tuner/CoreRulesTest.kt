@@ -147,3 +147,21 @@ class SpoilerTest {
         assertFalse(hidden.desc!!.contains("Isak"))
     }
 }
+
+class MultiPresetsTest {
+    private val mp = com.titanejstudios.tuner.data.MultiPresets
+
+    @Test
+    fun setsSaveReplaceAndSurviveJson() {
+        var list = mp.save(emptyList(), mp.Preset("Saturday football", listOf("a", "b", "c")))
+        list = mp.save(list, mp.Preset("News", listOf("d", "e")))
+        list = mp.save(list, mp.Preset("saturday FOOTBALL", listOf("x", "y", "z", "w", "v")))
+        assertEquals(listOf("saturday FOOTBALL", "News"), list.map { it.name })   // same name replaces, newest first
+        assertEquals(4, list[0].channelIds.size.coerceAtMost(4))
+        val back = mp.fromJson(mp.toJson(list))
+        assertEquals(listOf("x", "y", "z", "w"), back[0].channelIds)            // at most four pictures
+        assertEquals(4, mp.tiles(back[0]))
+        assertEquals(2, mp.tiles(back[1]))
+        assertTrue(mp.fromJson("not json").isEmpty())
+    }
+}
