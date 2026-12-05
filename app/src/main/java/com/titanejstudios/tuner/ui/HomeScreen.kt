@@ -718,6 +718,10 @@ fun HomeScreen(vm: TunerViewModel) {
                 SafeModeBanner(vm)
                 Spacer(Modifier.height(8.dp))
             }
+            if (vm.sourceProblems.isNotEmpty()) {
+                PlaylistProblems(vm)
+                Spacer(Modifier.height(8.dp))
+            }
 
             // The big area: what's highlighted, plus the live picture if something's playing.
             Box(Modifier.fillMaxWidth().height(heroHeight)) {
@@ -959,6 +963,7 @@ private fun PhoneHomeBody(
             }
         }
         if (vm.safeMode && !vm.safeModeBannerHidden) item(key = "safe") { Box(Modifier.padding(horizontal = 12.dp)) { SafeModeBanner(vm) } }
+        if (vm.sourceProblems.isNotEmpty()) item(key = "playlist-problems") { Box(Modifier.padding(horizontal = 12.dp)) { PlaylistProblems(vm) } }
         // The featured item: the first tile of the first row, big.
         val hero = featured?.hero ?: h
         if (hero != null) item(key = "hero") {
@@ -1321,6 +1326,41 @@ private fun WatchRail(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),
                 )
+            }
+        }
+    }
+}
+
+/** A playlist that couldn't load at all: why, and a way to fix the details. */
+@Composable
+private fun PlaylistProblems(vm: TunerViewModel) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((id, why) in vm.sourceProblems) {
+            val src = vm.sources.firstOrNull { it.id == id } ?: continue
+            val box = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF6A1F1F)).padding(horizontal = 18.dp, vertical = 12.dp)
+            val words: @Composable (Modifier) -> Unit = { m ->
+                Column(m) {
+                    Text("Couldn't load ${src.name}", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text(why, color = Color(0xFFFFD0D0), fontSize = 15.sp)
+                }
+            }
+            val buttons: @Composable () -> Unit = {
+                PillButton("Edit playlist", { vm.startEditSource(src) }, compact = true)
+                Spacer(Modifier.width(8.dp))
+                PillButton("Try again", { vm.dismissSourceProblem(id); vm.refresh(listOf(src)) }, compact = true)
+            }
+            if (vm.isPhone) {
+                Column(box) {
+                    words(Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) { buttons() }
+                }
+            } else {
+                Row(box, verticalAlignment = Alignment.CenterVertically) {
+                    words(Modifier.weight(1f))
+                    Spacer(Modifier.width(12.dp))
+                    buttons()
+                }
             }
         }
     }

@@ -2086,6 +2086,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                         stuck.cancel()
                     }
                     AppLog.info("Channels updated: ${list.size} from ${s.name} in ${(System.currentTimeMillis() - started) / 1000}s")
+                    if (s.id in sourceProblems) sourceProblems = sourceProblems - s.id
                     // Show the channels straight away; the guide fills in when it's ready.
                     loadActive()
                     if (guide) {
@@ -2097,8 +2098,16 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     // The provider stopped answering (or barely), or sent nonsense: keep the channels you had.
-                    AppLog.warn("Couldn't update ${s.name} – kept the channels from last time", e)
-                    problems += "${s.name} isn't responding properly (${e.message ?: e.javaClass.simpleName}) – kept your channels from last time"
+                    val hadChannels = withContext(Dispatchers.IO) { db.hasChannels(s.id) }
+                    val why = com.titanejstudios.tuner.data.SourceCheck.reason(e, s is Source.Xtream)
+                    if (hadChannels) {
+                        AppLog.warn("Couldn't update ${s.name} – kept the channels from last time", e)
+                        problems += "${s.name}: $why – kept your channels from last time"
+                    } else {
+                        // Nothing to keep (a new playlist, or details changed): say so on Home, with a way to fix it.
+                        AppLog.warn("Couldn't load ${s.name}: $why", e)
+                        sourceProblems = sourceProblems + (s.id to why)
+                    }
                     if (com.titanejstudios.tuner.data.Http.isOffline(e)) guideOffline()
                     // The guide is a separate download that often still works: update it for the channels you have.
                     else if (guide) {
@@ -5719,6 +5728,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         navigate(Screen.SourceEdit)
     }
 
+    /** Playlists that couldn't load at all (no channels from before): id → why. Shown on Home. */
+    var sourceProblems by mutableStateOf<Map<String, String>>(emptyMap()); private set
+
+    fun dismissSourceProblem(id: String) {
+        sourceProblems = sourceProblems - id
+    }
+
     fun startEditSource(s: Source) {
         editingSource = s
         navigate(Screen.SourceEdit)
@@ -5746,6 +5762,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     fun deleteSource(s: Source) {
+        sourceProblems = sourceProblems - s.id
         sources = sources.filter { it.id != s.id }
         store.sources = sources
         store.deleteCaches(s.id)

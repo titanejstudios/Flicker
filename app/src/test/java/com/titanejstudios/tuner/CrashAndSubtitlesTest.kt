@@ -174,4 +174,19 @@ class CrashAndSubtitlesTest {
         // Paused for a minute: not counted.
         assertFalse(st.isStick(60_000, 40))
     }
+
+    @Test
+    fun playlistCheckSaysWhatsWrong() {
+        val c = com.titanejstudios.tuner.data.SourceCheck
+        assertEquals("Wrong username or password", c.xtreamProblem(org.json.JSONObject("""{"user_info":{"auth":0}}""")))
+        assertEquals(null, c.xtreamProblem(org.json.JSONObject("""{"user_info":{"auth":1,"status":"Active","exp_date":"9999999999"}}""")))
+        assertTrue(c.xtreamProblem(org.json.JSONObject("""{"user_info":{"auth":1,"status":"Expired"}}"""))!!.contains("expired"))
+        assertTrue(c.xtreamProblem(org.json.JSONObject("""{"something":"else"}"""))!!.contains("not like an IPTV login"))
+        assertEquals(null, c.m3uProblem("#EXTM3U\n#EXTINF:-1,BBC One\nhttp://x/1.ts"))
+        assertTrue(c.m3uProblem("<!DOCTYPE html><html>")!!.contains("web page"))
+        assertTrue(c.m3uProblem("")!!.contains("sent nothing"))
+        assertEquals("Can't find that server – check the address", c.reason(java.net.UnknownHostException("nope"), true))
+        assertEquals("Wrong username or password", c.reason(java.io.IOException("HTTP 401 from x.com"), true))
+        assertEquals("Wrong username or password", c.reason(java.io.IOException("Login failed – check the server, username and password"), true))
+    }
 }
