@@ -46,10 +46,21 @@ val Themes = listOf(
     Theme("Cinema", 0xFF140C0C, 0xFF060404, 0xFF241717, 0xFF332121, 0xFFE5173F, 0xFFD6C2C2),
     Theme("Festive", 0xFF0E2A1B, 0xFF06150D, 0xFF173D29, 0xFF22533A, 0xFFE8414F, 0xFFC9DCCF),
     Theme("High contrast", 0xFF000000, 0xFF000000, 0xFF161616, 0xFF2A2A2A, 0xFF2E9BFF, 0xFFEDEDED),
+    Theme("Magpie", 0xFF0C0C0C, 0xFF000000, 0xFF1C1C1C, 0xFF2C2C2C, 0xFFA9B4C2, 0xFFBDBDBD),
+    Theme("Aurora", 0xFF061A2E, 0xFF020C17, 0xFF0C2840, 0xFF133756, 0xFF3BE8A0, 0xFFA8CFC9),
+    Theme("Neon", 0xFF1A0B2E, 0xFF0B0418, 0xFF2A1248, 0xFF3A1B61, 0xFFFF3EA5, 0xFFD3B6E8),
+    Theme("Royal", 0xFF0A1440, 0xFF040A22, 0xFF142257, 0xFF1D2F70, 0xFFE3B341, 0xFFBEC6E6),
+    Theme("Ember", 0xFF1A1614, 0xFF0B0908, 0xFF29221E, 0xFF372D27, 0xFFFF9F1C, 0xFFD9C8B8),
+    Theme("Arctic", 0xFF1A2633, 0xFF0D141C, 0xFF243445, 0xFF2F4357, 0xFF7FD4FF, 0xFFC4D3E0),
+    Theme("Coffee", 0xFF221710, 0xFF110B07, 0xFF33241A, 0xFF453224, 0xFFD9A066, 0xFFDCC8B4),
+    Theme("Rose", 0xFF2A1A24, 0xFF140C11, 0xFF3B2533, 0xFF4E3143, 0xFFE8A0A0, 0xFFE3C9D2),
 )
 
 /** The theme in use (Settings › This PC); every screen redraws when it changes. */
 var currentTheme by androidx.compose.runtime.mutableStateOf(Themes[0])
+
+/** A soft glow of the theme's colour behind the top of the window. */
+var themeGlow by androidx.compose.runtime.mutableStateOf(false)
 
 /** Text and everything else a bit bigger, for watching from further away (1 = normal). */
 var uiScale by androidx.compose.runtime.mutableStateOf(1f)
