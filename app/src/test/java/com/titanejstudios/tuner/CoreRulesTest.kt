@@ -199,7 +199,7 @@ class ChoresTest {
         val done = setOf("🛏 Make your bed\t15", "📚 Homework\t30")
         assertEquals(45, ch.earned(done))
         assertTrue("📚 Homework" in ch.doneNames(done))
-        assertEquals("A b\t20", ch.Chore("A\tb", 20).encode())
+        assertEquals("A b\t20", com.titanejstudios.tuner.data.Chores.Chore("A\tb", 20).encode())
     }
 
     @Test
