@@ -666,7 +666,7 @@ fun SettingsScreen(vm: TunerViewModel) {
             item {
                 SettingRow(
                     "Your teams' matches",
-                    subtitle = "Flicker finds your teams' matches in the guide and pops up 5 minutes before kick-off (sport recordings run 30 min over)",
+                    subtitle = "Record: Flicker finds your teams' matches in the guide and records them (30 min over for extra time). It never sets reminders by itself",
                     detail = vm.sportFollowLabel,
                     onClick = { vm.cycleSportFollow() },
                 )

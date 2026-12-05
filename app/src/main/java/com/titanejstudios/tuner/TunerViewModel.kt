@@ -1811,6 +1811,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         volumeLevels = store.volumeLevels
         qualityModes = store.qualityModes
         sportFollowMode = store.sportFollowMode
+        retireAutoReminders()
         tmdbKey = store.tmdbKey
         openSubtitlesKey = store.openSubtitlesKey
         introEnds = store.introEnds
@@ -3503,6 +3504,32 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         store.reminders = reminders
     }
 
+    /**
+     * Once (6.15.1): reminders Flicker set by itself for your teams' matches are removed and
+     * "Remind me" becomes Off – reminders are only ever ones you set yourself now.
+     */
+    private fun retireAutoReminders() {
+        if (store.autoRemindersRetired) return
+        store.autoRemindersRetired = true
+        if (sportFollowMode == "remind") {
+            sportFollowMode = "off"
+            store.sportFollowMode = "off"
+        }
+        val done = store.sportAutoDone.toHashSet()
+        val teams = football.teams
+        if (done.isEmpty()) return
+        val auto = reminders.filter { r ->
+            val p = Programme(r.start, r.stop, r.title, null)
+            SportFollow.keyFor(p) in done ||
+                teams.filter { SportFollow.mentions(r.title, it) }.let { mine -> mine.isNotEmpty() && SportFollow.dayKey(mine, r.start) in done }
+        }
+        if (auto.isEmpty()) return
+        auto.forEach { ReminderAlarms.cancel(app, it) }
+        reminders = reminders - auto.toSet()
+        store.reminders = reminders
+        AppLog.info("Removed ${auto.size} reminders set automatically for your teams")
+    }
+
     private fun checkReminders() {
         if (dueReminder != null) return
         val t = System.currentTimeMillis()
@@ -3513,7 +3540,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             val lead = if (teams.any { SportFollow.mentions(r.title, it) }) 5 * 60_000L else 60_000L
             t >= r.start - lead
         }
-        val remaining = if (due != null) live - due else live
+        // The same programme on another channel (or listed twice) doesn't pop up a second time.
+        val remaining = if (due != null) live.filterNot { it == due || (it.title.equals(due.title, true) && kotlin.math.abs(it.start - due.start) < 30 * 60_000L) } else live
         if (remaining.size != reminders.size) {
             reminders = remaining
             store.reminders = remaining
@@ -6212,15 +6240,11 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     // ---------------- Followed teams in the guide (5.4) ----------------
 
     fun cycleSportFollow() {
-        sportFollowMode = when (sportFollowMode) {
-            "off" -> "remind"
-            "remind" -> "record"
-            else -> "off"
-        }
+        // Reminders are only ever ones you set yourself: this just turns recording your teams' matches on or off.
+        sportFollowMode = if (sportFollowMode == "record") "off" else "record"
         store.sportFollowMode = sportFollowMode
         showNotice(
             when (sportFollowMode) {
-                "remind" -> "Followed teams: a reminder for each match"
                 "record" -> "Followed teams: every match is recorded"
                 else -> "Followed teams: nothing set automatically"
             }
@@ -6230,7 +6254,6 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     val sportFollowLabel: String
         get() = when (sportFollowMode) {
-            "remind" -> "Remind me"
             "record" -> "Record"
             else -> "Off"
         }
@@ -6250,11 +6273,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             val added = ArrayList<String>()
             for (m in found) {
                 if (m.key in done || SportFollow.keyFor(m.programme) in done) continue   // (older versions kept one key per listing)
-                if (modeNow == "record") {
-                    if (recordingFor(m.channel, m.programme) == null) recordProgramme(m.channel, m.programme)
-                } else if (!hasReminder(m.channel, m.programme)) {
-                    toggleReminder(m.channel, m.programme)
-                }
+                // Only recordings now: reminders are only ever ones you set yourself.
+                if (modeNow != "record") return@launch
+                if (recordingFor(m.channel, m.programme) == null) recordProgramme(m.channel, m.programme)
                 done += m.key
                 added += m.key
             }
@@ -7732,12 +7753,12 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
         teamFixtures = result
         teamCatchup = pastGames
-        // "Newcastle v Arsenal today at 17:30 on Sky Sports Main Event" – once per match.
+        // "Newcastle v Arsenal today at 17:30 on Sky Sports Main Event" – once per team per day.
+        // (Not a reminder: it shows whether "Your teams' matches" is Off or Record.)
         val today = result.firstOrNull { it.channel != null && it.match.kickoff in t..(t + 14 * 3_600_000L) }
-        // Once per team per day (the guide's listings used to count as new matches each time).
         val todayKey = today?.let { com.titanejstudios.tuner.data.SportFollow.dayKey(listOf(it.match.team), it.match.kickoff) }
-        if (today != null && sportFollowMode != "off" && todayKey !in store.teamAnnounced && today.match.id !in store.teamAnnounced) {
-            store.teamAnnounced = (store.teamAnnounced + todayKey!!).toList().takeLast(50).toSet()
+        if (today != null && todayKey != null && todayKey !in store.teamAnnounced && today.match.id !in store.teamAnnounced) {
+            store.teamAnnounced = (store.teamAnnounced + todayKey).toList().takeLast(50).toSet()
             showNotice("⚽ ${today.title} today at ${hhmm(today.match.kickoff)} on ${today.channel?.name}")
         }
     }
