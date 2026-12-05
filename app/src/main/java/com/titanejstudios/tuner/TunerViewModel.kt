@@ -1812,6 +1812,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         qualityModes = store.qualityModes
         sportFollowMode = store.sportFollowMode
         retireAutoReminders()
+        TunerColors.glow = store.themeGlow
         tmdbKey = store.tmdbKey
         openSubtitlesKey = store.openSubtitlesKey
         introEnds = store.introEnds
@@ -4563,6 +4564,11 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             subtitleScale < 1.6f -> "Extra large"
             else -> "Huge"
         }
+
+    fun toggleThemeGlow() {
+        TunerColors.glow = !TunerColors.glow
+        store.themeGlow = TunerColors.glow
+    }
 
     fun toggleSubtitleBox() {
         subtitleBox = !subtitleBox

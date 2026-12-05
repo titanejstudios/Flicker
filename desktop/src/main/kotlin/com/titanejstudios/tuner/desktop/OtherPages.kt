@@ -448,6 +448,13 @@ fun SettingsPage(app: AppState) {
                         app.config.save()
                     }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    Pill(if (themeGlow) "✨ Glow: on" else "✨ Glow: off", selected = themeGlow) {
+                        themeGlow = !themeGlow
+                        app.config.themeGlow = themeGlow
+                        app.config.save()
+                    }
+                }
             }
         }
 

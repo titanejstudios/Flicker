@@ -887,12 +887,15 @@ class Store(context: Context) {
     var qualityModes: Map<String, String>
         get() = stringMap("quality_modes")
         set(value) = setStringMap("quality_modes", value)
-    /** Followed teams' matches: "off", "remind" or "record". */
     /** 6.15.1: automatic team reminders were removed once. */
     var autoRemindersRetired: Boolean
         get() = prefs.getBoolean("auto_reminders_retired", false)
         set(value) = prefs.edit().putBoolean("auto_reminders_retired", value).apply()
+    var themeGlow: Boolean
+        get() = prefs.getBoolean("theme_glow", false)
+        set(value) = prefs.edit().putBoolean("theme_glow", value).apply()
 
+    /** Followed teams' matches: "off" or "record" (older versions also had "remind"). */
     var sportFollowMode: String
         get() = prefs.getString("sport_follow_mode", "remind") ?: "remind"
         set(value) = prefs.edit().putString("sport_follow_mode", value).apply()

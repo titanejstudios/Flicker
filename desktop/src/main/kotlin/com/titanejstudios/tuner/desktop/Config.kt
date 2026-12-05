@@ -119,6 +119,7 @@ class Config {
     /** Evens out loud and quiet channels. */
     var normalise = false
     var theme = "Evening"
+    var themeGlow: Boolean get() = more.optBoolean("themeGlow"); set(v) { more.put("themeGlow", v) }
     var textScale = 1f
     /** Windows notifications for reminders and finished recordings. */
     var notifications = true

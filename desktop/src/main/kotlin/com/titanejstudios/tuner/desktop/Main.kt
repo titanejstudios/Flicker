@@ -126,6 +126,7 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
     }
     remember {
         currentTheme = Themes.firstOrNull { it.name == config.theme } ?: Themes[0]
+        themeGlow = config.themeGlow
         uiScale = config.textScale
         PcSpeed.init(config)
         if (PcLite.on(config.lite)) ImageCache.limit = 120
@@ -369,7 +370,11 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
 
 @Composable
 private fun Shell(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Unit) {
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink, InkBottom))).dropFiles(app).noticeActivity(app)) {
+    Box(
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink, InkBottom)))
+            .then(if (themeGlow) Modifier.background(Brush.radialGradient(listOf(Sky.copy(alpha = 0.20f), Sky.copy(alpha = 0.06f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(900f, 0f), radius = 1300f)) else Modifier)
+            .dropFiles(app).noticeActivity(app)
+    ) {
         Row(Modifier.fillMaxSize()) {
             if (!fullScreen) NavRail(app)
             Box(Modifier.weight(1f).fillMaxHeight()) {

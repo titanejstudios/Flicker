@@ -61,6 +61,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
@@ -119,6 +120,8 @@ object TunerColors {
     var Accent by mutableStateOf(Color(0xFF4D9BFF)); private set
     var AccentSoft by mutableStateOf(Color(0xFF1F3F8A)); private set
     var TextSecondary by mutableStateOf(Color(0xFFAAB6DA)); private set
+    /** A soft glow of the highlight colour behind the top of every screen (Settings › Look). */
+    var glow by mutableStateOf(false)
 
     /** A whole look: background, panels, highlight and the quieter text colour (the same as the PC app's). */
     class Theme(val key: String, val name: String, val bg: Long, val bgBottom: Long, val panel: Long, val panelLight: Long, val accent: Long, val soft: Long)
@@ -135,6 +138,14 @@ object TunerColors {
         Theme("cinema", "Cinema", 0xFF140C0C, 0xFF060404, 0xFF241717, 0xFF332121, 0xFFE5173F, 0xFFD6C2C2),
         Theme("festive", "Festive", 0xFF0E2A1B, 0xFF06150D, 0xFF173D29, 0xFF22533A, 0xFFE8414F, 0xFFC9DCCF),
         Theme("contrast", "High contrast", 0xFF000000, 0xFF000000, 0xFF161616, 0xFF2A2A2A, 0xFF2E9BFF, 0xFFEDEDED),
+        Theme("magpie", "Magpie", 0xFF0C0C0C, 0xFF000000, 0xFF1C1C1C, 0xFF2C2C2C, 0xFFA9B4C2, 0xFFBDBDBD),
+        Theme("aurora", "Aurora", 0xFF061A2E, 0xFF020C17, 0xFF0C2840, 0xFF133756, 0xFF3BE8A0, 0xFFA8CFC9),
+        Theme("neon", "Neon", 0xFF1A0B2E, 0xFF0B0418, 0xFF2A1248, 0xFF3A1B61, 0xFFFF3EA5, 0xFFD3B6E8),
+        Theme("royal", "Royal", 0xFF0A1440, 0xFF040A22, 0xFF142257, 0xFF1D2F70, 0xFFE3B341, 0xFFBEC6E6),
+        Theme("ember", "Ember", 0xFF1A1614, 0xFF0B0908, 0xFF29221E, 0xFF372D27, 0xFFFF9F1C, 0xFFD9C8B8),
+        Theme("arctic", "Arctic", 0xFF1A2633, 0xFF0D141C, 0xFF243445, 0xFF2F4357, 0xFF7FD4FF, 0xFFC4D3E0),
+        Theme("coffee", "Coffee", 0xFF221710, 0xFF110B07, 0xFF33241A, 0xFF453224, 0xFFD9A066, 0xFFDCC8B4),
+        Theme("rose", "Rose", 0xFF2A1A24, 0xFF140C11, 0xFF3B2533, 0xFF4E3143, 0xFFE8A0A0, 0xFFE3C9D2),
     )
 
     /** A highlight colour of your own on top of the theme ("" = the theme's own). */
@@ -189,6 +200,19 @@ object TunerColors {
 /** The navy gradient used behind every screen. */
 fun Modifier.skyBackground(): Modifier = this.background(
     Brush.verticalGradient(listOf(TunerColors.Background, TunerColors.BackgroundBottom))
+).then(
+    if (!TunerColors.glow) Modifier else {
+        val c = TunerColors.Accent
+        Modifier.drawBehind {
+            drawRect(
+                Brush.radialGradient(
+                    listOf(c.copy(alpha = 0.20f), c.copy(alpha = 0.06f), Color.Transparent),
+                    center = androidx.compose.ui.geometry.Offset(size.width * 0.5f, 0f),
+                    radius = size.width * 0.65f,
+                )
+            )
+        }
+    }
 )
 
 /**

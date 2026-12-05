@@ -493,9 +493,17 @@ fun SettingsScreen(vm: TunerViewModel) {
                 val accent = TunerColors.accents.firstOrNull { it.first == vm.themeAccent && it.first.isNotEmpty() }?.second
                 SettingRow(
                     "🎨 Colour theme",
-                    subtitle = "Evening, Ocean, Cinema, Festive, High contrast and more – each profile has its own",
+                    subtitle = "Evening, Magpie, Aurora, Neon, Royal, Cinema, High contrast and more – each profile has its own",
                     detail = theme.name + (accent?.let { " · $it" } ?: ""),
                     onClick = { vm.themePickerOpen = true },
+                )
+            }
+            item {
+                SettingRow(
+                    "✨ Glow",
+                    subtitle = "A soft glow of the theme's colour behind the top of the screen",
+                    detail = if (TunerColors.glow) "On" else "Off",
+                    onClick = { vm.toggleThemeGlow() },
                 )
             }
             if (!vm.isPhone) item {
