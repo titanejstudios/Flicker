@@ -97,6 +97,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -136,6 +137,16 @@ internal fun TunerViewModel.updateSearch(query: String) {
                     runCatching { Plex(store.plexClientId).search(plexFeature.servers, q) }.getOrDefault(emptyList())
                 }
                 searchPlex = if (activeProfile.kids) found.filter { plexFeature.isKidsEntry(it) } else found.take(40)
+            }
+        }
+        // Your IPTV films and series: loaded from what's saved on the device if Films & TV hasn't
+        // been opened yet (search used to find only Plex then). The results update when they're in.
+        if (hasVod && (movies == null || series == null)) {
+            if (movies == null) loadMovies()
+            if (series == null) loadSeries()
+            viewModelScope.launch {
+                val loaded = withTimeoutOrNull(60_000) { snapshotFlow { movies != null && series != null }.first { it } }
+                if (loaded == true && searchQuery.trim() == q) updateSearch(searchQuery)
             }
         }
         val filmPool = if (hasVod) movies.orEmpty() else emptyList()

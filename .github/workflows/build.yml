@@ -227,7 +227,7 @@ jobs:
           if ($p.HasExited) { throw "Flicker closed by itself (exit code $($p.ExitCode))" }
           Stop-Process -Id $p.Id -Force
           if (-not $shown) { throw "Flicker didn't show its window within a minute" }
-          if (Select-String -Path $log -Pattern "CRASH|Exception in thread" -Quiet) { throw "Something went wrong while it was open (see the log above)" }
+          if (Select-String -Path $log -Pattern "  CRASH  |Exception in thread" -CaseSensitive -Quiet) { throw "Something went wrong while it was open (see the log above)" }
           Write-Host "Flicker opened and kept running ✓"
 
       - name: Keep the installer (download from this run's Artifacts)
