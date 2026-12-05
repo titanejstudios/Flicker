@@ -113,7 +113,7 @@ class ParsingTest {
     @Test
     fun newHomeRowsSlotInAfterTheirNeighbour() {
         val order = com.titanejstudios.tuner.ui.orderedHomeRows(listOf("Continue", "Sport", "Favourites"))
-        assertEquals(com.titanejstudios.tuner.ui.HomeRow.YouTubeLive, order[order.indexOf(com.titanejstudios.tuner.ui.HomeRow.Sport) + 1])
+        assertEquals(com.titanejstudios.tuner.ui.HomeRow.MultiSets, order[order.indexOf(com.titanejstudios.tuner.ui.HomeRow.Sport) + 1])
         assertEquals(com.titanejstudios.tuner.ui.HomeRow.entries.size, order.size)
     }
 
