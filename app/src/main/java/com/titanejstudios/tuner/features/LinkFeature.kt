@@ -109,13 +109,50 @@ class LinkFeature(
         server.stop()
     }
 
+    /** On Wi-Fi or a wired network (where the other devices are). */
+    private fun onWifi(): Boolean = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return@runCatching false
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+    }.getOrDefault(true)
+
+    /** Why the last search found nothing (shown under "Send to…"), or null. */
+    var searchNote by mutableStateOf<String?>(null); private set
+
+    /** Where devices were last found (tried straight away: quicker, and works when the router blocks the search). */
+    private fun remembered(): List<Peer> = runCatching {
+        val a = org.json.JSONArray(store.linkPeersJson ?: "[]")
+        (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            Peer(o.getString("id"), o.optString("name"), o.optBoolean("phone"), o.getString("host"), o.getInt("port"))
+        }
+    }.getOrDefault(emptyList())
+
+    private fun remember(list: List<Peer>) {
+        if (list.isEmpty()) return
+        // Keep ones not found this time too (a TV that's off now is still worth trying later).
+        val merged = (list + remembered().filter { r -> list.none { it.id == r.id } }).take(12)
+        store.linkPeersJson = org.json.JSONArray().also { a ->
+            merged.forEach { p -> a.put(org.json.JSONObject().put("id", p.id).put("name", p.name).put("phone", p.phone).put("host", p.host).put("port", p.port)) }
+        }.toString()
+    }
+
     /** Looks for linked devices on the Wi-Fi for a few seconds. */
     fun search(then: (() -> Unit)? = null) {
         val k = store.linkKey ?: return
         start()
         searchJob?.cancel()
         searching = true
+        searchNote = null
         val found = LinkedHashMap<String, Peer>()
+        // First, where they were last time: answers in a moment if they're still there.
+        for (r in remembered()) scope.launch {
+            val info = withContext(Dispatchers.IO) { LinkServer.hello(r.host, r.port, k) } ?: return@launch
+            val id = info.optString("id")
+            if (id.isEmpty() || id == deviceId) return@launch
+            found[id] = Peer(id, info.optString("name", r.name), info.optBoolean("phone"), r.host, r.port)
+            peers = found.values.sortedBy { it.name.lowercase() }
+        }
         network.discover { f ->
             if (f.name == deviceId) return@discover
             scope.launch {
@@ -131,6 +168,13 @@ class LinkFeature(
             network.stopDiscovery()
             searching = false
             peers = found.values.sortedBy { it.name.lowercase() }
+            remember(peers)
+            if (peers.isEmpty()) {
+                val wifi = onWifi()
+                searchNote = if (!wifi) "This device isn't on Wi-Fi – the others are found over your home Wi-Fi."
+                else "None answered. Is Flicker open on them (a TV can be in the background), and are they on the same Wi-Fi?"
+                AppLog.info("Linked devices: none found (" + (if (wifi) "on Wi-Fi" else "not on Wi-Fi") + ", ${remembered().size} remembered)")
+            } else AppLog.info("Linked devices: found " + peers.joinToString { it.name })
             then?.invoke()
         }
     }

@@ -77,7 +77,7 @@ fun LinkScreen(vm: TunerViewModel) {
             if (link.peers.isEmpty()) {
                 item {
                     Text(
-                        if (link.searching) "Looking…" else "None found. Flicker needs to be open on the others (a TV can be in the background).",
+                        if (link.searching) "Looking…" else link.searchNote ?: "None found. Flicker needs to be open on the others (a TV can be in the background).",
                         color = TunerColors.TextSecondary, fontSize = 15.sp,
                     )
                 }

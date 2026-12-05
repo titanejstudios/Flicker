@@ -952,6 +952,11 @@ class Store(context: Context) {
     var linkKey: String?
         get() = prefs.getString("link_key", null)?.takeIf { it.isNotBlank() }
         set(value) = prefs.edit().putString("link_key", value).apply()
+    /** Where each linked device was last found (id, name, phone, host, port), tried first next time. */
+    var linkPeersJson: String?
+        get() = prefs.getString("link_peers", null)
+        set(value) = prefs.edit().putString("link_peers", value).apply()
+
     /** This device's own id (never copied, so two devices never share one). */
     val linkDeviceId: String
         get() = prefs.getString("link_device_id", null) ?: java.util.UUID.randomUUID().toString().take(12)
@@ -1193,7 +1198,7 @@ class Store(context: Context) {
 
     // ---------------- Backup & restore ----------------
 
-    private val notBackedUp = listOf("preview_channel_id", "watch_next_ids", "last_refresh_", "usage_", "bonus_", "schema", "dead_channels", "health_checked_at", "recordings", "watch_stats", "live_tab_rows", "plex_client_id", "flaky_streams", "db_tidy_at", "new_eps_checked_at", "crash_reported_at", "sport_auto_done", "sync_stamp_", "synced_at", "nas_backup_at", "update_checked_at", "update_dismissed", "vpn_", "device_mode", "link_device_id", "link_name", "downloads", "habits_", "widget_now", "football_team_list", "football_fixtures", "team_announced", "text_scale", "gdrive_", "cloud_", "yt_", "plex_user_", "watching_slots", "blocked_log_", "trakt_", "ms_token_", "ms_device_id")
+    private val notBackedUp = listOf("preview_channel_id", "watch_next_ids", "last_refresh_", "usage_", "bonus_", "schema", "dead_channels", "health_checked_at", "recordings", "watch_stats", "live_tab_rows", "plex_client_id", "flaky_streams", "db_tidy_at", "new_eps_checked_at", "crash_reported_at", "sport_auto_done", "sync_stamp_", "synced_at", "nas_backup_at", "update_checked_at", "update_dismissed", "vpn_", "device_mode", "link_device_id", "link_name", "link_peers", "downloads", "habits_", "widget_now", "football_team_list", "football_fixtures", "team_announced", "text_scale", "gdrive_", "cloud_", "yt_", "plex_user_", "watching_slots", "blocked_log_", "trakt_", "ms_token_", "ms_device_id")
 
     /** Every setting as JSON (playlists, profiles, favourites, PIN, reminders, guide fixes…). */
     fun exportBackup(): String {

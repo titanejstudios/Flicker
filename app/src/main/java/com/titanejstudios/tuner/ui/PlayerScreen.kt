@@ -771,7 +771,7 @@ fun PlayerScreen(vm: TunerViewModel) {
                         subtitle = when {
                             peers.isNotEmpty() -> "It carries on from here on the device you pick."
                             vm.link.searching -> "Looking for your other devices…"
-                            else -> "No linked devices found. Flicker needs to be open on them (Settings › Linked devices)."
+                            else -> vm.link.searchNote ?: "No linked devices found. Flicker needs to be open on them (Settings › Linked devices)."
                         },
                         items = peers.map { p ->
                             MenuItem((if (p.phone) "📱  " else "📺  ") + p.name) { vm.sendTo(p) }
