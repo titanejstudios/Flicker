@@ -146,6 +146,16 @@ object TunerColors {
         Theme("arctic", "Arctic", 0xFF1A2633, 0xFF0D141C, 0xFF243445, 0xFF2F4357, 0xFF7FD4FF, 0xFFC4D3E0),
         Theme("coffee", "Coffee", 0xFF221710, 0xFF110B07, 0xFF33241A, 0xFF453224, 0xFFD9A066, 0xFFDCC8B4),
         Theme("rose", "Rose", 0xFF2A1A24, 0xFF140C11, 0xFF3B2533, 0xFF4E3143, 0xFFE8A0A0, 0xFFE3C9D2),
+        Theme("matrix", "Matrix", 0xFF050A05, 0xFF000000, 0xFF0E1A0E, 0xFF162816, 0xFF39FF6A, 0xFFA9D6B0),
+        Theme("retro", "Retro TV", 0xFF1E140A, 0xFF0D0804, 0xFF2C1E10, 0xFF3B2916, 0xFFFFB000, 0xFFE0CDB0),
+        Theme("pumpkin", "Pumpkin", 0xFF1C0F2A, 0xFF0C0614, 0xFF2B1840, 0xFF3A2155, 0xFFFF7A1A, 0xFFD8C2E4),
+        Theme("mint", "Mint", 0xFF07241F, 0xFF03120F, 0xFF0E3630, 0xFF154840, 0xFF6FF0C4, 0xFFB2DCD2),
+        Theme("lavender", "Lavender", 0xFF1D1830, 0xFF0E0B18, 0xFF2A2345, 0xFF372E5A, 0xFFB9A2FF, 0xFFD4CCEA),
+        Theme("cherry", "Cherry", 0xFF1F0A0E, 0xFF0E0406, 0xFF311218, 0xFF431A22, 0xFFFF2E57, 0xFFE6C1C8),
+        Theme("goldrush", "Gold rush", 0xFF0D0B06, 0xFF000000, 0xFF1C1810, 0xFF2A2418, 0xFFFFC928, 0xFFDCD2B8),
+        Theme("deepsea", "Deep sea", 0xFF030B14, 0xFF00040A, 0xFF0A1826, 0xFF102335, 0xFF00E0FF, 0xFFA9C8D6),
+        Theme("bubblegum", "Bubblegum (kids)", 0xFF2E0F3A, 0xFF16061E, 0xFF431856, 0xFF57216F, 0xFFFF6FC8, 0xFFEBC8F0),
+        Theme("jungle", "Jungle (kids)", 0xFF0F2A10, 0xFF061507, 0xFF1A3F1B, 0xFF245426, 0xFFFFD23F, 0xFFCDE3B8),
     )
 
     /** A highlight colour of your own on top of the theme ("" = the theme's own). */
