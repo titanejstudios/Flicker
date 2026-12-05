@@ -888,6 +888,11 @@ class Store(context: Context) {
         get() = stringMap("quality_modes")
         set(value) = setStringMap("quality_modes", value)
     /** Followed teams' matches: "off", "remind" or "record". */
+    /** 6.15.1: automatic team reminders were removed once. */
+    var autoRemindersRetired: Boolean
+        get() = prefs.getBoolean("auto_reminders_retired", false)
+        set(value) = prefs.edit().putBoolean("auto_reminders_retired", value).apply()
+
     var sportFollowMode: String
         get() = prefs.getString("sport_follow_mode", "remind") ?: "remind"
         set(value) = prefs.edit().putString("sport_follow_mode", value).apply()
