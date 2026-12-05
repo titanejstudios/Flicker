@@ -119,3 +119,31 @@ class WatchTimeTest {
         assertEquals(21, ws.lateFromHour(-1))
     }
 }
+
+class SpoilerTest {
+    private val sp = com.titanejstudios.tuner.data.Spoilers
+
+    @Test
+    fun scoresComeOutOfTitles() {
+        assertEquals("Newcastle v Arsenal", sp.cleanTitle("Newcastle 2-1 Arsenal"))
+        assertEquals("Highlights: Newcastle v Arsenal", sp.cleanTitle("Highlights: Newcastle 3 – 0 Arsenal"))
+        assertEquals("Premier League 2024-25 Review", sp.cleanTitle("Premier League 2024-25 Review"))
+    }
+
+    @Test
+    fun onlyStartedUnwatchedMatchesOfYourTeams() {
+        val teams = setOf("Newcastle")
+        val now = 1_000_000_000_000L
+        assertTrue(sp.hides("Newcastle v Arsenal", now - 3_600_000L, now, teams, emptySet()))
+        assertFalse(sp.hides("Newcastle v Arsenal", now + 3_600_000L, now, teams, emptySet()))   // not started
+        assertFalse(sp.hides("Chelsea v Arsenal", now - 3_600_000L, now, teams, emptySet()))     // not your team
+        val seen = setOf(sp.key("Newcastle v Arsenal", now - 3_600_000L, teams)!!)
+        // Watched once: the recording (a few minutes later) and highlights that day show too.
+        assertFalse(sp.hides("Highlights: Newcastle 2-1 Arsenal", now - 600_000L, now, teams, seen))
+        val p = Programme(now - 3_600_000L, now, "Newcastle 2-1 Arsenal", "Isak scores twice", "Sport", image = "http://x/p.jpg")
+        val hidden = sp.shield(p)
+        assertEquals("Newcastle v Arsenal", hidden.title)
+        assertNull(hidden.image)
+        assertFalse(hidden.desc!!.contains("Isak"))
+    }
+}

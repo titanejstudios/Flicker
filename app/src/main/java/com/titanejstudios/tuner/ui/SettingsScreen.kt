@@ -671,6 +671,14 @@ fun SettingsScreen(vm: TunerViewModel) {
                     onClick = { vm.cycleSportFollow() },
                 )
             }
+            item {
+                SettingRow(
+                    "🙈 Spoiler shield",
+                    subtitle = "Hides the score, description and picture of your teams' matches in catch-up, recordings and the guide until you've watched them",
+                    detail = if (vm.spoilerShield) "On" else "Off",
+                    onClick = { vm.toggleSpoilerShield() },
+                )
+            }
 
             section("Google TV")
             item {

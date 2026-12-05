@@ -1284,6 +1284,35 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     private var teamFixturesJob: Job? = null
     val footballTeams: Set<String> get() = football.teams
 
+    // ---------------- Spoiler shield ----------------
+    var spoilerShield by mutableStateOf(store.spoilerShield); private set
+    var spoilerSeen by mutableStateOf(store.spoilerSeen); private set
+
+    fun toggleSpoilerShield() {
+        spoilerShield = !spoilerShield
+        store.spoilerShield = spoilerShield
+    }
+
+    /** [p] as it should be shown: your teams' started matches lose their score, words and picture until watched. */
+    fun spoilerSafe(p: Programme): Programme =
+        if (spoilerShield && com.titanejstudios.tuner.data.Spoilers.hides(p.title, p.start, System.currentTimeMillis(), football.teams, spoilerSeen))
+            com.titanejstudios.tuner.data.Spoilers.shield(p) else p
+
+    /** A recording's title without the score (recordings start a few minutes early, so allow for that). */
+    fun spoilerSafeTitle(title: String, start: Long): String {
+        val s = start + 10 * 60_000L
+        return if (spoilerShield && com.titanejstudios.tuner.data.Spoilers.hides(title, s, System.currentTimeMillis(), football.teams, spoilerSeen))
+            com.titanejstudios.tuner.data.Spoilers.cleanTitle(title) else title
+    }
+
+    /** Watching it (live, catch-up or a recording) shows its details from then on. */
+    fun markSpoilerSeen(title: String, start: Long) {
+        val k = com.titanejstudios.tuner.data.Spoilers.key(title, start, football.teams) ?: return
+        if (k in spoilerSeen) return
+        spoilerSeen = (spoilerSeen.toList() + k).takeLast(200).toSet()
+        store.spoilerSeen = spoilerSeen
+    }
+
     val updates = UpdateFeature(app, store, viewModelScope)
     val updateRepo: String? get() = updates.repo
     val updateStatus: String? get() = updates.status
@@ -2712,6 +2741,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     fun playCatchup(requested: Channel, p: Programme, list: List<Channel>, startAt: Long = 0L) {
         if (vpnBlocks()) return
+        markSpoilerSeen(p.title, p.start)
         val channel = catchupVersion(requested) ?: requested
         if (!isAllowed(channel)) {
             requestUnlock { playCatchup(channel, p, list, startAt) }

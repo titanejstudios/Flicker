@@ -427,7 +427,7 @@ private fun youTubeCard(vm: TunerViewModel, v: com.titanejstudios.tuner.integrat
 
 /** Missed it? A programme from the last week you'd probably like, on catch-up. */
 private fun missedCard(vm: TunerViewModel, pick: HomeFeed.Pick): HomeCard {
-    val p = pick.programme
+    val p = vm.spoilerSafe(pick.programme)
     return HomeCard(
         key = "mi" + pick.channel.id + "|" + p.start,
         tag = "CATCH-UP", tagBg = Color(0xCC050816), tagFg = TunerColors.NowLine,
@@ -536,7 +536,7 @@ private fun comingCard(vm: TunerViewModel, c: com.titanejstudios.tuner.data.Comi
 }
 
 private fun pickCard(vm: TunerViewModel, pick: HomeFeed.Pick, channels: List<Channel>, now: Long, onMenu: (() -> Unit)? = null): HomeCard {
-    val p = pick.programme
+    val p = vm.spoilerSafe(pick.programme)
     val upcoming = p.start > now
     return HomeCard(
         key = "pk" + pick.channel.id + "|" + p.start,

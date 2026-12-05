@@ -175,7 +175,7 @@ fun RecordingsScreen(vm: TunerViewModel) {
             }
             add(MenuItem("Delete") { vm.deleteRecording(r) })
         }
-        MenuDialog(r.title, items, onDismiss = { menuFor = null }, subtitle = "${r.channelName} · ${dayLabel(r.start)} ${hhmm(r.start)} – ${hhmm(r.stop)}")
+        MenuDialog(vm.spoilerSafeTitle(r.title, r.start), items, onDismiss = { menuFor = null }, subtitle = "${r.channelName} · ${dayLabel(r.start)} ${hhmm(r.start)} – ${hhmm(r.stop)}")
     }
 
     linkMenu?.let { link ->
@@ -234,7 +234,7 @@ private fun RecordingRow(
         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(r.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Text(vm.spoilerSafeTitle(r.title, r.start), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     Spacer(Modifier.width(10.dp))
                     GenreChip(r.category)
                 }

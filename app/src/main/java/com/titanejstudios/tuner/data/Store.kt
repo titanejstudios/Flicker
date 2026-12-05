@@ -883,6 +883,14 @@ class Store(context: Context) {
     var sportFollowMode: String
         get() = prefs.getString("sport_follow_mode", "remind") ?: "remind"
         set(value) = prefs.edit().putString("sport_follow_mode", value).apply()
+    /** Spoiler shield: hide your teams' scores until you've watched (on unless turned off). */
+    var spoilerShield: Boolean
+        get() = prefs.getBoolean("spoiler_shield", true)
+        set(value) = prefs.edit().putBoolean("spoiler_shield", value).apply()
+    /** Your teams' matches you've watched (team + day keys), so their details show again. */
+    var spoilerSeen: Set<String>
+        get() = prefs.getStringSet("spoiler_seen", emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet("spoiler_seen", value).apply()
     /** Matches already handled automatically (so a cancelled one isn't set again). */
     var sportAutoDone: List<String>
         get() = getList("sport_auto_done")
