@@ -153,9 +153,9 @@ class MultiPresetsTest {
 
     @Test
     fun setsSaveReplaceAndSurviveJson() {
-        var list = mp.save(emptyList(), mp.Preset("Saturday football", listOf("a", "b", "c")))
-        list = mp.save(list, mp.Preset("News", listOf("d", "e")))
-        list = mp.save(list, mp.Preset("saturday FOOTBALL", listOf("x", "y", "z", "w", "v")))
+        var list = mp.save(emptyList(), com.titanejstudios.tuner.data.MultiPresets.Preset("Saturday football", listOf("a", "b", "c")))
+        list = mp.save(list, com.titanejstudios.tuner.data.MultiPresets.Preset("News", listOf("d", "e")))
+        list = mp.save(list, com.titanejstudios.tuner.data.MultiPresets.Preset("saturday FOOTBALL", listOf("x", "y", "z", "w", "v")))
         assertEquals(listOf("saturday FOOTBALL", "News"), list.map { it.name })   // same name replaces, newest first
         assertEquals(4, list[0].channelIds.size.coerceAtMost(4))
         val back = mp.fromJson(mp.toJson(list))
