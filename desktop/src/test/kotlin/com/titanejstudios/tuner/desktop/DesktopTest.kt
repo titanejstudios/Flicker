@@ -50,3 +50,39 @@ class DesktopTest {
         assertEquals("Elf" to "2003", FilmName.parse("Elf (2003)"))
     }
 }
+
+/** The PC's side of sharing a channel layout, and Emby/Jellyfin addresses. */
+class DesktopLayoutTest {
+    @Test
+    fun aNewerLayoutIsTakenAnOlderOneIsNot() {
+        val tv = Config()
+        tv.groupOrder = listOf("Sport", "UK", "Films")
+        tv.hiddenGroups = setOf("Adult")
+        tv.groupNames = mapOf("UK| Entertainment" to "UK")
+        tv.hideOffline = true
+        tv.layoutAt = 2_000L
+        val pc = Config()
+        pc.layoutAt = 1_000L
+        assertTrue(pc.applyLayout(tv.layoutJson()))
+        assertEquals(listOf("Sport", "UK", "Films"), pc.groupOrder)
+        assertEquals(setOf("Adult"), pc.hiddenGroups)
+        assertEquals("UK", pc.groupNames["UK| Entertainment"])
+        assertTrue(pc.hideOffline)
+        // The same (or older) again: nothing changes.
+        assertFalse(pc.applyLayout(tv.layoutJson()))
+        // Turned off on the PC: it keeps its own.
+        pc.syncLayout = false
+        tv.layoutAt = 3_000L
+        tv.groupOrder = listOf("Films")
+        assertFalse(pc.applyLayout(tv.layoutJson()))
+        assertEquals(listOf("Sport", "UK", "Films"), pc.groupOrder)
+    }
+
+    @Test
+    fun mediaServerAddressesAreTidied() {
+        val m = com.titanejstudios.tuner.integrations.MediaServer
+        assertEquals("http://192.168.1.20:8096", m.normalise("192.168.1.20"))
+        assertTrue(m.isLocalAddress("http://10.0.0.5:8096"))
+        assertFalse(m.isLocalAddress("https://media.example.org"))
+    }
+}
