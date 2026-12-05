@@ -186,6 +186,7 @@ class Config {
         .put("renames", JSONObject(groupNames))
         .put("custom", layoutCustom)
         .put("hide_offline", hideOffline)
+        .put("mv_presets", more.optJSONArray("mvPresets") ?: JSONArray())
 
     /** Takes another device's layout if it's newer. True when it did. */
     fun applyLayout(o: JSONObject): Boolean {
@@ -200,6 +201,8 @@ class Config {
         o.optJSONObject("renames")?.let { r -> groupNames = r.keys().asSequence().associateWith { r.optString(it) } }
         o.optJSONObject("custom")?.let { layoutCustom = it }
         if (o.has("hide_offline")) hideOffline = o.optBoolean("hide_offline")
+        // The TVs' multi-view sets: the PC has no multi-view, but passes them on unchanged.
+        o.optJSONArray("mv_presets")?.let { more.put("mvPresets", it) }
         layoutAt = at
         return true
     }

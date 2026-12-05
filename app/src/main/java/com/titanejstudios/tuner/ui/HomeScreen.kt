@@ -97,6 +97,7 @@ enum class HomeRow(val title: String) {
     Continue("Carry on watching"),
     YourShows("Your shows tonight"),
     Sport("Sport on now"),
+    MultiSets("Your multi-view sets"),
     YouTubeLive("Live on your YouTube"),
     Trending("Trending this week"),
     PlexNew("New on Plex"),
@@ -173,6 +174,31 @@ private val DoneGreen = Color(0xFF2FBF71)
 private fun timeLeft(ms: Long): String {
     val m = (ms / 60_000).coerceAtLeast(1)
     return if (m >= 60) "${m / 60}h ${m % 60}m left" else "$m min left"
+}
+
+/** A saved multi-view set: its name and what's on its channels now; OK opens them all. */
+private fun multiSetCard(vm: TunerViewModel, p: com.titanejstudios.tuner.data.MultiPresets.Preset, now: Long): HomeCard {
+    val byId = vm.channelsFor(com.titanejstudios.tuner.ALL).associateBy { it.id }
+    val chans = p.channelIds.mapNotNull { byId[it] }
+    val names = chans.joinToString(" + ") { it.name }
+    val onNow = chans.mapNotNull { c -> vm.nowNext(c.id, now).first?.let { vm.spoilerSafe(it).title } }.distinct()
+    return HomeCard(
+        key = "mv" + p.name,
+        tag = "${chans.size} PICTURES",
+        tagBg = Color(0xCC050816),
+        tagFg = TunerColors.NowLine,
+        title = p.name,
+        line1 = names,
+        line2 = onNow.firstOrNull(),
+        image = null,
+        poster = false,
+        channel = chans.firstOrNull(),
+        progress = null,
+        progressColor = TunerColors.Accent,
+        onClick = { vm.startMultiPreset(p) },
+        onLongClick = null,
+        hero = HeroInfo(p.name, names, onNow.joinToString("  ·  ").ifEmpty { null }, chans.firstOrNull(), null, label = "MULTI-VIEW"),
+    )
 }
 
 private fun channelCard(vm: TunerViewModel, c: Channel, list: List<Channel>, now: Long, followed: Set<String>): HomeCard {
@@ -611,6 +637,7 @@ fun HomeScreen(vm: TunerViewModel) {
                 recent.forEachIndexed { i, c -> add((vm.watchedAt("c:" + c.id).takeIf { it > 0 } ?: (i * -1L - 1)) to channelCard(vm, c, recent, now, followed)) }
             }.sortedByDescending { it.first }.map { it.second })
             put(HomeRow.Sport, vm.sportNow.map { channelCard(vm, it, vm.sportNow, now, followed) })
+            if (!vm.isPhone) put(HomeRow.MultiSets, vm.multiPresets.map { multiSetCard(vm, it, now) })
             put(HomeRow.PlexNew, vm.plexRecent.map { plexEntryCard(vm, it) })
             if (!vm.activeProfile.kids) put(HomeRow.ServerNew, vm.media.latest.take(30).map { item -> mediaCard(vm, item, "NEW") { mediaMenu = item } })
             put(HomeRow.Trending, vm.trending.map { trendingCard(vm, it) })

@@ -39,6 +39,8 @@ fun MultiViewScreen(vm: TunerViewModel) {
         return
     }
     var pickFor by remember { mutableStateOf<Int?>(null) }
+    var naming by remember { mutableStateOf(false) }
+    var setsMenu by remember { mutableStateOf(false) }
     val firstFocus = remember { FocusRequester() }
     val restorer = rememberFocusRestorer()
     RestoreFocusWhenClosed(pickFor != null, restorer)
@@ -108,11 +110,32 @@ fun MultiViewScreen(vm: TunerViewModel) {
                 }
             }
         }
-        Text(
-            "Sound follows the highlighted picture  ·  OK to change channel  ·  BACK for full screen",
-            color = TunerColors.TextSecondary,
-            fontSize = 13.sp,
-            modifier = Modifier.padding(start = 8.dp),
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "Sound follows the highlighted picture  ·  OK to change channel  ·  BACK for full screen",
+                color = TunerColors.TextSecondary,
+                fontSize = 13.sp,
+                modifier = Modifier.weight(1f),
+            )
+            PillButton("💾 Save these channels", { naming = true }, compact = true)
+            if (vm.multiPresets.isNotEmpty()) PillButton("📺 Your sets ▾", { setsMenu = true }, compact = true)
+        }
+    }
+
+    if (naming) {
+        TextInputDialog(
+            title = "Name these channels",
+            hint = "e.g. Saturday football",
+            onDismiss = { naming = false },
+            onDone = { naming = false; vm.saveMultiPreset(it) },
+        )
+    }
+    if (setsMenu) {
+        MenuDialog(
+            title = "Your multi-view sets",
+            items = vm.multiPresets.map { p -> MenuItem("▶ " + p.name, "${p.channelIds.size} channels") { vm.startMultiPreset(p) } } +
+                vm.multiPresets.map { p -> MenuItem("🗑 Delete " + p.name) { vm.deleteMultiPreset(p) } },
+            onDismiss = { setsMenu = false },
         )
     }
 

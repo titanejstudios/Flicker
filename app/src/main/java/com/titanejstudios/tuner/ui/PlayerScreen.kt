@@ -914,6 +914,7 @@ private fun OptionsMenu(
             add(MenuItem("● Record for an hour") { vm.recordNow(channel, 60) })
             add(MenuItem("Multi-view: 2 channels") { vm.startMultiView(2) })
             add(MenuItem("Multi-view: 4 channels", "needs a powerful TV") { vm.startMultiView(4) })
+            vm.multiPresets.forEach { p -> add(MenuItem("Multi-view: ${p.name}", p.channelIds.size.toString() + " channels") { vm.startMultiPreset(p) }) }
             add(MenuItem("Channel list") { onOverlay(Overlay.Channels) })
             add(MenuItem("TV guide") { vm.openGuide() })
         } else {

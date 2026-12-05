@@ -500,6 +500,14 @@ class Store(context: Context) {
         get() = prefs.getBoolean("yt_blocked_to_app", false)
         set(value) = prefs.edit().putBoolean("yt_blocked_to_app", value).apply()
 
+    /** Saved multi-view sets (see MultiPresets); they travel with the channel layout. */
+    var multiPresetsJson: String
+        get() = prefs.getString("mv_presets", "[]") ?: "[]"
+        set(value) {
+            if (value != (prefs.getString("mv_presets", "[]") ?: "[]")) layoutTouched()
+            prefs.edit().putString("mv_presets", value).apply()
+        }
+
     var hideDead: Boolean
         get() = prefs.getBoolean("hide_dead", false)
         set(value) {

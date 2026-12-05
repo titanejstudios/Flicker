@@ -2871,6 +2871,37 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         stack.add(Screen.MultiView)
     }
 
+    // ---------------- Multi-view sets ----------------
+    var multiPresets by mutableStateOf(com.titanejstudios.tuner.data.MultiPresets.fromJson(store.multiPresetsJson)); internal set
+
+    /** Saves the channels in multi-view now as [name]. */
+    fun saveMultiPreset(name: String) {
+        val ids = multi.slots.mapNotNull { it.channel?.id }
+        if (name.isBlank() || ids.isEmpty()) return
+        multiPresets = com.titanejstudios.tuner.data.MultiPresets.save(multiPresets, com.titanejstudios.tuner.data.MultiPresets.Preset(name.trim(), ids))
+        store.multiPresetsJson = com.titanejstudios.tuner.data.MultiPresets.toJson(multiPresets)
+        showNotice("Saved \"${name.trim()}\" – it's on Home and at the top of multi-view")
+    }
+
+    fun deleteMultiPreset(p: com.titanejstudios.tuner.data.MultiPresets.Preset) {
+        multiPresets = multiPresets.filterNot { it.name == p.name }
+        store.multiPresetsJson = com.titanejstudios.tuner.data.MultiPresets.toJson(multiPresets)
+    }
+
+    /** Opens a saved set (any channel no longer in your playlists is skipped). */
+    fun startMultiPreset(p: com.titanejstudios.tuner.data.MultiPresets.Preset) {
+        val byId = channelsFor(ALL).associateBy { it.id }
+        val picks = p.channelIds.mapNotNull { byId[it] }.filter { isAllowed(it) }
+        if (picks.isEmpty()) {
+            showNotice("None of the channels in \"${p.name}\" are in your playlists any more")
+            return
+        }
+        stopPlayback()
+        multi.start(if (picks.size <= 2) 2 else 4, picks)
+        if (stack.last() == Screen.Player || stack.last() == Screen.MultiView) stack.removeAt(stack.size - 1)
+        stack.add(Screen.MultiView)
+    }
+
     // ---------------- Favourites, recents, hiding, ordering ----------------
 
     fun toggleFavourite(channelId: String) {
@@ -7226,6 +7257,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
         if (com.titanejstudios.tuner.integrations.LinkSync.INTROS in changed) introEnds = store.introEnds
         if (com.titanejstudios.tuner.integrations.LinkSync.LAYOUT in changed) {
+            multiPresets = com.titanejstudios.tuner.data.MultiPresets.fromJson(store.multiPresetsJson)
             hiddenGroups = store.hiddenGroups
             hiddenChannels = store.hiddenChannels
             lockedGroups = store.lockedGroups
