@@ -240,7 +240,7 @@ class MainActivity : ComponentActivity() {
     /** Pressing Home while watching shrinks the video into picture-in-picture (where supported). */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (vm.screen == Screen.Player && vm.mode != null && vm.playback.isPlaying) enterPip(this)
+        if (vm.screen == Screen.Player && vm.mode != null && vm.playback.isPlaying && !vm.listenOnly) enterPip(this)
     }
 }
 
