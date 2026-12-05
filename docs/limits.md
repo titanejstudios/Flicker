@@ -1,0 +1,28 @@
+## Limits worth knowing
+- **Recording** saves the stream as it arrives. Plain MPEG-TS and HLS with TS segments work. Encrypted HLS streams and providers that only allow one connection at a time won't record while you're watching another channel. To start on time with Tuner closed, the TV must be on or in standby (not unplugged). A Chromecast with Google TV's internal storage is small, so a USB drive (via a USB-C hub) is best.
+- **Multi-view** needs one hardware decoder per picture. Most Google TV sticks manage 2 HD pictures; 4 often fails, and the tile says so.
+- **Kids time limits** count time actually spent watching in Tuner. They can't stop other apps.
+- **Timeshift** needs free storage (it won't start with less than 500 MB free) and stops after 90 minutes. Rewinding restarts playback from the nearest point, so expect a second of black. Channel changes discard the buffer.
+- **Fast channel switching** and **health checks** open extra connections. If your provider allows only one, leave fast switching off and run checks when nobody is watching (the nightly option).
+- **Sport finder** relies on your guide's titles and categories. A match listed as just "Liverpool v Arsenal" is assumed to be football.
+- **Pausing live TV** buffers into memory (about 160 MB), which is a few minutes of HD or around 10 minutes of SD. After that the stream reconnects at live. Rewinding a paused live channel only works on HLS streams with a DVR window. Plain MPEG-TS can be paused but not rewound, so use catch-up for that.
+- **Reminders** only pop up while Tuner is open. Android TV doesn't let apps show alerts over other apps.
+- **Home screen row**: Android TV shows it. Google TV only shows rows and Continue watching from apps it has approved, so on a Chromecast with Google TV these may not appear. Nothing breaks either way.
+- **Picture-in-picture** depends on the TV. If it's not supported, the menu option is hidden.
+- **Programme pictures** and **Top picks** depend on the guide. Many IPTV guides don't include pictures, in which case you'll see logos as before.
+- **Series link** matches by programme title on one channel, ignoring "New:" and episode numbers. It only records what's in the guide (usually the next day or two), so it tops up each time the guide updates.
+- **Backup links** only exist if your playlist has another copy of the channel (or it's an Xtream login). Each one may use a connection on your account.
+- **Opening other apps**: Back or Home on the remote returns you to Tuner. Google TV may not list some apps that don't have a TV launcher entry.
+- **Multi-view**: four pictures need four video decoders at once. Most Google TV boxes have four, but some cheaper sticks have only two or three. The fourth picture then shows "Your TV can't decode this many streams at once".
+- **Plex** plays files directly. Something Plex would normally convert (some 4K HDR or unusual audio) may not play in Tuner; hold OK › *Open the Plex app* instead.
+- **App updates** must be signed with the same key. Build on the same computer as before, otherwise Android refuses the update.
+- **Night mode** and **frame-rate matching** depend on the TV's hardware; if the TV doesn't support them, Tuner says so in a notice or the problem log.
+- **Copy to another TV** sends playlist logins over your home network, protected by the 4-digit code. The code stops working after 5 wrong tries or when you leave the screen.
+- **Films and Series** need an Xtream Codes login. M3U playlists usually put films into ordinary groups instead.
+- **New episodes** only knows about series you've watched in Tuner (the last 25). It checks once a day, one series at a time, a few seconds after Tuner starts.
+- **Kids bedtime and limits** only apply inside Tuner, and the "30 more minutes" at bedtime lasts until Tuner is closed.
+- **Check everything** uses your provider connection for a few seconds for the test stream, and sends a `test` event to Home Assistant. If someone else is watching on a one-connection account, the stream test may fail.
+- **Keep TVs in sync** needs every TV to use the same network drive folder. It syncs a few seconds after a change and every 10 minutes while Tuner is open. Each TV keeps its own recordings, profiles and settings.
+- **Film info** matches by name. Odd provider names can occasionally pick the wrong film; the info card shows the title it found.
+- **Skip intro** is learned per series, so it can be off for an episode with a different-length intro. Skip it manually once and Tuner relearns it.
+- **Safe mode** turns off audio passthrough and stream compatibility for the players it builds, so leaving safe mode brings those two back only after Tuner is closed and opened again.

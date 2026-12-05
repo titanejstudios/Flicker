@@ -6164,7 +6164,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             val done = store.sportAutoDone.toHashSet()
             val added = ArrayList<String>()
             for (m in found) {
-                if (m.key in done) continue
+                if (m.key in done || SportFollow.keyFor(m.programme) in done) continue   // (older versions kept one key per listing)
                 if (modeNow == "record") {
                     if (recordingFor(m.channel, m.programme) == null) recordProgramme(m.channel, m.programme)
                 } else if (!hasReminder(m.channel, m.programme)) {
@@ -6175,7 +6175,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             }
             if (added.isNotEmpty()) {
                 store.sportAutoDone = store.sportAutoDone + added
-                showNotice((if (modeNow == "record") "Recording " else "Reminders set for ") + "${added.size} match" + (if (added.size == 1) "" else "es") + " with your teams")
+                // Quietly (it used to pop up every time the guide updated): they're in Reminders / Recordings.
+                AppLog.info((if (modeNow == "record") "Recording " else "Reminders set for ") + "${added.size} match" + (if (added.size == 1) "" else "es") + " with your teams")
             }
         }
     }
@@ -7647,8 +7648,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         teamCatchup = pastGames
         // "Newcastle v Arsenal today at 17:30 on Sky Sports Main Event" – once per match.
         val today = result.firstOrNull { it.channel != null && it.match.kickoff in t..(t + 14 * 3_600_000L) }
-        if (today != null && today.match.id !in store.teamAnnounced) {
-            store.teamAnnounced = (store.teamAnnounced + today.match.id).toList().takeLast(50).toSet()
+        // Once per team per day (the guide's listings used to count as new matches each time).
+        val todayKey = today?.let { com.titanejstudios.tuner.data.SportFollow.dayKey(listOf(it.match.team), it.match.kickoff) }
+        if (today != null && sportFollowMode != "off" && todayKey !in store.teamAnnounced && today.match.id !in store.teamAnnounced) {
+            store.teamAnnounced = (store.teamAnnounced + todayKey!!).toList().takeLast(50).toSet()
             showNotice("⚽ ${today.title} today at ${hhmm(today.match.kickoff)} on ${today.channel?.name}")
         }
     }

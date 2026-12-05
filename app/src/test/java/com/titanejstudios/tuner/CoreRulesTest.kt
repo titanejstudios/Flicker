@@ -1,0 +1,93 @@
+package com.titanejstudios.tuner
+
+import com.titanejstudios.tuner.data.Channel
+import com.titanejstudios.tuner.data.M3uParser
+import com.titanejstudios.tuner.data.Programme
+import com.titanejstudios.tuner.data.SportFollow
+import com.titanejstudios.tuner.data.StreamAlternates
+import com.titanejstudios.tuner.data.SyncCrypto
+import com.titanejstudios.tuner.data.XmltvParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The core rules that keep channels playing, playlists reading and sync safe (no Android needed). */
+class CoreRulesTest {
+    private val hour = 3_600_000L
+
+    @Test
+    fun backupStreamsTryTheOtherFormatThenBestQualityFirst() {
+        assertEquals("http://p.tv/live/u/p/123.m3u8", StreamAlternates.otherFormat("http://p.tv/live/u/p/123.ts"))
+        assertEquals("http://p.tv/live/u/p/123.ts?x=1", StreamAlternates.otherFormat("http://p.tv/live/u/p/123.m3u8?x=1"))
+        assertNull(StreamAlternates.otherFormat("http://p.tv/movie/u/p/9.mkv"))
+        val fhd = Channel("1", "Sky Sports Main Event FHD", "Sport", null, "http://p.tv/live/u/p/1.ts", null)
+        val hd = Channel("2", "Sky Sports Main Event HD", "Sport", null, "http://p.tv/live/u/p/2.ts", null)
+        val sd = Channel("3", "Sky Sports Main Event SD", "Sport", null, "http://p.tv/live/u/p/3.ts", null)
+        val other = Channel("4", "BBC One HD", "UK", null, "http://p.tv/live/u/p/4.ts", null)
+        val index = StreamAlternates.index(listOf(fhd, hd, sd, other))
+        val tries = StreamAlternates.forChannel(fhd, index)
+        assertEquals("http://p.tv/live/u/p/1.m3u8", tries.first())    // the same stream, other format, first
+        assertTrue(tries.indexOf(hd.url) < tries.indexOf(sd.url))      // then HD before SD
+        assertFalse(fhd.url in tries)                                   // never itself
+        assertFalse(other.url in tries)                                 // never a different channel
+    }
+
+    @Test
+    fun syncedPasswordsOnlyOpenWithTheSameAccount() {
+        val locked = SyncCrypto.encrypt("hunter2", "Someone@Example.com")
+        assertTrue(SyncCrypto.isEncrypted(locked))
+        assertFalse(locked.contains("hunter2"))
+        assertEquals("hunter2", SyncCrypto.decrypt(locked, "someone@example.com"))   // the email's case doesn't matter
+        assertNull(SyncCrypto.decrypt(locked, "someone.else@example.com"))
+        assertEquals("plain", SyncCrypto.decrypt("plain", null))                       // never encrypted: as it is
+        assertNotEquals(locked, SyncCrypto.encrypt("hunter2", "someone@example.com")) // a fresh salt every time
+    }
+
+    @Test
+    fun awkwardPlaylistsStillRead() {
+        val text = "﻿#EXTM3U url-tvg=\"http://g/x.xml\"\r\n" +
+            "#EXTINF:-1 tvg-id=\"bbc1\" tvg-logo=\"http://l/1.png\" group-title=\"UK\",BBC One, HD\r\n" +
+            "http://s/1.ts\r\n" +
+            "\r\n" +
+            "#EXTINF:-1,No Group Channel\n" +
+            "http://s/2.ts\n" +
+            "#EXTINF:-1 group-title=\"UK\",Missing link\n"
+        val r = M3uParser.parse(text.byteInputStream())
+        assertEquals("http://g/x.xml", r.epgUrl)
+        assertEquals(2, r.channels.size)                         // the one with no link is left out
+        assertEquals("BBC One, HD", r.channels[0].name)          // a comma in the name is kept
+        assertEquals("UK", r.channels[0].group)
+        assertEquals("http://s/2.ts", r.channels[1].url)
+        assertTrue(r.channels[1].group.isNotBlank())             // no group: put somewhere, not blank
+    }
+
+    @Test
+    fun guideTimesWithAndWithoutOffsets() {
+        val utc = XmltvParser.parseTime("20261205180000 +0000")
+        assertEquals(utc, XmltvParser.parseTime("20261205190000 +0100"))
+        assertEquals(utc + hour, XmltvParser.parseTime("20261205190000 +0000"))
+        assertEquals(0L, XmltvParser.parseTime("2026"))
+        assertEquals(0L, XmltvParser.parseTime(null))
+    }
+
+    @Test
+    fun aTeamsMatchCountsOnceADay() {
+        val now = 100 * hour
+        val c1 = Channel("s/1", "Sky Sports Main Event", "Sport", null, "http://x/1", null)
+        val c2 = Channel("s/2", "TNT Sports 1", "Sport", null, "http://x/2", null)
+        // The same game listed twice with different titles and start times, plus a repeat later.
+        val build = Programme(now + 2 * hour, now + 4 * hour, "Live: Newcastle v Arsenal", null, "Sport")
+        val match = Programme(now + 2 * hour + 15 * 60_000L, now + 4 * hour, "Newcastle v Arsenal", null, "Sport")
+        val epg = mapOf("s/1" to listOf(build), "s/2" to listOf(match))
+        val found = SportFollow.find(setOf("Newcastle"), listOf(c1, c2), epg, favourites = emptySet(), now = now)
+        assertEquals(1, found.size)
+        assertEquals("s/1", found[0].channel.id)   // the earliest listing
+        // A match on another day is a different match.
+        val next = Programme(now + 30 * hour, now + 32 * hour, "Live: Chelsea v Newcastle", null, "Sport")
+        val two = SportFollow.find(setOf("Newcastle"), listOf(c1), mapOf("s/1" to listOf(build, next)), emptySet(), now, hoursAhead = 48)
+        assertEquals(2, two.map { it.key }.distinct().size)
+    }
+}

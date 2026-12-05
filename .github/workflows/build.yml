@@ -4,7 +4,7 @@
 #    Settings › Update Tuner › "Check now" can install on the TV.
 #  - Merging a pull request with a version in its title does that for you (release-on-merge.yml).
 #
-# One-off set-up (see README › "Automatic builds on GitHub"): add your PC's debug key as the secret
+# One-off set-up (see docs/building.md): add your PC's debug key as the secret
 # DEBUG_KEYSTORE_BASE64, so GitHub's APKs install over the ones you built yourself.
 name: Build Flicker
 
@@ -25,10 +25,10 @@ jobs:
       KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
       # Optional: your TMDB key, built in so film info works without typing it on the TV.
       TUNER_TMDB_KEY: ${{ secrets.TMDB_KEY }}
-      # Optional: Google sign-in for "Sync between houses" (see README › Google Drive sync).
+      # Optional: Google sign-in for "Sync between houses" (see docs/setup.md).
       TUNER_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
       TUNER_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-      # Optional: YouTube search (see README › YouTube).
+      # Optional: YouTube search (see docs/setup.md).
       TUNER_YOUTUBE_KEY: ${{ secrets.YOUTUBE_KEY }}
       TUNER_OMDB_KEY: ${{ secrets.OMDB_KEY }}
       TUNER_TRAKT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
