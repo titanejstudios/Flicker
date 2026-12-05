@@ -1,6 +1,7 @@
 package com.titanejstudios.tuner.ui
 
 import com.titanejstudios.tuner.openStats
+import com.titanejstudios.tuner.statsWeek
 import com.titanejstudios.tuner.recordProgramme
 import com.titanejstudios.tuner.recordingFor
 import com.titanejstudios.tuner.stopRecording
@@ -460,25 +461,29 @@ private fun WhatsOnTimeline(
     }
 }
 
-/** Watch-time stats for a profile: this week by day, top channels and kinds of programme. */
+/** Watch-time stats for a profile: a week by day (tap a day for its detail), what was watched, where and when. */
 @Composable
 fun StatsScreen(vm: TunerViewModel) {
     val s = vm.statsSummary
     val profile = vm.statsProfile ?: vm.activeProfile
     val first = remember { FocusRequester() }
+    val narrow = narrowScreen()
     LaunchedEffect(Unit) {
+        // On a TV the highlight starts on the profile being shown; touch screens need no highlight.
+        if (vm.isPhone) return@LaunchedEffect
         delay(80)
         runCatching { first.requestFocus() }
     }
-    val narrow = narrowScreen()
     val profilePills: @Composable () -> Unit = {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(vm.profiles.size, key = { vm.profiles[it].id }) { i ->
                 val p = vm.profiles[i]
-                PillButton(p.name, { vm.openStats(p) }, if (i == 0) Modifier.focusRequester(first) else Modifier, selected = p.id == profile.id, compact = true)
+                val mine = p.id == profile.id
+                PillButton(p.name, { vm.openStats(p) }, if (mine) Modifier.focusRequester(first) else Modifier, selected = mine, compact = true)
             }
         }
     }
+    var picked by remember(s) { mutableStateOf<Int?>(null) }
     Column(
         Modifier.fillMaxSize().skyBackground()
             .then(if (narrow) Modifier.verticalScroll(rememberScrollState()) else Modifier)
@@ -486,9 +491,11 @@ fun StatsScreen(vm: TunerViewModel) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Watch time", fontSize = if (narrow) 26.sp else 32.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
-            Spacer(Modifier.width(16.dp))
-            Text((if (profile.kids) "🧸 " else "👤 ") + profile.name, color = TunerColors.TextSecondary, fontSize = 18.sp)
-            if (!narrow) {
+            if (vm.profiles.size <= 1) {
+                Spacer(Modifier.width(16.dp))
+                Text((if (profile.kids) "🧸 " else "👤 ") + profile.name, color = TunerColors.TextSecondary, fontSize = 18.sp)
+            }
+            if (!narrow && vm.profiles.size > 1) {
                 Spacer(Modifier.weight(1f))
                 profilePills()
             }
@@ -497,10 +504,11 @@ fun StatsScreen(vm: TunerViewModel) {
             Spacer(Modifier.height(8.dp))
             profilePills()
         }
+        Spacer(Modifier.height(6.dp))
         Text(
-            if (profile.kids && vm.link.peers.isNotEmpty()) "The last 7 days on every linked device – including YouTube."
-            else if (vm.isPhone) "Time spent watching in Flicker on this phone over the last 7 days."
-            else "Time spent watching in Flicker on this TV over the last 7 days.",
+            if (profile.kids && vm.link.peers.isNotEmpty()) "Every linked device – including YouTube."
+            else if (vm.isPhone) "Time spent watching in Flicker on this phone."
+            else "Time spent watching in Flicker on this TV.",
             color = TunerColors.TextSecondary, fontSize = 15.sp,
         )
         Spacer(Modifier.height(16.dp))
@@ -508,43 +516,125 @@ fun StatsScreen(vm: TunerViewModel) {
             CenterMessage("⟳")
             return@Column
         }
+        val back = vm.statsWeeksBack
         val week: @Composable () -> Unit = {
-            Text(WatchStats.hoursText(s.totalSeconds), color = Color.White, fontSize = if (narrow) 36.sp else 44.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(WatchStats.hoursText(s.totalSeconds), color = Color.White, fontSize = if (narrow) 36.sp else 44.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                if (back < 3) PillButton("‹ Earlier", { vm.statsWeek(back + 1) }, compact = true)
+                if (back > 0) {
+                    Spacer(Modifier.width(6.dp))
+                    PillButton("Later ›", { vm.statsWeek(back - 1) }, compact = true)
+                }
+            }
             val prev = s.previousWeekSeconds
+            val when_ = if (back == 0) "this week" else s.range
             Text(
-                when {
-                    prev == 0L -> "this week"
-                    s.totalSeconds >= prev -> "this week · up ${WatchStats.hoursText(s.totalSeconds - prev)} on the week before"
-                    else -> "this week · down ${WatchStats.hoursText(prev - s.totalSeconds)} on the week before"
-                },
-                color = TunerColors.TextSecondary,
-                fontSize = 16.sp,
+                if (prev == 0L) when_ else "$when_ · ${WatchStats.hoursText(prev)} the week before",
+                color = TunerColors.TextSecondary, fontSize = 16.sp,
             )
+            WatchStats.headline(s)?.let { Text(it, color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(top = 4.dp)) }
+            if (profile.kids && s.lateSeconds >= 60) {
+                Text(
+                    "🌙 ${WatchStats.hoursText(s.lateSeconds)} after ${WatchStats.hourText(s.lateFrom)}" + (if (back == 0) " this week" else ""),
+                    color = Color(0xFFFFC46B), fontSize = 16.sp, modifier = Modifier.padding(top = 4.dp),
+                )
+            }
             Spacer(Modifier.height(20.dp))
-            val max = (s.days.maxOfOrNull { it.second } ?: 0L).coerceAtLeast(1L)
+            val limitSecs = if (profile.kids) profile.dailyLimitMinutes * 60L else 0L
+            val max = maxOf(s.days.maxOfOrNull { it.second } ?: 0L, limitSecs).coerceAtLeast(1L)
             val barHeight = if (narrow) 120f else 170f
-            Row(
-                Modifier.height(if (narrow) 170.dp else 220.dp).then(if (narrow) Modifier.fillMaxWidth() else Modifier),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = if (narrow) Arrangement.SpaceBetween else Arrangement.spacedBy(14.dp),
-            ) {
-                s.days.forEach { (label, secs) ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(WatchStats.hoursText(secs), color = TunerColors.TextSecondary, fontSize = if (narrow) 10.sp else 12.sp, maxLines = 1)
-                        Box(
-                            Modifier.padding(vertical = 4.dp).width(if (narrow) 30.dp else 44.dp).height((barHeight * secs / max).coerceAtLeast(3f).dp)
-                                .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)).background(TunerColors.Accent)
-                        )
-                        Text(label, color = Color.White, fontSize = if (narrow) 12.sp else 14.sp)
+            val barWidth = if (narrow) 30.dp else 44.dp
+            Box(if (narrow) Modifier.fillMaxWidth() else Modifier.width((7 * 44 + 6 * 14).dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height((barHeight + 44).dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = if (narrow) Arrangement.SpaceBetween else Arrangement.spacedBy(14.dp),
+                ) {
+                    s.days.forEachIndexed { i, (label, secs) ->
+                        FocusSurface(
+                            onClick = { picked = if (picked == i) null else i },
+                            selected = picked == i,
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.width(barWidth + 4.dp),
+                        ) { focused ->
+                            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(if (secs >= 60) WatchStats.hoursText(secs) else "", color = TunerColors.TextSecondary, fontSize = if (narrow) 10.sp else 12.sp, maxLines = 1)
+                                if (secs >= 60) {
+                                    Box(
+                                        Modifier.padding(vertical = 4.dp).width(barWidth).height((barHeight * secs / max).coerceAtLeast(3f).dp)
+                                            .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                                            .background(if (picked == i || focused) Color.White else TunerColors.Accent)
+                                    )
+                                } else Spacer(Modifier.height(8.dp))
+                                Text(label, color = if (picked == i) TunerColors.Accent else Color.White, fontSize = if (narrow) 12.sp else 14.sp)
+                            }
+                        }
                     }
                 }
+                if (limitSecs > 0) {
+                    // The daily limit as a line across the bars (bars sit above the 4dp gap and the day name).
+                    val labelSpace = if (narrow) 20.dp else 22.dp
+                    Box(
+                        Modifier.align(Alignment.BottomStart).padding(bottom = labelSpace + 4.dp + (barHeight * limitSecs / max).dp)
+                            .fillMaxWidth().height(2.dp).background(Color(0xAAFFC46B))
+                    )
+                }
+            }
+            if (limitSecs > 0) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                    Text("— daily limit ${WatchStats.hoursText(limitSecs)}", color = Color(0xFFFFC46B), fontSize = 14.sp)
+                    if (!vm.activeProfile.kids) {
+                        Spacer(Modifier.width(10.dp))
+                        PillButton("Change limit", { vm.startEditProfile(profile) }, compact = true)
+                    }
+                }
+            } else if (profile.kids && !vm.activeProfile.kids) {
+                PillButton("Set a daily limit", { vm.startEditProfile(profile) }, Modifier.padding(top = 6.dp), compact = true)
+            }
+            // The day that was tapped.
+            picked?.let { s.dayDetails.getOrNull(it) }?.let { d ->
+                Spacer(Modifier.height(14.dp))
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(TunerColors.Panel).padding(12.dp)) {
+                    Text("${d.date} · ${WatchStats.hoursText(d.seconds)}", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    if (d.lateSeconds >= 60) Text("🌙 ${WatchStats.hoursText(d.lateSeconds)} after ${WatchStats.hourText(s.lateFrom)}", color = Color(0xFFFFC46B), fontSize = 14.sp)
+                    Spacer(Modifier.height(6.dp))
+                    if (d.titles.isEmpty()) Text("Nothing watched", color = TunerColors.TextSecondary, fontSize = 15.sp)
+                    d.titles.forEach { (t, secs) -> TitleRow(vm, t, secs, s) }
+                }
+            }
+        }
+        // Channels, with YouTube split into the YouTubers watched.
+        val where = buildList {
+            val ytTotal = s.channels.firstOrNull { it.first == "YouTube" }?.second ?: 0L
+            addAll(s.channels.filter { it.first != "YouTube" || s.youtubers.isEmpty() })
+            if (s.youtubers.isNotEmpty()) {
+                addAll(s.youtubers.map { "▶ " + it.first to it.second })
+                val rest = ytTotal - s.youtubers.sumOf { it.second }
+                if (rest >= 60) add("▶ Other YouTube" to rest)
+            }
+        }.sortedByDescending { it.second }
+        // Kinds of programme only when they say more than the channels do.
+        val kindsHelp = s.genres.any { it.first !in setOf("YouTube", "Film", "Films", "Series", "Drama", "Other") }
+        val breakdown: @Composable () -> Unit = {
+            StatList(if (s.youtubers.isNotEmpty()) "Channels and YouTubers" else "Top channels", where, 8)
+            if (kindsHelp) {
+                Spacer(Modifier.height(18.dp))
+                StatList("Kinds of programme", s.genres)
+            }
+            if (s.devices.size > 1) {
+                Spacer(Modifier.height(18.dp))
+                StatList("Where", s.devices)
             }
         }
         // Kids: what they actually watched, and what was stopped or blocked.
         val kidsExtras: @Composable () -> Unit = {
             if (profile.kids) {
                 Spacer(Modifier.height(18.dp))
-                StatList("What they watched", s.titles, 10)
+                Text("What they watched", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                if (s.titles.isEmpty()) Text("Nothing yet", color = TunerColors.TextSecondary, fontSize = 15.sp)
+                s.titles.take(10).forEach { (t, secs) -> TitleRow(vm, t, secs, s) }
                 Spacer(Modifier.height(18.dp))
                 Text("Stopped or blocked", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
@@ -567,9 +657,7 @@ fun StatsScreen(vm: TunerViewModel) {
         if (narrow) {
             week()
             Spacer(Modifier.height(24.dp))
-            StatList("Top channels", s.channels)
-            Spacer(Modifier.height(18.dp))
-            StatList("Kinds of programme", s.genres)
+            breakdown()
             kidsExtras()
             Spacer(Modifier.height(24.dp))
         } else {
@@ -579,16 +667,44 @@ fun StatsScreen(vm: TunerViewModel) {
                     kidsExtras()
                 }
                 Spacer(Modifier.width(32.dp))
-                Column(Modifier.width(330.dp)) {
-                    StatList("Top channels", s.channels)
-                    Spacer(Modifier.height(18.dp))
-                    StatList("Kinds of programme", s.genres)
+                Column(Modifier.width(330.dp).fillMaxHeight().verticalScroll(rememberScrollState())) {
+                    breakdown()
                     if (!profile.kids && s.titles.isNotEmpty()) {
                         Spacer(Modifier.height(18.dp))
-                        StatList("Most watched", s.titles)
+                        Text("Most watched", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(6.dp))
+                        s.titles.take(8).forEach { (t, secs) -> TitleRow(vm, t, secs, s) }
                     }
                 }
             }
+        }
+    }
+}
+
+/** A programme or video watched: its picture (YouTube), name and time; YouTube ones play when picked. */
+@Composable
+private fun TitleRow(vm: TunerViewModel, title: String, secs: Long, s: WatchStats.Summary) {
+    val pic = s.pictures[title]
+    val id = s.videoIds[title]
+    val name = title.removePrefix("▶ ")
+    FocusSurface(
+        onClick = {
+            if (id != null) vm.playYouTube(com.titanejstudios.tuner.integrations.YouTube.Video(id, name, "", pic, 0L))
+        },
+        shape = RoundedCornerShape(6.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) { focused ->
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (pic != null) {
+                AsyncImage(pic, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.width(64.dp).height(36.dp).clip(RoundedCornerShape(4.dp)))
+                Spacer(Modifier.width(10.dp))
+            } else if (title.startsWith("▶ ")) {
+                Text("▶", color = TunerColors.TextSecondary, fontSize = 14.sp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(name, color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(12.dp))
+            Text(WatchStats.hoursText(secs), color = Color.White, fontSize = 15.sp)
         }
     }
 }
@@ -601,6 +717,7 @@ private fun StatList(title: String, rows: List<Pair<String, Long>>, show: Int = 
     rows.take(show).forEach { (name, secs) ->
         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
             Text(name, color = TunerColors.TextSecondary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(12.dp))
             Text(WatchStats.hoursText(secs), color = Color.White, fontSize = 15.sp)
         }
     }

@@ -1443,6 +1443,12 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     private var tvShare: TvShare? = null
     internal val pendingStats = HashMap<Pair<String, String>, Long>()
     internal val pendingTitles = HashMap<String, Long>()
+    /** Watch time by (part, key): "h" hour of the day, "y" YouTuber. */
+    internal val pendingParts = HashMap<Pair<String, String>, Long>()
+    /** (part, title) → value: "i" picture, "v" YouTube video id. */
+    internal val pendingInfo = HashMap<Pair<String, String>, String>()
+    /** Watch time: 0 = this week, 1 = the week before… */
+    var statsWeeksBack by mutableStateOf(0); internal set
     /** When something was playing (quarter-hours, last week) – so "Missed it?" knows what aired while you were away. */
     private val watchingSlots: HashSet<Long> by lazy {
         store.watchingSlots.split(',').mapNotNull { it.toLongOrNull() }.toHashSet()
