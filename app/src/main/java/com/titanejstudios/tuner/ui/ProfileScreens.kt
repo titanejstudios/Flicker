@@ -121,6 +121,10 @@ fun ProfileEditScreen(vm: TunerViewModel) {
     var ytOnly by remember { mutableStateOf(existing?.ytApprovedOnly ?: false) }
     var ytChannels by remember { mutableStateOf(existing?.ytChannels ?: emptyList()) }
     var maxCert by remember { mutableStateOf(existing?.maxCertificate ?: "") }
+    var chores by remember { mutableStateOf(existing?.chores ?: emptyList()) }
+    var choreCap by remember { mutableIntStateOf(existing?.choreCapMinutes ?: 60) }
+    var addingChore by remember { mutableStateOf<String?>(null) }
+    var namingChore by remember { mutableStateOf(false) }
     var pickingChannels by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
     LaunchedEffect(pickingChannels) {
@@ -143,7 +147,30 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                 ytChannels = ytChannels,
                 maxCertificate = maxCert,
                 plexReports = vm.profiles.firstOrNull { it.id == existing?.id }?.plexReports ?: -1,
+                chores = if (kids) chores else emptyList(),
+                choreCapMinutes = choreCap,
             )
+        )
+    }
+
+    if (namingChore) {
+        TextInputDialog(
+            title = "A chore",
+            hint = "e.g. Walk the dog",
+            onDismiss = { namingChore = false },
+            onDone = { namingChore = false; if (it.isNotBlank()) addingChore = it.trim() },
+        )
+    }
+    addingChore?.let { name ->
+        MenuDialog(
+            title = "How many minutes is \"$name\" worth?",
+            items = com.titanejstudios.tuner.data.Chores.minuteChoices.map { m ->
+                MenuItem("$m minutes") {
+                    chores = chores.filterNot { it.substringBefore('\t') == name } + com.titanejstudios.tuner.data.Chores.Chore(name, m).encode()
+                    addingChore = null
+                }
+            },
+            onDismiss = { addingChore = null },
         )
     }
 
@@ -229,6 +256,30 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             limitChoices.forEach { m ->
                                 PillButton(if (m == 0) "No limit" else "$m min", { limit = m }, selected = limit == m, compact = true)
+                            }
+                        }
+                    }
+                }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("⭐ Chores – jobs that earn extra TV. They ask, you tick them off on your phone (or here with the PIN)", color = TunerColors.TextSecondary, fontSize = 16.sp)
+                        val list = com.titanejstudios.tuner.data.Chores.parse(chores)
+                        list.forEach { c ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("${c.name} · ${c.minutes} min", color = Color.White, fontSize = 16.sp)
+                                PillButton("Remove", { chores = chores.filterNot { it.substringBefore('\t') == c.name } }, compact = true)
+                            }
+                        }
+                        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val names = list.map { it.name }.toSet()
+                            val ideas = com.titanejstudios.tuner.data.Chores.suggestions.filter { it !in names }
+                            items(ideas.size) { i -> PillButton("+ ${ideas[i]}", { addingChore = ideas[i] }, compact = true) }
+                            item { PillButton("+ Your own…", { namingChore = true }, compact = true) }
+                        }
+                        Text("Most chores can earn in a day", color = TunerColors.TextSecondary, fontSize = 14.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            com.titanejstudios.tuner.data.Chores.capChoices.forEach { m ->
+                                PillButton(if (m == 0) "No cap" else "$m min", { choreCap = m }, selected = choreCap == m, compact = true)
                             }
                         }
                     }

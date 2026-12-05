@@ -3250,16 +3250,17 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     /** From a grown-up's phone (or another TV): extra minutes today for a kids' profile on every linked TV. */
-    fun sendBonusTime(kid: Profile, minutes: Int) {
+    fun sendBonusTime(kid: Profile, minutes: Int, chore: String? = null) {
         val give = {
             val tvs = link.tvs
             // This device too, if it's a TV that profile uses.
             if (!isPhone) store.addBonus(kid.id, today(), minutes)
+            if (chore != null) store.addChoreDone(kid.id, today(), chore, minutes)
             if (tvs.isEmpty()) showNotice(if (isPhone) "No linked TVs found – is Flicker open on them?" else "+$minutes minutes for ${kid.name} today")
             else {
                 var told = 0
                 tvs.forEach { tv ->
-                    link.send(tv, JSONObject().put("kind", "bonus").put("profile", kid.id).put("minutes", minutes)) { problem ->
+                    link.send(tv, JSONObject().put("kind", "bonus").put("profile", kid.id).put("minutes", minutes).apply { if (chore != null) put("chore", chore) }) { problem ->
                         told++
                         if (told == tvs.size) showNotice(if (problem == null) "+$minutes minutes for ${kid.name} today ✓" else problem)
                     }
@@ -3274,10 +3275,14 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         val minutes = j.optInt("minutes").coerceIn(0, 240)
         val kid = profiles.firstOrNull { it.id == pid } ?: return
         if (minutes == 0) return
-        if (isBedtimeNow() && activeProfile.id == pid) bedtimeOverrideUntil = System.currentTimeMillis() + minutes * 60_000L
+        val chore = j.optString("chore").takeIf { it.isNotBlank() }
+        // Chore minutes never stretch past bedtime; a grown-up's own extra time can.
+        if (chore == null && isBedtimeNow() && activeProfile.id == pid) bedtimeOverrideUntil = System.currentTimeMillis() + minutes * 60_000L
         else store.addBonus(pid, today(), minutes)
-        if (activeProfile.id == pid) timesUp = false
-        showNotice("🎁 ${from.ifBlank { "A grown-up" }} gave ${kid.name} $minutes more minutes")
+        if (chore != null) store.addChoreDone(pid, today(), chore, minutes)
+        if (activeProfile.id == pid && !isBedtimeNow()) timesUp = false
+        choresVersion++
+        showNotice(if (chore != null) "⭐ ${kid.name}: $chore – +$minutes minutes" else "🎁 ${from.ifBlank { "A grown-up" }} gave ${kid.name} $minutes more minutes")
     }
 
     fun dismissTimesUp() {
@@ -5870,7 +5875,82 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     // ---------------- Kids: ask a grown-up for more time ----------------
 
-    class TimeRequest(val from: String, val profileId: String, val kidName: String)
+    class TimeRequest(val from: String, val profileId: String, val kidName: String, val chore: String? = null, val choreMinutes: Int = 0)
+
+    // ---------------- Chores for screen time ----------------
+
+    /** Bumped when a chore is ticked off (redraws lists). */
+    var choresVersion by mutableStateOf(0); private set
+
+    fun choresFor(p: Profile): List<com.titanejstudios.tuner.data.Chores.Chore> = com.titanejstudios.tuner.data.Chores.parse(p.chores)
+
+    fun choresDoneToday(p: Profile): Set<String> = com.titanejstudios.tuner.data.Chores.doneNames(store.choresDone(p.id, today()))
+
+    fun choreMinutesToday(p: Profile): Int = com.titanejstudios.tuner.data.Chores.earned(store.choresDone(p.id, today()))
+
+    /** Chores ticked off on each of the last 7 days (newest first): day label to "name +15". */
+    fun choreWeek(p: Profile): List<Pair<String, List<String>>> {
+        val cal = java.util.Calendar.getInstance()
+        val label = java.text.SimpleDateFormat("EEEE", java.util.Locale.UK)
+        return (0 until 7).mapNotNull {
+            val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(cal.time)
+            val done = store.choresDone(p.id, day).map { l -> l.substringBefore('\t') + " +" + l.substringAfter('\t') + " min" }.sorted()
+            val name = if (it == 0) "Today" else label.format(cal.time)
+            cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+            if (done.isEmpty()) null else name to done
+        }
+    }
+
+    /** A grown-up ticks [chore] off for [kid]: the minutes go on today's time on every linked TV. */
+    fun approveChore(kid: Profile, chore: com.titanejstudios.tuner.data.Chores.Chore) {
+        if (chore.name in choresDoneToday(kid)) return showNotice("${chore.name} is already ticked off today")
+        val give = com.titanejstudios.tuner.data.Chores.grant(chore, choreMinutesToday(kid), kid.choreCapMinutes)
+        if (give <= 0) return showNotice("${kid.name} has earned the most chores can give today (${kid.choreCapMinutes} min)")
+        sendBonusTime(kid, give, chore.name)
+        choresVersion++
+    }
+
+    /** The child says they've done [chore]: ask a grown-up's phone, or a grown-up here with the PIN. */
+    fun askChore(chore: com.titanejstudios.tuner.data.Chores.Chore) {
+        val kid = activeProfile
+        if (!kid.kids) return approveChore(kid, chore)
+        if (chore.name in choresDoneToday(kid)) return showNotice("Already ticked off today – well done!")
+        if (!link.linked) {
+            if (pin != null) requestPin { approveChore(kid, chore) } else showNotice("Ask a grown-up to tick it off on Flicker")
+            return
+        }
+        link.search()
+        showNotice("📱 Asking a grown-up to tick off ${chore.name}…")
+        viewModelScope.launch {
+            delay(3_000)
+            val phones = link.peers.filter { it.phone }.ifEmpty { link.peers }
+            if (phones.isEmpty()) {
+                if (pin != null) requestPin { approveChore(kid, chore) } else showNotice("Couldn't find a grown-up's phone – ask them to tick it off here")
+                return@launch
+            }
+            phones.forEach { p ->
+                link.send(p, JSONObject().put("kind", "askmore").put("profile", kid.id).put("name", kid.name).put("chore", chore.name).put("minutes", chore.minutes)) { }
+            }
+            showNotice("📱 Asked! The minutes appear when a grown-up says yes")
+        }
+    }
+
+    /** Grown-up, here on the TV: tick it off with the PIN. */
+    fun approveChoreHere(chore: com.titanejstudios.tuner.data.Chores.Chore) {
+        val kid = activeProfile
+        if (pin == null) return showNotice("Set a PIN first (Settings › Profiles) so only grown-ups can tick chores off")
+        // sendBonusTime asks for the PIN, but a kids' profile can't send – so check it here first.
+        requestPin {
+            val give = com.titanejstudios.tuner.data.Chores.grant(chore, choreMinutesToday(kid), kid.choreCapMinutes)
+            if (chore.name in choresDoneToday(kid) || give <= 0) return@requestPin showNotice("Nothing more to earn for that today")
+            store.addBonus(kid.id, today(), give)
+            store.addChoreDone(kid.id, today(), chore.name, give)
+            link.tvs.forEach { tv -> link.send(tv, JSONObject().put("kind", "bonus").put("profile", kid.id).put("minutes", give).put("chore", chore.name)) { } }
+            if (!isBedtimeNow()) timesUp = false
+            choresVersion++
+            showNotice("⭐ ${chore.name} – +$give minutes")
+        }
+    }
 
     /** A child somewhere in the house is asking for more TV (shown on grown-ups' devices). */
 
@@ -5896,13 +5976,20 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     private fun receiveTimeRequest(from: String, j: JSONObject) {
         if (activeProfile.kids) return
-        timeRequest = TimeRequest(from.ifBlank { "The TV" }, j.optString("profile"), j.optString("name").ifBlank { "Your child" })
+        timeRequest = TimeRequest(
+            from.ifBlank { "The TV" }, j.optString("profile"), j.optString("name").ifBlank { "Your child" },
+            j.optString("chore").takeIf { it.isNotBlank() }, j.optInt("minutes"),
+        )
     }
 
     fun answerTimeRequest(minutes: Int) {
         val r = timeRequest ?: return
         timeRequest = null
         val kid = profiles.firstOrNull { it.id == r.profileId } ?: profiles.firstOrNull { it.name.equals(r.kidName, true) }
+        if (minutes > 0 && kid != null && r.chore != null) {
+            approveChore(kid, choresFor(kid).firstOrNull { it.name == r.chore } ?: com.titanejstudios.tuner.data.Chores.Chore(r.chore, r.choreMinutes))
+            return
+        }
         if (minutes > 0 && kid != null) {
             sendBonusTime(kid, minutes)
             return

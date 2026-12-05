@@ -183,3 +183,30 @@ class AdBreaksTest {
         assertEquals("0:09", ab.text(9))
     }
 }
+
+class ChoresTest {
+    private val ch = com.titanejstudios.tuner.data.Chores
+
+    @Test
+    fun choresEarnUpToTheDailyCap() {
+        val list = ch.parse(listOf("🛏 Make your bed\t15", "📚 Homework\t30", "broken", "Zero\t0"))
+        assertEquals(2, list.size)
+        val bed = list[0]
+        assertEquals(15, ch.grant(bed, earnedToday = 0, cap = 60))
+        assertEquals(10, ch.grant(bed, earnedToday = 50, cap = 60))   // only what's left under the cap
+        assertEquals(0, ch.grant(bed, earnedToday = 60, cap = 60))
+        assertEquals(15, ch.grant(bed, earnedToday = 500, cap = 0))   // no cap
+        val done = setOf("🛏 Make your bed\t15", "📚 Homework\t30")
+        assertEquals(45, ch.earned(done))
+        assertTrue("📚 Homework" in ch.doneNames(done))
+        assertEquals("A b\t20", ch.Chore("A\tb", 20).encode())
+    }
+
+    @Test
+    fun choresTravelWithTheProfile() {
+        val p = com.titanejstudios.tuner.data.Profile("k", "Sam", kids = true, chores = listOf("Tidy\t10"), choreCapMinutes = 90)
+        val back = com.titanejstudios.tuner.data.Store.profilesFromJson(com.titanejstudios.tuner.data.Store.profilesToJson(listOf(p))).single()
+        assertEquals(listOf("Tidy\t10"), back.chores)
+        assertEquals(90, back.choreCapMinutes)
+    }
+}

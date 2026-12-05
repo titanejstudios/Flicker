@@ -340,6 +340,11 @@ class Store(context: Context) {
     fun usageSeconds(profileId: String, day: String): Long = prefs.getLong("usage_${profileId}_$day", 0L)
     fun addUsage(profileId: String, day: String, seconds: Long) =
         prefs.edit().putLong("usage_${profileId}_$day", usageSeconds(profileId, day) + seconds).apply()
+    /** Chores ticked off for a profile on a day, as "name\tminutes". */
+    fun choresDone(profileId: String, day: String): Set<String> = prefs.getStringSet("chores_${profileId}_$day", emptySet())?.toSet() ?: emptySet()
+    fun addChoreDone(profileId: String, day: String, chore: String, minutes: Int) =
+        prefs.edit().putStringSet("chores_${profileId}_$day", choresDone(profileId, day).filterNot { it.substringBefore('\t') == chore }.toSet() + "$chore\t$minutes").apply()
+
     fun bonusMinutes(profileId: String, day: String): Int = prefs.getInt("bonus_${profileId}_$day", 0)
     fun addBonus(profileId: String, day: String, minutes: Int) =
         prefs.edit().putInt("bonus_${profileId}_$day", bonusMinutes(profileId, day) + minutes).apply()
@@ -1316,6 +1321,7 @@ class Store(context: Context) {
                         .put("bedtime", it.bedtimeMinutes).put("colour", it.colour).put("icon", it.icon).put("yt", it.youtube)
                         .put("yt_only", it.ytApprovedOnly).put("yt_ch", JSONArray(it.ytChannels)).put("cert", it.maxCertificate)
                         .put("plex_rep", it.plexReports)
+                        .put("chores", JSONArray(it.chores)).put("chore_cap", it.choreCapMinutes)
                 )
             }
             return arr
@@ -1338,6 +1344,8 @@ class Store(context: Context) {
                 ytChannels = o.optJSONArray("yt_ch")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
                 maxCertificate = o.optString("cert"),
                 plexReports = o.optInt("plex_rep", -1),
+                chores = o.optJSONArray("chores")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+                choreCapMinutes = o.optInt("chore_cap", 60),
             )
         }
         const val DEFAULT_UPDATE_REPO = "titanejstudios/Flicker"
