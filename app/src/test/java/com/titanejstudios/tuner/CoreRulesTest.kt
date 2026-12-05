@@ -91,3 +91,31 @@ class CoreRulesTest {
         assertEquals(2, two.map { it.key }.distinct().size)
     }
 }
+
+class WatchTimeTest {
+    @Test
+    fun lateWatchingYouTubersAndDevices() {
+        val cal = java.util.Calendar.getInstance().apply { set(2026, 11, 5, 20, 0, 0) }
+        val now = cal.timeInMillis
+        val day = com.titanejstudios.tuner.data.WatchStats.dayKey(now)
+        val ws = com.titanejstudios.tuner.data.WatchStats
+        var phone = ws.add("{}", day, "YouTube", "YouTube", 3600)
+        phone = ws.addPart(phone, day, "y", "MrBeast", 3000)
+        phone = ws.addPart(phone, day, "h", "21", 1800)
+        phone = ws.addPart(phone, day, "h", "19", 1800)
+        phone = ws.addTitle(phone, day, "▶ Bus video", 3600)
+        phone = ws.putInfo(phone, day, "v", "▶ Bus video", "abc123")
+        val tv = ws.add("{}", day, "CBBC", "Kids", 1200)
+        val merged = ws.merge(ws.tagDevice(phone, "Pixel"), ws.tagDevice(tv, "Living room TV"))
+        val s = ws.summary(merged, now, bedtimeMinutes = 20 * 60 + 30)
+        assertEquals(4800L, s.totalSeconds)
+        assertEquals(1800L, s.lateSeconds)                      // after 8pm (bedtime 8:30)
+        assertEquals(listOf("Pixel", "Living room TV"), s.devices.map { it.first })
+        assertEquals("MrBeast", s.youtubers.first().first)
+        assertEquals("abc123", s.videoIds["▶ Bus video"])
+        assertEquals(4800L, s.dayDetails.last().seconds)       // today is the last bar
+        // A week back is empty, and 9pm is the default late time.
+        assertEquals(0L, ws.summary(merged, now, weeksBack = 1).totalSeconds)
+        assertEquals(21, ws.lateFromHour(-1))
+    }
+}

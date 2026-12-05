@@ -119,6 +119,7 @@ internal fun TunerViewModel.trackStats(flush: Boolean) {
         }
         val key = name to (genre ?: "Other")
         pendingStats[key] = (pendingStats[key] ?: 0L) + 15L
+        noteHour()
         noteWatchingSlot(System.currentTimeMillis())
         if (m is PlayMode.Live) pendingHabits[m.channel.id] = (pendingHabits[m.channel.id] ?: 0L) + 15L
         if (m is PlayMode.Live) {
@@ -153,6 +154,13 @@ internal fun TunerViewModel.trackStats(flush: Boolean) {
         pendingStats[key] = (pendingStats[key] ?: 0L) + 15L
         val t = "▶ " + yt.title
         pendingTitles[t] = (pendingTitles[t] ?: 0L) + 15L
+        noteHour()
+        if (yt.channel.isNotBlank()) {
+            val yk = "y" to yt.channel
+            pendingParts[yk] = (pendingParts[yk] ?: 0L) + 15L
+        }
+        pendingInfo["v" to t] = yt.id
+        yt.thumb?.let { pendingInfo["i" to t] = it }
         noteWatchingSlot(System.currentTimeMillis())
     }
     if (flush) saveWatchingSlots()
@@ -162,7 +170,11 @@ internal fun TunerViewModel.trackStats(flush: Boolean) {
         var json = store.stats(pid)
         for ((k, secs) in pendingStats) json = WatchStats.add(json, day, k.first, k.second, secs)
         for ((title, secs) in pendingTitles) json = WatchStats.addTitle(json, day, title, secs)
+        for ((k, secs) in pendingParts) json = WatchStats.addPart(json, day, k.first, k.second, secs)
+        for ((k, v) in pendingInfo) json = WatchStats.putInfo(json, day, k.first, k.second, v)
         pendingTitles.clear()
+        pendingParts.clear()
+        pendingInfo.clear()
         pendingStats.clear()
         store.setStats(pid, json)
     }
@@ -182,38 +194,55 @@ internal fun TunerViewModel.trackStats(flush: Boolean) {
     }
 }
 
-internal fun TunerViewModel.openStats(profile: Profile = activeProfile) {
+/** Counts these 15 seconds against the hour of the day (for "watching late"). */
+private fun TunerViewModel.noteHour() {
+    val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY).toString()
+    val k = "h" to h
+    pendingParts[k] = (pendingParts[k] ?: 0L) + 15L
+}
+
+/** Watch time for an earlier (or later) week, on the same profile. */
+internal fun TunerViewModel.statsWeek(weeksBack: Int) {
+    statsWeeksBack = weeksBack.coerceIn(0, 3)
+    openStats(statsProfile ?: activeProfile, keepWeek = true)
+}
+
+internal fun TunerViewModel.openStats(profile: Profile = activeProfile, keepWeek: Boolean = false) {
     trackStats(flush = true)
     if (screen != Screen.Stats) navigate(Screen.Stats)
+    if (!keepWeek) statsWeeksBack = 0
+    val back = statsWeeksBack
+    val bed = profile.bedtimeMinutes
     statsProfile = profile
     statsSummary = null
     val pid = profile.id
     statsBlocked = blockedThisWeek(profile)
     viewModelScope.launch {
-        statsSummary = withContext(Dispatchers.Default) { WatchStats.summary(store.stats(pid), System.currentTimeMillis()) }
+        statsSummary = withContext(Dispatchers.Default) { WatchStats.summary(store.stats(pid), System.currentTimeMillis(), back, bed) }
         // A kids' profile: add in what they watched on the other linked devices (the TVs).
         val k = store.linkKey
         // No linked devices seen yet: look, then add theirs in.
         if (profile.kids && k != null && link.peers.isEmpty()) {
-            link.search { if (statsProfile?.id == pid && screen == Screen.Stats && link.peers.isNotEmpty()) openStats(profile) }
+            link.search { if (statsProfile?.id == pid && screen == Screen.Stats && link.peers.isNotEmpty()) openStats(profile, keepWeek = true) }
             return@launch
         }
         if (profile.kids && k != null && link.peers.isNotEmpty()) {
             val peers = link.peers
             val (merged, blocked) = withContext(Dispatchers.IO) {
-                var json = store.stats(pid)
+                var json = WatchStats.tagDevice(store.stats(pid), link.deviceName)
                 val lines = ArrayList(store.blockedLog(pid))
                 for (p in peers) runCatching {
                     val o = com.titanejstudios.tuner.integrations.LinkServer.state(p.host, p.port, k).optJSONObject("kidsweek")?.optJSONObject(pid)
                     if (o != null) {
-                        json = WatchStats.merge(json, o.optString("stats", "{}"))
+                        json = WatchStats.merge(json, WatchStats.tagDevice(o.optString("stats", "{}"), p.name))
                         o.optJSONArray("blocked")?.let { a -> for (i in 0 until a.length()) lines += a.optString(i) }
                     }
                 }
                 json to lines
             }
             if (statsProfile?.id != pid) return@launch
-            statsSummary = withContext(Dispatchers.Default) { WatchStats.summary(merged, System.currentTimeMillis()) }
+            if (statsWeeksBack != back) return@launch
+            statsSummary = withContext(Dispatchers.Default) { WatchStats.summary(merged, System.currentTimeMillis(), back, bed) }
             val weekAgo = System.currentTimeMillis() - 7 * 86_400_000L
             statsBlocked = blocked.distinct().mapNotNull { l ->
                 val parts = l.split('\t')
