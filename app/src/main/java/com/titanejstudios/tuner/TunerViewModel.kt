@@ -7279,18 +7279,38 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         togetherAt = System.currentTimeMillis()
     }
 
-    /** Watches for pauses and jumps here and tells the other device. */
+    /** What's playing, as a key: a different one means you changed channel (or programme). */
+    private fun togetherKey(): String? = when (val m = mode) {
+        is PlayMode.Live -> "c:" + m.channel.id
+        is PlayMode.CatchupPlay -> "u:" + m.channel.id + "@" + m.programme.start
+        is PlayMode.Vod -> "v:" + m.contentId
+        else -> null
+    }
+
+    /** Watches for pauses, jumps and channel changes here and tells the other device. */
     private fun startTogether(peer: com.titanejstudios.tuner.features.LinkFeature.Peer) {
         togetherJob?.cancel()
         togetherWith = peer
         togetherJob = viewModelScope.launch {
             delay(3_000)
             togetherBaseline()
+            var lastKey = togetherKey()
             while (togetherWith === peer) {
                 delay(700)
                 if (mode == null) {
                     stopTogether()
                     break
+                }
+                // Changed channel (or what's playing) here: the other device follows.
+                val key = togetherKey()
+                if (key != null && key != lastKey) {
+                    lastKey = key
+                    sendable()?.let { what ->
+                        link.send(peer, what.put("together", true).put("follow", true)) { }
+                    }
+                    delay(1_500)
+                    togetherBaseline()
+                    continue
                 }
                 val paused = playback.isPaused
                 val pos = playback.positionMs
@@ -7415,7 +7435,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             else link.search { link.peers.firstOrNull { it.name == from }?.let { startTogether(it) } }
         }
         if (ok) {
-            showNotice((if (j.optBoolean("together")) "👫 Watching together with " else "▶ Sent from ") + from.ifBlank { "another device" })
+            showNotice(
+                when {
+                    j.optBoolean("follow") -> "👫 ${from.ifBlank { "The other device" }} changed to " + (j.optString("title").takeIf { it.isNotBlank() && it != "null" } ?: j.optString("name"))
+                    j.optBoolean("together") -> "👫 Watching together with " + from.ifBlank { "another device" }
+                    else -> "▶ Sent from " + from.ifBlank { "another device" }
+                }
+            )
             if (!inForeground) {
                 // Bring Flicker to the front (allowed because it may draw over other apps).
                 runCatching {
