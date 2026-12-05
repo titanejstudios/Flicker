@@ -286,7 +286,7 @@ private fun GuideHeader(
     Row(Modifier.fillMaxWidth().height(160.dp)) {
         Column(Modifier.weight(1f)) {
             val channel = focused?.first
-            val p = focused?.second
+            val p = focused?.second?.let { vm.spoilerSafe(it) }
             Text(
                 p?.title ?: channel?.name ?: "TV Guide",
                 fontSize = 28.sp,
@@ -353,7 +353,7 @@ private fun GuideHeader(
                     Modifier.size(width = 210.dp, height = 118.dp).clip(RoundedCornerShape(10.dp)).background(TunerColors.Panel),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val pic = focused?.second?.image
+                    val pic = focused?.second?.let { vm.spoilerSafe(it) }?.image
                     if (pic != null) coil.compose.AsyncImage(model = pic, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     else Text(
                         if (vm.guidePreview && !vm.liteOn) "Rest on a programme\nthat's on now to\npreview it here" else "📺",

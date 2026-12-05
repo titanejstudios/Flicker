@@ -207,8 +207,9 @@ private fun CatchupList(vm: TunerViewModel, ch: Channel, channels: List<Channel>
                     Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(hhmm(p.start), color = TunerColors.TextSecondary, fontSize = 16.sp, modifier = Modifier.width(64.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(p.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            p.desc?.let {
+                            val shown = vm.spoilerSafe(p)
+                            Text(shown.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            shown.desc?.let {
                                 Text(it, color = if (focused) Color(0xDDFFFFFF) else TunerColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -275,9 +276,10 @@ private fun CatchupResults(vm: TunerViewModel, all: List<Channel>, query: String
                         ChannelLogo(ch.logo, ch.name, Modifier.size(width = 64.dp, height = 38.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(p.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val shown = vm.spoilerSafe(p)
+                            Text(shown.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                listOfNotNull(ch.name, p.desc).joinToString("  ·  "),
+                                listOfNotNull(ch.name, shown.desc).joinToString("  ·  "),
                                 color = if (focused) Color(0xDDFFFFFF) else TunerColors.TextSecondary,
                                 fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )

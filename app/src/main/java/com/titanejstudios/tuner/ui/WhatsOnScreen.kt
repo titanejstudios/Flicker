@@ -238,7 +238,8 @@ fun WhatsOnScreen(vm: TunerViewModel) {
             if (Genres.of(p.category, p.title, ch.group) == "Film") add(MenuItem("Film details & trailer") { vm.openFilmInfo(p.title, false) })
             add(MenuItem(if (ch.id in vm.favouriteSet) "Remove channel from favourites" else "Add channel to favourites") { vm.toggleFavourite(ch.id) })
         }
-        MenuDialog(p.title, items, onDismiss = { menuFor = null }, subtitle = "${ch.name} · ${dayLabel(p.start)} ${hhmm(p.start)} – ${hhmm(p.stop)}" + (p.desc?.let { "\n$it" } ?: ""))
+        val shown = vm.spoilerSafe(p)
+        MenuDialog(shown.title, items, onDismiss = { menuFor = null }, subtitle = "${ch.name} · ${dayLabel(p.start)} ${hhmm(p.start)} – ${hhmm(p.stop)}" + (shown.desc?.let { "\n$it" } ?: ""))
     }
 }
 
@@ -254,6 +255,8 @@ private fun Modifier.upTo(target: FocusRequester): Modifier = this.onPreviewKeyE
 /** The best picture for a show: the guide's own, a film's backdrop, or a TV show's from TMDB. */
 private fun pictureFor(vm: TunerViewModel, e: WhatsOn.Entry): String? {
     val t = e.programme.title.trim()
+    val shown = vm.spoilerSafe(e.programme)
+    if (shown !== e.programme) return null
     return e.programme.image ?: vm.filmLookups[t]?.backdrop ?: vm.showPictures[t]
 }
 
@@ -301,7 +304,7 @@ private fun detailLine(e: WhatsOn.Entry, film: com.titanejstudios.tuner.integrat
 private fun WhatsOnStrip(vm: TunerViewModel, e: WhatsOn.Entry?, film: com.titanejstudios.tuner.integrations.Tmdb.Info?, modifier: Modifier) {
     Box(modifier) {
         if (e == null) return@Box
-        val p = e.programme
+        val p = vm.spoilerSafe(e.programme)
         Column(Modifier.fillMaxWidth(0.6f).fillMaxHeight().padding(top = 4.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 badgesFor(e, vm.now).forEach { (t, c) -> Badge(t, c) }

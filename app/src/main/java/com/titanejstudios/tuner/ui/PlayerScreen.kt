@@ -1410,7 +1410,7 @@ private fun MiniGuideOverlay(vm: TunerViewModel, current: Channel, modifier: Mod
                     }
                 }
             }
-            progs.getOrNull(progIndex)?.let { p ->
+            progs.getOrNull(progIndex)?.let { vm.spoilerSafe(it) }?.let { p ->
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     GenreChip(p.category)

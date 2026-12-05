@@ -258,6 +258,7 @@ internal fun TunerViewModel.playRecording(rec: Recording) {
         return
     }
     mode = PlayMode.RecordingPlay(rec)
+    markSpoilerSeen(rec.title, rec.start + 10 * 60_000L)
     val stillRecording = { store.recordings.any { it.id == rec.id && it.status == RecStatus.RECORDING } }
     playback.play(
         Uri.fromFile(f).toString(),

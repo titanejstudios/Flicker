@@ -126,6 +126,7 @@ internal fun TunerViewModel.trackStats(flush: Boolean) {
             val now = System.currentTimeMillis()
             val p = nowNext(m.channel.id, now).first
             val w = liveWatch
+            if (p != null) markSpoilerSeen(p.title, p.start)
             if (p != null && w != null && w.channelId == m.channel.id && w.start == p.start) {
                 w.seconds += 15
                 w.lastSeen = now
