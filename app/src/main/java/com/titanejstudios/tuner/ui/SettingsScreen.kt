@@ -628,6 +628,15 @@ fun SettingsScreen(vm: TunerViewModel) {
                     onClick = { if (vm.plexLinked) vm.navigate(Screen.Plex) else vm.linkPlex() },
                 )
             }
+            item {
+                SettingRow(
+                    "Emby & Jellyfin",
+                    subtitle = if (vm.media.linked) vm.media.servers.joinToString(" · ") { "${it.label}: ${it.name}" }
+                    else "Sign in to your own Emby or Jellyfin server – Continue watching on Home, your libraries in Films & TV",
+                    detail = if (vm.media.linked) "Signed in" else "Sign in",
+                    onClick = { vm.openMediaServers() },
+                )
+            }
             if (vm.plexLinked) {
                 item {
                     SettingRow(

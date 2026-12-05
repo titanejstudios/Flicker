@@ -100,6 +100,7 @@ enum class HomeRow(val title: String) {
     YouTubeLive("Live on your YouTube"),
     Trending("Trending this week"),
     PlexNew("New on Plex"),
+    ServerNew("New on Emby / Jellyfin"),
     TopPicks("Top picks for you"),
     Missed("Missed it?"),
     YouTube("New on your YouTube"),
@@ -239,6 +240,34 @@ private fun plexItemCard(vm: TunerViewModel, item: com.titanejstudios.tuner.inte
         onLongClick = onMenu,
         hero = HeroInfo(item.title, listOfNotNull(item.subtitle, left, "on Plex").joinToString("  ·  "), null, null, item.image,
             label = "CONTINUE ON PLEX"),
+    )
+}
+
+private val ServerGreen = Color(0xFF52B54B)
+
+/** A film or episode on Emby/Jellyfin (Carry on watching, or new). */
+private fun mediaCard(vm: TunerViewModel, item: com.titanejstudios.tuner.integrations.MediaServer.Item, tag: String, onMenu: () -> Unit): HomeCard {
+    val label = vm.media.server(item.serverId)?.label ?: "Server"
+    val part = !item.isSeries && item.durationMs > 0 && item.positionMs > 0 && !item.played
+    val left = if (part) timeLeft(item.durationMs - item.positionMs) else null
+    val title = if (item.type == "Episode") item.seriesName ?: item.title else item.title
+    val line1 = if (item.type == "Episode") listOfNotNull(item.subtitle?.substringAfter(" · ", ""), item.title).filter { it.isNotEmpty() }.joinToString(" · ")
+    else listOfNotNull(item.year?.toString(), if (item.isSeries) "TV" else "Film").joinToString(" · ")
+    return HomeCard(
+        key = "ms" + tag + item.serverId + item.id,
+        tag = tag, tagBg = ServerGreen, tagFg = Color.White,
+        title = title,
+        line1 = line1.ifEmpty { null },
+        line2 = left ?: "on $label",
+        image = item.backdrop ?: item.image,
+        poster = item.backdrop == null,
+        channel = null,
+        progress = if (part) item.positionMs.toFloat() / item.durationMs else null,
+        progressColor = ServerGreen,
+        onClick = { vm.playMediaItem(item) },
+        onLongClick = onMenu,
+        hero = HeroInfo(title, listOfNotNull(line1.ifEmpty { null }, left, "on $label").joinToString("  ·  "), item.overview, null, item.backdrop ?: item.image,
+            wide = item.backdrop != null, label = if (part) "CONTINUE ON ${label.uppercase()}" else "NEW ON ${label.uppercase()}"),
     )
 }
 
@@ -553,6 +582,7 @@ fun HomeScreen(vm: TunerViewModel) {
         vm.visibleApps().sortedBy { a -> if (com.titanejstudios.tuner.data.CatchupApps.all.any { it.label.containsMatchIn(a.label.trim()) || a.packageName in it.packages }) 0 else 1 }
     }
     var plexMenu by remember { mutableStateOf<com.titanejstudios.tuner.integrations.Plex.Item?>(null) }
+    var mediaMenu by remember { mutableStateOf<com.titanejstudios.tuner.integrations.MediaServer.Item?>(null) }
     var pickMenu by remember { mutableStateOf<HomeFeed.Pick?>(null) }
     LaunchedEffect(vm.movies != null, vm.activeProfile.id) {
         vm.loadBecause()
@@ -566,7 +596,7 @@ fun HomeScreen(vm: TunerViewModel) {
         vm.yourShows, vm.plexFeature.similar, vm.becauseFilms, vm.trending, vm.moodPicks,
         vm.resume, vm.recordings, vm.followedSeries, vm.watchlist, vm.reminders,
         vm.missed, vm.unfinished, vm.youtube.feed, vm.youtube.history, vm.youtube.recommended, vm.youtube.live,
-        vm.familyPicks, vm.comingSoon, vm.collections, vm.bookmarks,
+        vm.familyPicks, vm.comingSoon, vm.collections, vm.bookmarks, vm.media.resume, vm.media.latest,
     ) {
         buildMap {
             // Everything you were watching, newest first – Plex, films, YouTube and channels mixed by
@@ -574,6 +604,7 @@ fun HomeScreen(vm: TunerViewModel) {
             put(HomeRow.Continue, buildList<Pair<Long, HomeCard>> {
                 vm.finishable.take(4).forEach { add(it.at to unfinishedCard(vm, it)) }
                 vm.myPlexItems.take(8).forEach { item -> add(maxOf(item.lastViewedMs, vm.watchedAt("p:" + item.ratingKey)) to plexItemCard(vm, item) { plexMenu = item }) }
+                if (!vm.activeProfile.kids) vm.media.resume.take(8).forEach { item -> add(maxOf(item.lastPlayedMs, vm.watchedAt("m:" + item.id)) to mediaCard(vm, item, if (item.positionMs > 0) vm.media.server(item.serverId)?.label?.uppercase() ?: "SERVER" else "NEXT UP") { mediaMenu = item }) }
                 if (vm.hasVod) vm.myResume.values.sortedByDescending { it.updatedAt }.take(8).forEach { add(it.updatedAt to resumeCard(vm, it)) }
                 if (vm.youTubeAllowed) vm.youtube.history.filter { it.unfinished }.take(4).forEach { add(it.at to youTubeResumeCard(vm, it)) }
                 // Channels watched before this was added have no time yet: they keep their order, after the rest.
@@ -581,6 +612,7 @@ fun HomeScreen(vm: TunerViewModel) {
             }.sortedByDescending { it.first }.map { it.second })
             put(HomeRow.Sport, vm.sportNow.map { channelCard(vm, it, vm.sportNow, now, followed) })
             put(HomeRow.PlexNew, vm.plexRecent.map { plexEntryCard(vm, it) })
+            if (!vm.activeProfile.kids) put(HomeRow.ServerNew, vm.media.latest.take(30).map { item -> mediaCard(vm, item, "NEW") { mediaMenu = item } })
             put(HomeRow.Trending, vm.trending.map { trendingCard(vm, it) })
             put(HomeRow.TopPicks, vm.topPicks.let { picks -> val chans = picks.map { it.channel }; picks.map { pk -> pickCard(vm, pk, chans, now) { pickMenu = pk } } })
             put(HomeRow.YourShows, vm.yourShows.let { picks -> val chans = picks.map { it.channel }; picks.map { pk -> pickCard(vm, pk, chans, now) { pickMenu = pk } } })
@@ -827,7 +859,7 @@ fun HomeScreen(vm: TunerViewModel) {
                                     Column {
                                         val because = vm.plexFeature.similarTo ?: vm.becauseFilmOf
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(if (row == HomeRow.Because && because != null) "Because you watched $because" else row.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 2.dp))
+                                            Text(if (row == HomeRow.Because && because != null) "Because you watched $because" else if (row == HomeRow.ServerNew) "New on ${vm.media.label}" else row.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 2.dp))
                                             // Plex answers after YouTube and your own films: say more are on the way.
                                             if (row == HomeRow.Continue && vm.plexLinked && vm.plexFeature.firstLoad) LoadingMore("Loading Plex…")
                                         }
@@ -879,6 +911,7 @@ fun HomeScreen(vm: TunerViewModel) {
             onDismiss = { plexMenu = null },
         )
     }
+    mediaMenu?.let { MediaItemMenu(vm, it) { mediaMenu = null } }
 }
 
 /** A small "Loading Plex…" with a spinner beside a row's title. */
@@ -1018,7 +1051,7 @@ private fun PhoneHomeBody(
                     val because = vm.plexFeature.similarTo ?: vm.becauseFilmOf
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            if (row == HomeRow.Because && because != null) "Because you watched $because" else row.title,
+                            if (row == HomeRow.Because && because != null) "Because you watched $because" else if (row == HomeRow.ServerNew) "New on ${vm.media.label}" else row.title,
                             color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 14.dp, top = 6.dp),
                         )
                         if (row == HomeRow.Continue && vm.plexLinked && vm.plexFeature.firstLoad) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) { LoadingMore("Loading Plex…") }

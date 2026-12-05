@@ -878,6 +878,7 @@ fun TopNav(vm: TunerViewModel, current: Screen, modifier: Modifier = Modifier) {
         if (!vm.activeProfile.kids) add("Recordings" to Screen.Recordings)
         if (vm.hasVod) add("Films & TV" to Screen.Movies)
         else if (vm.plexLinked && (!vm.activeProfile.kids || vm.kidsHavePlex)) add("Plex" to Screen.PlexLibrary)
+        else if (vm.media.linked && !vm.activeProfile.kids) add(vm.media.label to Screen.MediaLibrary)
         if (!vm.activeProfile.kids) add("Apps" to Screen.Apps)
         add("Search" to Screen.Search)
         add("Settings" to Screen.Settings)
@@ -897,6 +898,7 @@ fun TopNav(vm: TunerViewModel, current: Screen, modifier: Modifier = Modifier) {
                         selected -> Unit
                         target == Screen.WhatsOn -> vm.openWhatsOn(vm.whatsOnGenre)
                         target == Screen.PlexLibrary -> vm.openPlexLibrary()
+                        target == Screen.MediaLibrary -> vm.openMediaLibrary(vm.media.servers.first())
                         else -> vm.navigate(target)
                     }
                 },

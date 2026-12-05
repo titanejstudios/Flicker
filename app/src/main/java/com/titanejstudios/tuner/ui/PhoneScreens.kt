@@ -199,6 +199,9 @@ fun PhoneMoreScreen(vm: TunerViewModel) {
         if (vm.plexLinked && vm.hasVod && (!vm.activeProfile.kids || vm.kidsHavePlex)) item {
             SettingRow("Plex", subtitle = "Your Plex libraries", onClick = { vm.openPlexLibrary() })
         }
+        if (!vm.activeProfile.kids) vm.media.servers.forEach { s ->
+            item(key = "ms" + s.id) { SettingRow(s.label, subtitle = "Your ${s.name} libraries", onClick = { vm.openMediaLibrary(s) }) }
+        }
         val kids = vm.profiles.filter { it.kids }
         if (!vm.activeProfile.kids && kids.isNotEmpty()) {
             item { SettingRow("🎁 Extra TV time", subtitle = "Give the kids more minutes today on the TVs", detail = if (vm.link.tvs.isEmpty()) "No TVs found" else null, onClick = { vm.link.search() }) }

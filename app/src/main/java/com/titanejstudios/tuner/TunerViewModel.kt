@@ -111,6 +111,7 @@ enum class Screen {
     ProfilePicker, ProfileEdit, PhoneSetup, EpgMap, Recordings, MultiView, Sports, Apps, Log,
     WhatsOn, Stats, ShareTv, Catchup, Categories, Plex, Update, SelfTest, PlexLibrary, PlexShow, HomeRows, Languages, Recommendations, Vpn,
     Link, Downloads, Teams, Remote, Christmas, Cloud, YouTube, YouTubePlayer, YouTubeList, YouTubeVideo, More, Library, Collections,
+    MediaServers, MediaLibrary, MediaShow,
 }
 
 const val FAVOURITES = "★ Favourites"
@@ -1202,9 +1203,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var collectingItem by mutableStateOf<WatchItem?>(null)
     var openCollection by mutableStateOf<String?>(null); private set
     var bookmarks by mutableStateOf(Watchlist.decodeBookmarks(store.bookmarksJson)); private set
-    var crashNotice by mutableStateOf<String?>(
-        SafeMode.lastCrash?.takeIf { SafeMode.lastCrashAt > store.crashShownAt }
-    )
+    /** No longer shown at start (crashes are reported automatically); kept for the problem log screen. */
+    var crashNotice by mutableStateOf<String?>(null)
     var playingPlexEntry by mutableStateOf<com.titanejstudios.tuner.integrations.Plex.Entry?>(null); private set
     var familyPicks by mutableStateOf(Watchlist.decodePicks(store.familyPicksJson)); private set
     var comingSoon by mutableStateOf(decodeComing(store.comingSoonJson)); private set
@@ -1222,6 +1222,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     // Plex, football scores and app updates live in their own classes (features/); the
     // properties below just forward to them so the screens didn't need to change.
+    /** Emby and Jellyfin. */
+    val media = com.titanejstudios.tuner.features.MediaServerFeature(store, viewModelScope)
+
     val plexFeature = PlexFeature(store, viewModelScope).also { f ->
         // Each profile can watch as its own Plex Home user.
         store.plexUserOf(store.activeProfileId)?.let { f.useUser(it.third) }
@@ -1701,6 +1704,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             return
         }
         plexFeature.refresh()
+        media.refresh()
         checkNewEpisodes()
         startSync()
     }
@@ -2775,6 +2779,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
         refreshYouTube()
         if (extrasStarted) refreshPlex()
+        if (extrasStarted && !SafeMode.active) media.refresh()
         AppState.foreground = true
         loadApps()
         updateServer()
@@ -3941,6 +3946,11 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     internal fun saveResume(syncHome: Boolean) {
         val m = mode as? PlayMode.Vod ?: return
+        if (m.contentId.startsWith("ms:")) {
+            // Emby/Jellyfin keep your place themselves: tell the server.
+            media.report(playback.positionMs, playback.durationMs, paused = !playback.isPlaying, stopped = syncHome)
+            return
+        }
         if (m.contentId.startsWith("plex:")) {
             // Plex keeps its own place – tell it, rather than Tuner's list. Profiles that don't
             // report to the Plex account keep their place in Flicker instead.
@@ -3975,6 +3985,12 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     private fun onPlaybackEnded() {
+        (mode as? PlayMode.Vod)?.takeIf { it.contentId.startsWith("ms:") }?.let {
+            val dur = playback.durationMs
+            media.report(dur, dur, paused = false, stopped = true)
+            if (mediaEpisodeQueue.isNotEmpty()) playNextMediaEpisode() else if (screen == Screen.Player) back()
+            return
+        }
         when (val m = mode) {
             is PlayMode.Vod -> {
                 resume = resume - m.contentId
@@ -4707,6 +4723,62 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         if (SafeMode.active && !force) return
         plexFeature.refresh(force)
     }
+
+    // ---------------- Emby and Jellyfin ----------------
+
+    /** Episodes still to play after this one (from a series' page), in order. */
+    private var mediaEpisodeQueue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList()
+
+    /** Plays a film or episode from Emby/Jellyfin (a series opens its episodes instead). */
+    fun playMediaItem(item: com.titanejstudios.tuner.integrations.MediaServer.Item, fromStart: Boolean = false, queue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList()) {
+        if (item.isSeries) {
+            openMediaShow(item)
+            return
+        }
+        val s = media.server(item.serverId) ?: return
+        if (mode is PlayMode.Vod) saveResume(syncHome = true)
+        noteWatched("m:" + item.id)
+        mediaEpisodeQueue = queue
+        episodeQueue = emptyList()
+        plexEpisodeQueue = emptyList()
+        plexPlaying = null
+        val session = java.util.UUID.randomUUID().toString()
+        val (url, alternates) = media.urlFor(s, item, session)
+        val startMs = if (fromStart || item.played) 0L else item.positionMs
+        mode = PlayMode.Vod("ms:${s.id}:${item.id}", item.title, item.subtitle, item.image, url, null)
+        val meta = MediaMetadata.Builder().setTitle(item.title).setArtist(item.subtitle).build()
+        AppLog.info("${s.label}: playing ${item.title}" + (if (alternates.isEmpty()) " (original file)" else " (converted to fit, away from home)"))
+        playback.play(url, live = false, startPositionMs = startMs, metadata = meta, alternates = alternates)
+        media.startedPlaying(s, item, session, startMs)
+        com.titanejstudios.tuner.data.SafeMode.doing = "Watching ${item.title} on ${s.label}"
+        navigate(Screen.Player)
+    }
+
+    /** The next episode after one from a series' page finished. */
+    private fun playNextMediaEpisode() {
+        val next = mediaEpisodeQueue.firstOrNull() ?: return
+        showNotice("Playing next episode")
+        playMediaItem(next, fromStart = true, queue = mediaEpisodeQueue.drop(1))
+    }
+
+    fun openMediaServers() {
+        media.clearStatus()
+        navigate(Screen.MediaServers)
+    }
+
+    fun openMediaLibrary(s: com.titanejstudios.tuner.integrations.MediaServer.Server) {
+        media.openServer(s)
+        navigate(Screen.MediaLibrary)
+    }
+
+    fun openMediaShow(item: com.titanejstudios.tuner.integrations.MediaServer.Item) {
+        media.openShow(item)
+        navigate(Screen.MediaShow)
+    }
+
+    /** Emby/Jellyfin results for the search box. */
+    var searchMedia by mutableStateOf<List<com.titanejstudios.tuner.integrations.MediaServer.Item>>(emptyList()); internal set
+    internal var searchMediaJob: Job? = null
 
     fun playPlex(item: Plex.Item, fromStart: Boolean = false, fallback: (() -> Unit)? = null) {
         noteWatched("p:" + item.ratingKey)

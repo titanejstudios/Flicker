@@ -1,0 +1,252 @@
+package com.titanejstudios.tuner.features
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.titanejstudios.tuner.data.AppLog
+import com.titanejstudios.tuner.data.Store
+import com.titanejstudios.tuner.integrations.MediaServer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Your Emby and Jellyfin servers: signing in, Carry on watching, what's new, browsing a library,
+ * search, and keeping each server up to date with where you got to.
+ */
+class MediaServerFeature(private val store: Store, private val scope: CoroutineScope) {
+    val client = MediaServer(store.mediaDeviceId, "Flicker on " + android.os.Build.MODEL, com.titanejstudios.tuner.BuildConfig.VERSION_NAME)
+
+    var servers by mutableStateOf(MediaServer.serversFromJson(store.mediaServersJson) { store.mediaServerToken(it) }); private set
+    val linked: Boolean get() = servers.isNotEmpty()
+
+    /** "Emby", "Jellyfin" or "Emby / Jellyfin" (for row titles). */
+    val label: String get() = servers.map { it.label }.distinct().joinToString(" / ").ifEmpty { "Emby / Jellyfin" }
+
+    fun server(id: String): MediaServer.Server? = servers.firstOrNull { it.id == id }
+
+    // ---------------- Signing in ----------------
+
+    var status by mutableStateOf<String?>(null); private set
+    var signingIn by mutableStateOf(false); private set
+    var found by mutableStateOf<List<MediaServer.Found>>(emptyList()); private set
+    var looking by mutableStateOf(false); private set
+
+    /** Looks for servers on the home network. */
+    fun discover() {
+        if (looking) return
+        looking = true
+        scope.launch {
+            found = withContext(Dispatchers.IO) { client.discover() }
+            looking = false
+            if (found.isEmpty()) status = "No server answered on this network – type its address instead"
+        }
+    }
+
+    /** Signs in; [done] is told when it worked. */
+    fun signIn(address: String, username: String, password: String, done: () -> Unit) {
+        if (signingIn) return
+        signingIn = true
+        status = "Signing in…"
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { client.signIn(address, username, password) } }
+            signingIn = false
+            r.onSuccess { s ->
+                store.setMediaServerToken(s.id, s.token)
+                servers = servers.filter { it.id != s.id } + s
+                save()
+                status = null
+                AppLog.info("${s.label}: signed in to ${s.name} as ${s.userName}")
+                refresh()
+                done()
+            }.onFailure {
+                status = it.message ?: "Couldn't sign in"
+                AppLog.info("${if (address.isBlank()) "Media server" else "Emby/Jellyfin"} sign-in failed: ${it.message}")
+            }
+        }
+    }
+
+    fun remove(s: MediaServer.Server) {
+        scope.launch(Dispatchers.IO) { client.signOut(s) }
+        store.setMediaServerToken(s.id, null)
+        servers = servers.filter { it.id != s.id }
+        save()
+        resume = resume.filter { it.serverId != s.id }
+        latest = latest.filter { it.serverId != s.id }
+    }
+
+    private fun save() {
+        store.mediaServersJson = MediaServer.serversToJson(servers, withTokens = false)
+    }
+
+    fun clearStatus() {
+        status = null
+    }
+
+    // ---------------- Home ----------------
+
+    /** Carry on watching (and the next episode of series you're part-way through), newest first. */
+    var resume by mutableStateOf<List<MediaServer.Item>>(emptyList()); private set
+    /** Recently added. */
+    var latest by mutableStateOf<List<MediaServer.Item>>(emptyList()); private set
+    var loading by mutableStateOf(false); private set
+    private var refreshJob: Job? = null
+    private var refreshedAt = 0L
+
+    /** Re-reads Carry on watching and what's new (at most every 2 minutes unless [force]). */
+    fun refresh(force: Boolean = false) {
+        if (servers.isEmpty() || refreshJob?.isActive == true) return
+        if (!force && System.currentTimeMillis() - refreshedAt < 120_000) return
+        refreshedAt = System.currentTimeMillis()
+        loading = true
+        refreshJob = scope.launch {
+            val list = servers
+            val (r, l) = withContext(Dispatchers.IO) {
+                val r = ArrayList<MediaServer.Item>()
+                val l = ArrayList<MediaServer.Item>()
+                for (s in list) {
+                    runCatching {
+                        val part = client.resume(s)
+                        val next = runCatching { client.nextUp(s) }.getOrDefault(emptyList())
+                            .filter { n -> part.none { it.seriesId != null && it.seriesId == n.seriesId } }
+                        r += part
+                        r += next
+                    }.onFailure { AppLog.warn("${s.label}: couldn't read Carry on watching from ${s.name}", it) }
+                    runCatching { l += client.latest(s) }.onFailure { AppLog.warn("${s.label}: couldn't read what's new on ${s.name}", it) }
+                }
+                r to l
+            }
+            resume = r.distinctBy { it.serverId + it.id }.sortedByDescending { it.lastPlayedMs }
+            latest = l.distinctBy { it.serverId + it.id }
+            loading = false
+        }
+    }
+
+    // ---------------- Browsing ----------------
+
+    var browsing by mutableStateOf<MediaServer.Server?>(null); private set
+    var libraries by mutableStateOf<List<MediaServer.Library>>(emptyList()); private set
+    var library by mutableStateOf<MediaServer.Library?>(null); private set
+    var libraryItems by mutableStateOf<List<MediaServer.Item>>(emptyList()); private set
+    var libraryStatus by mutableStateOf<String?>(null); private set
+    var show by mutableStateOf<MediaServer.Item?>(null); private set
+    var episodes by mutableStateOf<List<MediaServer.Item>>(emptyList()); private set
+    private var browseJob: Job? = null
+
+    fun openServer(s: MediaServer.Server) {
+        browsing = s
+        library = null
+        libraryItems = emptyList()
+        libraryStatus = "Loading…"
+        browseJob?.cancel()
+        browseJob = scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { client.libraries(s) } }
+            r.onSuccess { libs ->
+                libraries = libs
+                libraryStatus = if (libs.isEmpty()) "No film or TV libraries on ${s.name}" else null
+                libs.firstOrNull()?.let { openLibrary(it) }
+            }.onFailure { libraryStatus = "Couldn't reach ${s.name}: ${MediaServer.reason(it)}" }
+        }
+    }
+
+    fun openLibrary(l: MediaServer.Library) {
+        val s = browsing ?: return
+        library = l
+        libraryItems = emptyList()
+        libraryStatus = "Loading ${l.name}…"
+        browseJob?.cancel()
+        browseJob = scope.launch {
+            // A page at a time, so the first films show quickly even in a big library.
+            var start = 0
+            while (true) {
+                val r = withContext(Dispatchers.IO) { runCatching { client.libraryItems(s, l.id, start, 300) } }
+                val (page, total) = r.getOrElse {
+                    libraryStatus = "Couldn't load ${l.name}: ${MediaServer.reason(it)}"
+                    return@launch
+                }
+                libraryItems = libraryItems + page
+                libraryStatus = if (libraryItems.isEmpty()) "${l.name} is empty" else null
+                start += page.size
+                if (page.isEmpty() || start >= total || start >= 5_000) break
+            }
+        }
+    }
+
+    fun openShow(item: MediaServer.Item) {
+        val s = server(item.serverId) ?: return
+        val seriesId = if (item.isSeries) item.id else item.seriesId ?: return
+        show = if (item.isSeries) item else item.copy(id = seriesId, type = "Series", name = item.seriesName ?: item.name)
+        episodes = emptyList()
+        scope.launch {
+            episodes = withContext(Dispatchers.IO) { runCatching { client.episodes(s, seriesId) }.getOrDefault(emptyList()) }
+        }
+    }
+
+    // ---------------- Search ----------------
+
+    /** Films, series and episodes on every server matching [q] (on the IO thread). */
+    fun searchNow(q: String): List<MediaServer.Item> = servers.flatMap { s ->
+        runCatching { client.search(s, q) }.onFailure { AppLog.warn("${s.label}: search failed on ${s.name}", it) }.getOrDefault(emptyList())
+    }
+
+    // ---------------- Playing ----------------
+
+    /** What's playing now: (server, item, session id). */
+    var playing: Triple<MediaServer.Server, MediaServer.Item, String>? = null
+        private set
+
+    /** The address to play [item] at: the original file at home, converted to fit away (Settings). */
+    fun urlFor(s: MediaServer.Server, item: MediaServer.Item, session: String): Pair<String, List<String>> {
+        val direct = client.directUrl(s, item.id)
+        if (store.mediaServerQuality == "original" || s.local) return direct to emptyList()
+        // Away from home: converted to 8 Mbps, then 4 and 2 if it keeps stopping, the original last.
+        return client.convertedUrl(s, item.id, 8_000, session) to listOf(
+            client.convertedUrl(s, item.id, 4_000, session),
+            client.convertedUrl(s, item.id, 2_000, session),
+            direct,
+        )
+    }
+
+    fun startedPlaying(s: MediaServer.Server, item: MediaServer.Item, session: String, positionMs: Long) {
+        playing = Triple(s, item, session)
+        scope.launch(Dispatchers.IO) { client.started(s, item.id, positionMs, session) }
+    }
+
+    /** Where you've got to; [stopped] when you've finished or left it. */
+    fun report(positionMs: Long, durationMs: Long, paused: Boolean, stopped: Boolean) {
+        val (s, item, session) = playing ?: return
+        scope.launch(Dispatchers.IO) {
+            if (stopped) {
+                client.stopped(s, item.id, positionMs, session)
+                // Got to the end (the last 5%): watched, even if the server's own rule is stricter.
+                if (durationMs > 0 && positionMs > durationMs * 95 / 100) client.markWatched(s, item.id)
+            } else client.progress(s, item.id, positionMs, paused, session)
+        }
+        if (stopped) {
+            playing = null
+            refreshedAt = 0L
+            scope.launch {
+                kotlinx.coroutines.delay(1_500)
+                refresh(force = true)
+            }
+        }
+    }
+
+    fun markWatched(item: MediaServer.Item, watched: Boolean) {
+        val s = server(item.serverId) ?: return
+        scope.launch {
+            withContext(Dispatchers.IO) { if (watched) client.markWatched(s, item.id) else client.markUnwatched(s, item.id) }
+            if (watched) resume = resume.filter { it.id != item.id }
+            refresh(force = true)
+        }
+    }
+
+    var quality by mutableStateOf(store.mediaServerQuality); private set
+
+    fun toggleQuality() {
+        quality = if (quality == "auto") "original" else "auto"
+        store.mediaServerQuality = quality
+    }
+}

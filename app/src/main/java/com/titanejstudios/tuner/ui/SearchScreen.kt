@@ -128,7 +128,7 @@ fun SearchScreen(vm: TunerViewModel) {
 
         val plexFound = vm.searchPlex
         if (vm.searchQuery.trim().length >= 2 && results.channels.isEmpty() && results.programmes.isEmpty() &&
-            results.films.isEmpty() && results.seriesFound.isEmpty() && plexFound.isEmpty()
+            results.films.isEmpty() && results.seriesFound.isEmpty() && plexFound.isEmpty() && vm.searchMedia.isEmpty()
         ) {
             Text(if (vm.searchYouTube.isEmpty()) "Nothing found" else "Only on YouTube", color = TunerColors.TextSecondary, fontSize = 18.sp)
         }
@@ -146,6 +146,25 @@ fun SearchScreen(vm: TunerViewModel) {
                                 caption = listOfNotNull(e.year, e.library).joinToString("  ·  ").ifEmpty { null },
                                 progress = null,
                                 onClick = { if (e.isShow) vm.openPlexShow(e) else vm.playPlexEntry(e) },
+                                modifier = Modifier.width(118.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            val serverFound = vm.searchMedia
+            if (serverFound.isNotEmpty()) {
+                item { SectionTitle("On ${vm.media.label}") }
+                item(key = "msrow") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp)) {
+                        items(serverFound.size, key = { "ms" + serverFound[it].serverId + serverFound[it].id }) { i ->
+                            val e = serverFound[i]
+                            PosterCard(
+                                title = if (e.type == "Episode") e.seriesName ?: e.title else e.title,
+                                image = e.image,
+                                caption = if (e.type == "Episode") listOfNotNull(e.subtitle?.substringAfter(" · ", "")?.ifEmpty { null }, e.title).joinToString(" · ") else listOfNotNull(e.year?.toString(), if (e.isSeries) "TV" else "Film").joinToString("  ·  "),
+                                progress = if (!e.isSeries && e.durationMs > 0 && e.positionMs > 0 && !e.played) e.positionMs.toFloat() / e.durationMs else null,
+                                onClick = { vm.playMediaItem(e) },
                                 modifier = Modifier.width(118.dp),
                             )
                         }

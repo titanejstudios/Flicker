@@ -189,6 +189,7 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
         player.onDoubleClick { toggleFullScreen() }
         if (config.sources.isNotEmpty()) app.reload()
         if (config.plexToken != null) app.loadPlex()
+        app.refreshMedia()
         if (config.googleRefresh != null) app.syncSoon(0)
         if (config.activeProfile == null && config.profiles.size > 1) app.askWhoIsWatching = true
         app.startLink()
@@ -387,6 +388,7 @@ private fun Shell(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Un
                         Page.Films -> FilmsPage(app)
                         Page.Series -> SeriesPage(app)
                         Page.Plex -> PlexPage(app)
+                        Page.Media -> MediaPage(app)
                         Page.YouTube -> YouTubePage(app)
                         Page.Settings -> SettingsPage(app)
                     }
@@ -432,16 +434,7 @@ private fun Shell(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Un
                 Pill("OK") { problemNow.value = null }
             }
         }
-        app.lastCrash?.let { why ->
-            Row(
-                Modifier.align(Alignment.TopCenter).padding(16.dp).clip(RoundedCornerShape(12.dp)).background(Panel).padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("⚠ Flicker closed unexpectedly last time ($why)", color = Color.White, fontSize = 14.sp, maxLines = 1, modifier = Modifier.width(560.dp))
-                Pill("📋 Copy the problem log", selected = true) { app.copyLog() }
-                Pill("OK") { app.lastCrash = null }
-            }
-        }
+        // (No "closed unexpectedly last time" box: crashes go to the crash reports and the problem log.)
         if (app.settingPin) PinSetter(app)
         app.collectingItem?.let { item -> CollectionPicker(app, item) }
         if (app.showStreamInfo && (app.watching != null || app.playingChannel != null)) StreamInfo(app, Modifier.align(Alignment.TopEnd))

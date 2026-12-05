@@ -164,6 +164,13 @@ fun HomePage(app: AppState) {
                                 }
                             }
                         }
+                        // Emby and Jellyfin: carry on, and what's new.
+                        if (!app.kids && app.mediaResume.isNotEmpty()) row(app, "Carry on watching on ${app.mediaLabel}") {
+                            items(app.mediaResume.take(20), key = { "mr" + it.serverId + it.id }) { i -> MediaResumeTile(app, i) }
+                        }
+                        if (!app.kids && app.mediaLatest.isNotEmpty()) row(app, "New on ${app.mediaLabel}") {
+                            items(app.mediaLatest.take(30), key = { "ml" + it.serverId + it.id }) { i -> MediaNewTile(app, i) }
+                        }
                 }
                 "channels" -> {
                         if (yourChannels.isNotEmpty()) row(app, if (favourites.isNotEmpty()) "Your channels" else "Watched lately") {

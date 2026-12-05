@@ -189,4 +189,20 @@ class CrashAndSubtitlesTest {
         assertEquals("Wrong username or password", c.reason(java.io.IOException("HTTP 401 from x.com"), true))
         assertEquals("Wrong username or password", c.reason(java.io.IOException("Login failed – check the server, username and password"), true))
     }
+
+    @Test
+    fun embyJellyfinAddresses() {
+        val m = com.titanejstudios.tuner.integrations.MediaServer
+        assertEquals("http://192.168.1.20:8096", m.normalise("192.168.1.20"))
+        assertEquals("http://192.168.1.20:8096", m.normalise("http://192.168.1.20:8096/web/index.html"))
+        assertEquals("https://jellyfin.example.com", m.normalise("https://jellyfin.example.com/"))
+        assertTrue(m.isLocalAddress("http://192.168.1.20:8096"))
+        assertTrue(m.isLocalAddress("http://nas.local:8096"))
+        assertFalse(m.isLocalAddress("https://jellyfin.example.com"))
+        assertEquals("Wrong username or password", m.reason(java.io.IOException("HTTP 401 from x")))
+        val s = com.titanejstudios.tuner.integrations.MediaServer.Server("id1", "jellyfin", "Home", "http://192.168.1.20:8096", "u", "Mark", "tok")
+        val json = m.serversToJson(listOf(s), withTokens = false)
+        assertFalse(json.contains("tok"))
+        assertEquals(listOf(s), m.serversFromJson(json) { if (it == "id1") "tok" else null })
+    }
 }

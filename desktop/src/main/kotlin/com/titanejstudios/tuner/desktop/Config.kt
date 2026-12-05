@@ -165,6 +165,11 @@ class Config {
     // The channel layout, shared with your TV and phone (the newest change in the house wins).
     /** Same channel layout as your other devices (on unless turned off). */
     var syncLayout: Boolean get() = more.optBoolean("syncLayout", true); set(v) { more.put("syncLayout", v) }
+
+    // Emby and Jellyfin: the servers you've signed in to (this PC only, with their sign-in tokens).
+    var mediaServersJson: String get() = more.optString("mediaServers", "[]"); set(v) { more.put("mediaServers", v) }
+    var mediaQuality: String get() = more.optString("mediaQuality", "auto"); set(v) { more.put("mediaQuality", v) }
+    val mediaDeviceId: String get() = more.optString("mediaDeviceId").ifEmpty { java.util.UUID.randomUUID().toString().also { more.put("mediaDeviceId", it) } }
     var layoutAt: Long get() = more.optLong("layoutAt"); set(v) { more.put("layoutAt", v) }
     /** The TV's own categories and hidden languages: kept here so the PC passes them back unchanged. */
     var layoutCustom: JSONObject get() = more.optJSONObject("layoutCustom") ?: JSONObject(); set(v) { more.put("layoutCustom", v) }

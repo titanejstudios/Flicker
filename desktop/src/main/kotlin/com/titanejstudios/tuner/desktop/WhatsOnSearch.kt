@@ -243,14 +243,19 @@ fun SearchPage(app: AppState) {
         app.searchFor?.let { query = it; app.searchFor = null }
     }
     var plex by remember { mutableStateOf<List<Plex.Entry>>(emptyList()) }
+    var onServer by remember { mutableStateOf<List<com.titanejstudios.tuner.integrations.MediaServer.Item>>(emptyList()) }
     var youtube by remember { mutableStateOf<List<YouTube.Video>>(emptyList()) }
     LaunchedEffect(Unit) { app.loadVod() }
     val q = query.trim().lowercase()
     LaunchedEffect(q) {
         plex = emptyList()
+        onServer = emptyList()
         youtube = emptyList()
         if (q.length < 3) return@LaunchedEffect
         delay(600)
+        if (!app.kids && app.mediaServers.isNotEmpty()) onServer = withContext(Dispatchers.IO) {
+            app.mediaServers.flatMap { s -> runCatching { app.media.search(s, q) }.getOrDefault(emptyList()) }.take(40)
+        }
         if (app.plexServers.isNotEmpty()) plex = withContext(Dispatchers.IO) { runCatching { app.plex.search(app.plexServers, q) }.getOrDefault(emptyList()) }
         if (!app.kids && Keys.YOUTUBE_KEY.isNotBlank()) {
             youtube = withContext(Dispatchers.IO) { runCatching { YouTube.search(q, Keys.YOUTUBE_KEY, null).take(12) }.getOrDefault(emptyList()) }
@@ -330,6 +335,19 @@ fun SearchPage(app: AppState) {
                     items(plex, key = { it.ratingKey }) { e ->
                         PosterTile(e.title, e.image, e.library ?: e.year, width = 130.dp) {
                             if (e.isShow) app.page = Page.Plex else app.playPlex(e.ratingKey, e.title, e.year, e.image, e.playUrl, e.server, e.viewOffsetMs)
+                        }
+                    }
+                }
+            }
+        }
+        if (onServer.isNotEmpty()) {
+            item { SectionTitle("On ${app.mediaLabel}") }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(onServer, key = { "ms" + it.serverId + it.id }) { e ->
+                        PosterTile(if (e.type == "Episode") e.seriesName ?: e.title else e.title, e.image,
+                            if (e.type == "Episode") e.subtitle?.substringAfter(" · ", "") else e.year?.toString() ?: if (e.isSeries) "TV" else null, width = 130.dp) {
+                            if (e.isSeries) app.page = Page.Media else app.playMedia(e)
                         }
                     }
                 }
