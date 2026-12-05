@@ -265,6 +265,8 @@ fun SearchPage(app: AppState) {
     val progs = if (q.length < 3) emptyList() else app.visibleChannels.flatMap { c ->
         app.guide[c.id].orEmpty().filter { it.stop > now - 7 * 86_400_000L && it.title.lowercase().contains(q) }.map { c to it }
     }.distinctBy { it.first.id + "@" + it.second.start }.sortedBy { it.second.start }
+    // Your IPTV films and series, even if the Films page hasn't been opened yet.
+    LaunchedEffect(q.length >= 3) { if (q.length >= 3 && (app.movies == null || app.series == null)) app.loadVod() }
     val films = remember(q, app.movies, app.kids) { if (q.length < 3 || app.kids) emptyList() else app.movies.orEmpty().let { all ->
         val exact = all.filter { it.name.lowercase().contains(q) }.take(30)
         if (exact.size >= 15) exact else exact + all.asSequence().filter { it !in exact }
