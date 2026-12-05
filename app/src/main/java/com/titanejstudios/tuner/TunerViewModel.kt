@@ -1203,9 +1203,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var collectingItem by mutableStateOf<WatchItem?>(null)
     var openCollection by mutableStateOf<String?>(null); private set
     var bookmarks by mutableStateOf(Watchlist.decodeBookmarks(store.bookmarksJson)); private set
-    var crashNotice by mutableStateOf<String?>(
-        SafeMode.lastCrash?.takeIf { SafeMode.lastCrashAt > store.crashShownAt }
-    )
+    /** No longer shown at start (crashes are reported automatically); kept for the problem log screen. */
+    var crashNotice by mutableStateOf<String?>(null)
     var playingPlexEntry by mutableStateOf<com.titanejstudios.tuner.integrations.Plex.Entry?>(null); private set
     var familyPicks by mutableStateOf(Watchlist.decodePicks(store.familyPicksJson)); private set
     var comingSoon by mutableStateOf(decodeComing(store.comingSoonJson)); private set

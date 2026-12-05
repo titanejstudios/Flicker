@@ -160,6 +160,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         com.titanejstudios.tuner.data.SafeMode.onScreenOn()
         vm.onAppStarted()
+        beating = true
         heartbeatHandler.removeCallbacks(heartbeat)
         heartbeatHandler.post(heartbeat)
         jank?.isTrackingEnabled = true
@@ -172,6 +173,7 @@ class MainActivity : ComponentActivity() {
         vm.onAppStopped()
         jank?.isTrackingEnabled = false
         runCatching { com.titanejstudios.tuner.data.Smoothness.flush() }
+        beating = false
         heartbeatHandler.removeCallbacks(heartbeat)
         com.titanejstudios.tuner.data.SafeMode.cleanStop()
         // Again after any heartbeat already under way on its thread (so it can't undo this).
@@ -185,10 +187,21 @@ class MainActivity : ComponentActivity() {
     private val heartbeatHandler by lazy {
         android.os.Handler(android.os.HandlerThread("flicker-heartbeat", android.os.Process.THREAD_PRIORITY_BACKGROUND).apply { start() }.looper)
     }
+    /**
+     * On while Flicker is on screen. The note runs on its own thread, so one already under way when
+     * you leave could otherwise set itself going again – and keep writing "still open" in the
+     * background, which looked like a crash every time Android later closed Flicker.
+     */
+    @Volatile
+    private var beating = false
+
     private val heartbeat: Runnable = object : Runnable {
         override fun run() {
+            if (!beating) return
             runCatching { com.titanejstudios.tuner.data.SafeMode.heartbeat(this@MainActivity) }
-            heartbeatHandler.postDelayed(this, 5_000L)
+            if (beating) heartbeatHandler.postDelayed(this, 5_000L)
+            // Left while this one was being written: undo it.
+            else com.titanejstudios.tuner.data.SafeMode.cleanStop()
         }
     }
 
@@ -387,17 +400,8 @@ private fun TunerApp(vm: TunerViewModel) {
                     onDismiss = { vm.cloud.declineFound() },
                 )
             }
-            vm.crashNotice?.let { why ->
-                MenuDialog(
-                    title = "Flicker closed unexpectedly last time",
-                    subtitle = why,
-                    items = listOf(
-                        MenuItem("OK") { vm.dismissCrashNotice(showLog = false) },
-                        MenuItem("Show the problem log") { vm.dismissCrashNotice(showLog = true) },
-                    ),
-                    onDismiss = { vm.dismissCrashNotice(showLog = false) },
-                )
-            }
+            // (No "Flicker closed unexpectedly last time" box: crashes go to the crash reports and the
+            // problem log instead. Safe mode still says so on Home if it ever has to switch on.)
             if (vm.speedTestOpen) com.titanejstudios.tuner.ui.SpeedTestDialog(vm)
             // The VPN from another device in the house: use it here too?
             vm.cloud.vpnFound?.let { o ->
