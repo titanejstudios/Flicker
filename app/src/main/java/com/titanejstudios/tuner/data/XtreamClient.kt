@@ -20,6 +20,9 @@ object XtreamClient {
         return "${normaliseServer(src.server)}/player_api.php?username=$u&password=$p"
     }
 
+    /** The login address (player_api.php), to check the details before saving. */
+    fun loginUrl(src: Source.Xtream): String = apiBase(src)
+
     fun epgUrl(src: Source.Xtream): String {
         val u = URLEncoder.encode(src.username, "UTF-8")
         val p = URLEncoder.encode(src.password, "UTF-8")

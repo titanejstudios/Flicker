@@ -36,6 +36,10 @@ import com.titanejstudios.tuner.Screen
 import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.data.Source
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
 
 /** Add or edit a playlist (M3U or Xtream Codes). */
 @Composable
@@ -60,6 +64,12 @@ fun SourceEditScreen(vm: TunerViewModel) {
     var password by remember { mutableStateOf(xt?.password ?: "") }
     var useHls by remember { mutableStateOf(xt?.useHls ?: false) }
     var problem by remember { mutableStateOf<String?>(null) }
+    // Checking the details before saving; [failedCheck] is the playlist that didn't pass (for "Save anyway").
+    var checking by remember { mutableStateOf(false) }
+    var failedCheck by remember { mutableStateOf<Source?>(null) }
+    // Details changed since the check: "Save anyway" would save the old ones, so it goes.
+    LaunchedEffect(mode, name, m3uUrl, epgUrl, server, username, password, useHls) { failedCheck = null }
+    val scope = rememberCoroutineScope()
 
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -122,32 +132,48 @@ fun SourceEditScreen(vm: TunerViewModel) {
             }
         }
 
-        problem?.let { Text(it, color = TunerColors.Error, fontSize = 16.sp) }
+        problem?.let { Text("⚠ $it", color = TunerColors.Error, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
+        if (checking) Text("Checking your details with the provider…", color = TunerColors.TextSecondary, fontSize = 16.sp)
 
         Spacer(Modifier.height(4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            PillButton("Save and load channels", {
+            PillButton(if (checking) "Checking…" else "Save and load channels", {
+                if (checking) return@PillButton
                 val epg = epgUrl.trim().ifEmpty { null }
                 val id = existing?.id ?: vm.newSourceId()
-                if (mode == 0) {
+                val src: Source? = if (mode == 0) {
                     if (m3uUrl.isBlank()) {
                         problem = "Enter your playlist URL"
-                    } else {
-                        vm.saveSource(Source.M3u(id, name.trim().ifEmpty { "Playlist ${vm.sources.size + 1}" }, m3uUrl.trim(), epg))
-                    }
+                        null
+                    } else Source.M3u(id, name.trim().ifEmpty { "Playlist ${vm.sources.size + 1}" }, m3uUrl.trim(), epg)
                 } else {
                     if (server.isBlank() || username.isBlank() || password.isBlank()) {
                         problem = "Enter the server, username and password"
-                    } else {
-                        vm.saveSource(
-                            Source.Xtream(
-                                id, name.trim().ifEmpty { "Provider ${vm.sources.size + 1}" },
-                                server.trim(), username.trim(), password, useHls, epg,
-                            )
-                        )
+                        null
+                    } else Source.Xtream(
+                        id, name.trim().ifEmpty { "Provider ${vm.sources.size + 1}" },
+                        server.trim(), username.trim(), password, useHls, epg,
+                    )
+                }
+                if (src != null) {
+                    // Try the details first: a typo is shown here, with everything still filled in.
+                    problem = null
+                    failedCheck = null
+                    checking = true
+                    scope.launch {
+                        val why = withContext(Dispatchers.IO) { com.titanejstudios.tuner.data.SourceCheck.check(src) }
+                        checking = false
+                        if (why == null) vm.saveSource(src)
+                        else {
+                            com.titanejstudios.tuner.data.AppLog.info("Playlist check failed: $why")
+                            problem = why
+                            failedCheck = src
+                        }
                     }
                 }
             })
+            // The provider may just be down for a moment: save it regardless.
+            failedCheck?.let { src -> PillButton("Save anyway", { vm.saveSource(src) }) }
             if (!firstRun) PillButton("Cancel", { vm.back() })
         }
 
