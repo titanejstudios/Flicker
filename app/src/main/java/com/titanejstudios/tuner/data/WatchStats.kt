@@ -182,32 +182,6 @@ object WatchStats {
             cal.add(Calendar.DAY_OF_YEAR, 1)
         }
         val range = SimpleDateFormat("d MMM", Locale.UK).let { f -> f.format(firstDay) + " – " + f.format(Date(end)) }
-        val root = try { JSONObject(json) } catch (e: Exception) { JSONObject() }
-        val cal = Calendar.getInstance().apply { timeInMillis = now }
-        val label = SimpleDateFormat("EEE", Locale.UK)
-        val days = ArrayList<Pair<String, Long>>()
-        val channels = HashMap<String, Long>()
-        val genres = HashMap<String, Long>()
-        val titles = HashMap<String, Long>()
-        val thisWeek = ArrayList<String>()
-        cal.add(Calendar.DAY_OF_YEAR, -6)
-        repeat(7) {
-            val key = dayKey(cal.timeInMillis)
-            thisWeek += key
-            val d = root.optJSONObject(key)
-            var total = 0L
-            d?.optJSONObject("c")?.let { c ->
-                for (k in c.keys()) {
-                    val v = c.optLong(k)
-                    total += v
-                    channels[k] = (channels[k] ?: 0L) + v
-                }
-            }
-            d?.optJSONObject("g")?.let { g -> for (k in g.keys()) genres[k] = (genres[k] ?: 0L) + g.optLong(k) }
-            d?.optJSONObject("t")?.let { t -> for (k in t.keys()) titles[k] = (titles[k] ?: 0L) + t.optLong(k) }
-            days += label.format(cal.time) to total
-            cal.add(Calendar.DAY_OF_YEAR, 1)
-        }
         // The 7 days before that, for "up/down on last week".
         cal.timeInMillis = end
         cal.add(Calendar.DAY_OF_YEAR, -13)

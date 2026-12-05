@@ -545,7 +545,7 @@ fun StatsScreen(vm: TunerViewModel) {
             val max = maxOf(s.days.maxOfOrNull { it.second } ?: 0L, limitSecs).coerceAtLeast(1L)
             val barHeight = if (narrow) 120f else 170f
             val barWidth = if (narrow) 30.dp else 44.dp
-            Box(if (narrow) Modifier.fillMaxWidth() else Modifier.width(7 * 44.dp + 6 * 14.dp)) {
+            Box(if (narrow) Modifier.fillMaxWidth() else Modifier.width((7 * 44 + 6 * 14).dp)) {
                 Row(
                     Modifier.fillMaxWidth().height((barHeight + 44).dp),
                     verticalAlignment = Alignment.Bottom,
