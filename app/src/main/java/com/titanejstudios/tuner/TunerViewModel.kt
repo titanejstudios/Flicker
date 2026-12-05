@@ -7753,7 +7753,14 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
         teamFixtures = result
         teamCatchup = pastGames
-        // (No "your team plays today" pop-up any more: Flicker only pops up for reminders you set yourself.)
+        // "Newcastle v Arsenal today at 17:30 on Sky Sports Main Event" – once per team per day.
+        // (Not a reminder: it shows whether "Your teams' matches" is Off or Record.)
+        val today = result.firstOrNull { it.channel != null && it.match.kickoff in t..(t + 14 * 3_600_000L) }
+        val todayKey = today?.let { com.titanejstudios.tuner.data.SportFollow.dayKey(listOf(it.match.team), it.match.kickoff) }
+        if (today != null && todayKey != null && todayKey !in store.teamAnnounced && today.match.id !in store.teamAnnounced) {
+            store.teamAnnounced = (store.teamAnnounced + todayKey).toList().takeLast(50).toSet()
+            showNotice("⚽ ${today.title} today at ${hhmm(today.match.kickoff)} on ${today.channel?.name}")
+        }
     }
 
     // ---------------- Your usual channel ----------------
