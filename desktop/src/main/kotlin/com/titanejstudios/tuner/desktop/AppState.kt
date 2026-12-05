@@ -29,7 +29,7 @@ import org.json.JSONObject
 enum class Page(val label: String, val icon: String) {
     Search("Search", "🔍"), Home("Home", "⌂"), Live("Live TV", "📺"), Guide("TV Guide", "▦"), Catchup("Catch-up", "↺"), WhatsOn("What's On", "☰"), Sport("Sport", "⚽"),
     Multi("Multi-view", "⊞"), Films("Films", "🎬"), Series("Series", "🎞"),
-    Plex("Plex", "▶"), YouTube("YouTube", "▷"), Recordings("Recordings", "●"), Settings("Settings", "⚙"),
+    Plex("Plex", "▶"), Media("Emby / Jellyfin", "▣"), YouTube("YouTube", "▷"), Recordings("Recordings", "●"), Settings("Settings", "⚙"),
 }
 
 /** What's playing in the big player (films, episodes, Plex, catch-up). Live TV plays on the Live page. */
@@ -656,6 +656,10 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     /** Saves where you got to (every few seconds while playing, and when you stop). */
     fun saveProgress(sync: Boolean = false) {
         val w = watching ?: return
+        if (w.id.startsWith("ms:")) {
+            reportMedia(stopped = sync)
+            return
+        }
         if (w.id.startsWith("plex:")) {
             savePlexProgress(w, stopped = sync)
             return
@@ -690,6 +694,11 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
             return
         }
         val w = watching ?: return
+        if (w.id.startsWith("ms:")) {
+            // The server saves your place; got to the end, so it's watched.
+            val dur = player.durationMs
+            reportMedia(stopped = true, positionMs = dur.takeIf { it > 0 })
+        }
         if (w.resumable) {
             config.resume = config.resume - w.id
             config.done = config.done + (w.id to System.currentTimeMillis())
@@ -701,7 +710,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         if (next != null) {
             say("Playing the next episode")
             next()
-        } else if (w.seriesId == null && !w.id.startsWith("plex:") && !w.id.startsWith("rec:")) offerNextInSeries(w)
+        } else if (w.seriesId == null && !w.id.startsWith("plex:") && !w.id.startsWith("rec:") && !w.id.startsWith("ms:")) offerNextInSeries(w)
     }
 
     // ---------------- Next in the series, actors ----------------
@@ -2802,6 +2811,115 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     }
 
     /** Plays a Plex film or episode (asks the server for the file if the list didn't say). */
+    // ---------------- Emby and Jellyfin ----------------
+
+    val media = com.titanejstudios.tuner.integrations.MediaServer(config.mediaDeviceId, "Flicker on " + (System.getenv("COMPUTERNAME") ?: "PC"), Keys.VERSION)
+    var mediaServers by mutableStateOf(com.titanejstudios.tuner.integrations.MediaServer.serversFromJson(config.mediaServersJson) { null })
+        private set
+    var mediaResume by mutableStateOf<List<com.titanejstudios.tuner.integrations.MediaServer.Item>>(emptyList())
+        private set
+    var mediaLatest by mutableStateOf<List<com.titanejstudios.tuner.integrations.MediaServer.Item>>(emptyList())
+        private set
+    val mediaLabel: String get() = mediaServers.map { it.label }.distinct().joinToString(" / ").ifEmpty { "Emby / Jellyfin" }
+    fun mediaServer(id: String) = mediaServers.firstOrNull { it.id == id }
+    /** (server, item, session) of what's playing from Emby/Jellyfin. */
+    private var mediaPlaying: Triple<com.titanejstudios.tuner.integrations.MediaServer.Server, com.titanejstudios.tuner.integrations.MediaServer.Item, String>? = null
+
+    /** Signs in; returns why not, or null when it worked. */
+    suspend fun signInMedia(address: String, user: String, password: String): String? {
+        val r = withContext(Dispatchers.IO) { runCatching { media.signIn(address, user, password) } }
+        return r.fold({ s ->
+            mediaServers = mediaServers.filter { it.id != s.id } + s
+            saveMediaServers()
+            com.titanejstudios.tuner.data.AppLog.info("${s.label}: signed in to ${s.name} as ${s.userName}")
+            refreshMedia()
+            null
+        }, { it.message ?: "Couldn't sign in" })
+    }
+
+    fun signOutMedia(s: com.titanejstudios.tuner.integrations.MediaServer.Server) {
+        scope.launch(Dispatchers.IO) { media.signOut(s) }
+        mediaServers = mediaServers.filter { it.id != s.id }
+        mediaResume = mediaResume.filter { it.serverId != s.id }
+        mediaLatest = mediaLatest.filter { it.serverId != s.id }
+        saveMediaServers()
+    }
+
+    private fun saveMediaServers() {
+        config.mediaServersJson = com.titanejstudios.tuner.integrations.MediaServer.serversToJson(mediaServers, withTokens = true)
+        saveSoon()
+    }
+
+    /** Re-reads Carry on watching and what's new from every server. */
+    fun refreshMedia() {
+        val list = mediaServers
+        if (list.isEmpty()) return
+        scope.launch {
+            val (r, l) = withContext(Dispatchers.IO) {
+                val r = ArrayList<com.titanejstudios.tuner.integrations.MediaServer.Item>()
+                val l = ArrayList<com.titanejstudios.tuner.integrations.MediaServer.Item>()
+                for (s in list) {
+                    runCatching {
+                        val part = media.resume(s)
+                        r += part
+                        r += runCatching { media.nextUp(s) }.getOrDefault(emptyList()).filter { n -> part.none { it.seriesId != null && it.seriesId == n.seriesId } }
+                    }.onFailure { com.titanejstudios.tuner.data.AppLog.warn("${s.label}: couldn't read Carry on watching from ${s.name}", it) }
+                    runCatching { l += media.latest(s) }
+                }
+                r to l
+            }
+            mediaResume = r.distinctBy { it.serverId + it.id }.sortedByDescending { it.lastPlayedMs }
+            mediaLatest = l.distinctBy { it.serverId + it.id }
+        }
+    }
+
+    /** Plays a film or episode from Emby/Jellyfin; [queue] plays after it (the rest of a series). */
+    fun playMedia(item: com.titanejstudios.tuner.integrations.MediaServer.Item, fromStart: Boolean = false, queue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList()) {
+        val s = mediaServer(item.serverId) ?: return
+        stopWatching(save = true)
+        playingChannel = null
+        val session = java.util.UUID.randomUUID().toString()
+        val direct = media.directUrl(s, item.id)
+        val url = if (config.mediaQuality == "original" || s.local) direct else media.convertedUrl(s, item.id, 8_000, session)
+        val start = if (fromStart || item.played) 0L else item.positionMs
+        val next: (() -> Unit)? = queue.firstOrNull()?.let { n -> { playMedia(n, fromStart = true, queue = queue.drop(1)) } }
+        watching = Watching("ms:${s.id}:${item.id}", if (item.type == "Episode") item.seriesName ?: item.title else item.title, item.subtitle, item.image, url, null, resumable = false, next = next)
+        mediaPlaying = Triple(s, item, session)
+        com.titanejstudios.tuner.data.AppLog.info("${s.label}: playing ${item.title}" + if (url == direct) " (original file)" else " (converted to fit, away from home)")
+        player.play(url, start)
+        player.setVolume(config.volume)
+        scope.launch(Dispatchers.IO) { media.started(s, item.id, start, session) }
+    }
+
+    /** Tells the server where you've got to ([stopped]: you've finished or left it). */
+    private fun reportMedia(stopped: Boolean, positionMs: Long? = null) {
+        val (s, item, session) = mediaPlaying ?: return
+        val pos = positionMs ?: player.positionMs
+        val dur = player.durationMs
+        scope.launch(Dispatchers.IO) {
+            if (stopped) {
+                media.stopped(s, item.id, pos, session)
+                if (dur > 0 && pos > dur * 95 / 100) media.markWatched(s, item.id)
+            } else media.progress(s, item.id, pos, player.isPaused, session)
+        }
+        if (stopped) {
+            mediaPlaying = null
+            scope.launch {
+                delay(1_500)
+                refreshMedia()
+            }
+        }
+    }
+
+    fun setMediaWatched(item: com.titanejstudios.tuner.integrations.MediaServer.Item, watched: Boolean, then: () -> Unit = {}) {
+        val s = mediaServer(item.serverId) ?: return
+        scope.launch {
+            withContext(Dispatchers.IO) { if (watched) media.markWatched(s, item.id) else media.markUnwatched(s, item.id) }
+            refreshMedia()
+            then()
+        }
+    }
+
     fun playPlex(ratingKey: String, title: String, subtitle: String?, image: String?, playUrl: String?, server: Plex.Server, offsetMs: Long, fromStart: Boolean = false) {
         scope.launch {
             val url = playUrl ?: withContext(Dispatchers.IO) { runCatching { plex.playUrlFor(server, ratingKey) }.getOrNull() }

@@ -189,6 +189,7 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
         player.onDoubleClick { toggleFullScreen() }
         if (config.sources.isNotEmpty()) app.reload()
         if (config.plexToken != null) app.loadPlex()
+        app.refreshMedia()
         if (config.googleRefresh != null) app.syncSoon(0)
         if (config.activeProfile == null && config.profiles.size > 1) app.askWhoIsWatching = true
         app.startLink()
@@ -387,6 +388,7 @@ private fun Shell(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Un
                         Page.Films -> FilmsPage(app)
                         Page.Series -> SeriesPage(app)
                         Page.Plex -> PlexPage(app)
+                        Page.Media -> MediaPage(app)
                         Page.YouTube -> YouTubePage(app)
                         Page.Settings -> SettingsPage(app)
                     }

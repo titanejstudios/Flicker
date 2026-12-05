@@ -117,6 +117,7 @@ internal fun TunerViewModel.updateSearch(query: String) {
         if (q.length < 2) {
             searchResults = SearchResults(emptyList(), emptyList())
             searchPlex = emptyList()
+            searchMedia = emptyList()
             searchYouTube = emptyList()
             return@launch
         }
@@ -126,6 +127,14 @@ internal fun TunerViewModel.updateSearch(query: String) {
             searchYouTubeJob = viewModelScope.launch {
                 delay(500) // YouTube searches cost quota: only once typing has paused
                 searchYouTube = youtube.quickSearch(q, activeProfile.kids)
+            }
+        }
+        // Emby and Jellyfin, alongside (on the network: a moment later, like Plex).
+        searchMediaJob?.cancel()
+        searchMedia = emptyList()
+        if (media.linked && !activeProfile.kids) {
+            searchMediaJob = viewModelScope.launch {
+                searchMedia = withContext(Dispatchers.IO) { media.searchNow(q) }.take(40)
             }
         }
         // Plex is searched alongside (it's on the network, so its results can arrive a moment later).

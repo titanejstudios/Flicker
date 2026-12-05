@@ -476,6 +476,26 @@ class Store(context: Context) {
         set(value) = prefs.edit().putLong("health_checked_at", value).apply()
 
     /** A YouTube video that won't play inside Flicker opens straight in the YouTube app. */
+    // ---------------- Emby and Jellyfin ----------------
+
+    /** Your Emby/Jellyfin servers (without their sign-in tokens – see [mediaServerToken]). */
+    var mediaServersJson: String?
+        get() = prefs.getString("media_servers", null)
+        set(value) = prefs.edit().putString("media_servers", value).apply()
+
+    /** A server's sign-in token (never in backups: restoring means signing in again). */
+    fun mediaServerToken(id: String): String? = prefs.getString("ms_token_$id", null)
+    fun setMediaServerToken(id: String, token: String?) = prefs.edit().apply { if (token == null) remove("ms_token_$id") else putString("ms_token_$id", token) }.apply()
+
+    /** "auto" (converted to fit away from home) or "original". */
+    var mediaServerQuality: String
+        get() = prefs.getString("ms_quality", "auto") ?: "auto"
+        set(value) = prefs.edit().putString("ms_quality", value).apply()
+
+    /** Flicker's own id for this device, given to Emby/Jellyfin (so they list it as one device). */
+    val mediaDeviceId: String
+        get() = prefs.getString("ms_device_id", null) ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString("ms_device_id", it).apply() }
+
     var youTubeBlockedToApp: Boolean
         get() = prefs.getBoolean("yt_blocked_to_app", false)
         set(value) = prefs.edit().putBoolean("yt_blocked_to_app", value).apply()
@@ -1173,7 +1193,7 @@ class Store(context: Context) {
 
     // ---------------- Backup & restore ----------------
 
-    private val notBackedUp = listOf("preview_channel_id", "watch_next_ids", "last_refresh_", "usage_", "bonus_", "schema", "dead_channels", "health_checked_at", "recordings", "watch_stats", "live_tab_rows", "plex_client_id", "flaky_streams", "db_tidy_at", "new_eps_checked_at", "crash_reported_at", "sport_auto_done", "sync_stamp_", "synced_at", "nas_backup_at", "update_checked_at", "update_dismissed", "vpn_", "device_mode", "link_device_id", "link_name", "downloads", "habits_", "widget_now", "football_team_list", "football_fixtures", "team_announced", "text_scale", "gdrive_", "cloud_", "yt_", "plex_user_", "watching_slots", "blocked_log_", "trakt_")
+    private val notBackedUp = listOf("preview_channel_id", "watch_next_ids", "last_refresh_", "usage_", "bonus_", "schema", "dead_channels", "health_checked_at", "recordings", "watch_stats", "live_tab_rows", "plex_client_id", "flaky_streams", "db_tidy_at", "new_eps_checked_at", "crash_reported_at", "sport_auto_done", "sync_stamp_", "synced_at", "nas_backup_at", "update_checked_at", "update_dismissed", "vpn_", "device_mode", "link_device_id", "link_name", "downloads", "habits_", "widget_now", "football_team_list", "football_fixtures", "team_announced", "text_scale", "gdrive_", "cloud_", "yt_", "plex_user_", "watching_slots", "blocked_log_", "trakt_", "ms_token_", "ms_device_id")
 
     /** Every setting as JSON (playlists, profiles, favourites, PIN, reminders, guide fixes…). */
     fun exportBackup(): String {

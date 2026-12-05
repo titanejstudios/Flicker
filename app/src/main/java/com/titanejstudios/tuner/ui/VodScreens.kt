@@ -156,6 +156,9 @@ private fun <T> CatalogueScreen(
     updating: Boolean = false,
     /** "Plex ›" button, when Plex is linked. */
     onPlex: (() -> Unit)? = null,
+    /** "Emby ›" / "Jellyfin ›" button, when one is signed in to. */
+    onServer: (() -> Unit)? = null,
+    serverLabel: String = "",
     /** 🎲 Surprise me (films). */
     onSurprise: (() -> Unit)? = null,
     /** Everything you have, Plex and your provider together. */
@@ -170,7 +173,7 @@ private fun <T> CatalogueScreen(
     phone: PhoneCatalogueInfo<T>? = null,
 ) {
     if (compact && phone != null) {
-        PhoneCatalogue(phone, title, items, status, categoryOf, nameOf, continueEntries, onReload, onSwitch, tile, onResume, myList, updating, onPlex, onEverything)
+        PhoneCatalogue(phone, title, items, status, categoryOf, nameOf, continueEntries, onReload, onSwitch, tile, onResume, myList, updating, onPlex, onEverything, onServer, serverLabel)
         return
     }
     var focusedItem by remember { mutableStateOf<T?>(null) }
@@ -235,6 +238,10 @@ private fun <T> CatalogueScreen(
             }
             if (onPlex != null) {
                 PillButton("Plex ›", onPlex, compact = true)
+                Spacer(Modifier.width(8.dp))
+            }
+            if (onServer != null) {
+                PillButton("$serverLabel ›", onServer, compact = true)
                 Spacer(Modifier.width(8.dp))
             }
             if (onEverything != null) {
@@ -364,6 +371,8 @@ fun MoviesScreen(vm: TunerViewModel) {
         updating = vm.vodUpdating,
         onSurprise = { vm.surpriseMe() },
         onPlex = if (vm.plexLinked) ({ vm.openPlexLibrary() }) else null,
+        onServer = if (vm.media.linked && !vm.activeProfile.kids) ({ vm.openMediaLibrary(vm.media.servers.first()) }) else null,
+        serverLabel = vm.media.label,
         onEverything = if (vm.plexLinked) ({ vm.openLibrary(shows = false) }) else null,
         tintOn = vm.tintFromPicture,
         compact = compactLayout(vm),
@@ -438,6 +447,8 @@ fun SeriesScreen(vm: TunerViewModel) {
         updating = vm.vodUpdating,
         onEverything = if (vm.plexLinked) ({ vm.openLibrary(shows = true) }) else null,
         onPlex = if (vm.plexLinked) ({ vm.openPlexLibrary() }) else null,
+        onServer = if (vm.media.linked && !vm.activeProfile.kids) ({ vm.openMediaLibrary(vm.media.servers.first()) }) else null,
+        serverLabel = vm.media.label,
         tintOn = vm.tintFromPicture,
         compact = compactLayout(vm),
         phone = PhoneCatalogueInfo(vm, { it.id }, { vm.ratingValueFor(it.name, true, it.rating) }, { it.rating }, isSeries = true),
@@ -689,6 +700,8 @@ private fun <T> PhoneCatalogue(
     updating: Boolean,
     onPlex: (() -> Unit)?,
     onEverything: (() -> Unit)? = null,
+    onServer: (() -> Unit)? = null,
+    serverLabel: String = "",
 ) {
     val vm = info.vm
     var category by remember { mutableStateOf(BROWSE) }
@@ -720,6 +733,7 @@ private fun <T> PhoneCatalogue(
                 PillButton("Films", { if (info.isSeries) onSwitch() }, selected = !info.isSeries, compact = true)
                 PillButton("Series", { if (!info.isSeries) onSwitch() }, selected = info.isSeries, compact = true)
                 if (onPlex != null) PillButton("Plex", onPlex, compact = true)
+                if (onServer != null) PillButton(serverLabel, onServer, compact = true)
                 if (onEverything != null) PillButton("Plex + provider", onEverything, compact = true)
             }
             if (!info.isSeries) {
