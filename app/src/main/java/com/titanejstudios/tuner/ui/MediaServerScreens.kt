@@ -211,7 +211,7 @@ fun MediaLibraryScreen(vm: TunerViewModel) {
                         PosterCard(
                             title = if (e.type == "Episode") e.seriesName ?: e.title else e.title,
                             image = e.image,
-                            caption = if (e.type == "Episode") e.subtitle?.substringAfter(" · ", e.subtitle) else e.year?.toString(),
+                            caption = if (e.type == "Episode") e.subtitle?.let { st -> st.substringAfter(" · ", st) } else e.year?.toString(),
                             progress = if (!e.isSeries && e.durationMs > 0 && e.positionMs > 0) e.positionMs.toFloat() / e.durationMs else null,
                             onClick = { vm.playMediaItem(e) },
                             onLongClick = { menuFor = e },
