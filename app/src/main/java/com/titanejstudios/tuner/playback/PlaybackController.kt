@@ -227,6 +227,22 @@ class PlaybackController(private val context: Context) {
     private var audioDecoder: String? = null
 
     val isActive: Boolean get() = url != null
+
+    /** The media session (lock screen and notification controls), for listen-only mode. */
+    val mediaSession: MediaSession? get() = session
+
+    /** Listen only: no picture is decoded (saves battery), and leaving Flicker doesn't stop the sound. */
+    var audioOnly = false
+        set(value) {
+            field = value
+            applyAudioOnly(player)
+        }
+
+    private fun applyAudioOnly(p: ExoPlayer) {
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly)
+            .build()
+    }
     val currentUrl: String? get() = url
 
     init {
@@ -458,6 +474,8 @@ class PlaybackController(private val context: Context) {
 
     /** App went to the background: drop live streams and timeshift, pause on-demand ones. */
     fun suspend() {
+        // Listening only: the sound carries on in the background.
+        if (audioOnly && url != null) return
         handler.removeCallbacksAndMessages(null)
         endPriming()
         stallHandler.removeCallbacks(stallCheck)
@@ -509,7 +527,7 @@ class PlaybackController(private val context: Context) {
         endPriming()
         val old = player
         sb.trackSelectionParameters = sb.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly)
             .build()
         player = sb
         com.titanejstudios.tuner.data.Stutter.reset()

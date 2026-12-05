@@ -2768,7 +2768,25 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         startLive(m.channel)
     }
 
+    // ---------------- Listen only (phones) ----------------
+    var listenOnly by mutableStateOf(false); private set
+
+    /** Sound only: no picture, and it keeps playing with the screen off or Flicker in the background. */
+    fun toggleListenOnly() {
+        setListenOnly(!listenOnly)
+        if (listenOnly) showNotice("🎧 Listening only – lock your phone or leave Flicker and the sound carries on")
+    }
+
+    internal fun setListenOnly(on: Boolean) {
+        if (listenOnly == on) return
+        listenOnly = on
+        playback.audioOnly = on
+        if (on) com.titanejstudios.tuner.listen.ListenService.start(app, playback.mediaSession)
+        else com.titanejstudios.tuner.listen.ListenService.stop(app)
+    }
+
     fun stopPlayback() {
+        setListenOnly(false)
         stopPlexConversion()
         trackStats(flush = true)
         finishLiveWatch()

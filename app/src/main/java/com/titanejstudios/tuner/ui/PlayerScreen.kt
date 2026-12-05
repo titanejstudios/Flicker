@@ -473,7 +473,8 @@ fun PlayerScreen(vm: TunerViewModel) {
             .focusable()
             .then(phoneGestures)
     ) {
-        VideoSurface(playback.player, Modifier.fillMaxSize(), resizeMode = vm.pictureMode, keepLastFrame = isLive)
+        if (vm.listenOnly) ListeningCard(vm, Modifier.fillMaxSize())
+        else VideoSurface(playback.player, Modifier.fillMaxSize(), resizeMode = vm.pictureMode, keepLastFrame = isLive)
 
         if (vm.isPhone && !vm.inPip) {
             gestureLabel?.let {
@@ -1545,6 +1546,8 @@ private fun PhoneControls(
             RoundButton("←", 44) { vm.back() }
             Spacer(Modifier.width(12.dp))
             Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            RoundButton(if (vm.listenOnly) "🖼" else "🎧", 44) { vm.toggleListenOnly() }
+            Spacer(Modifier.width(10.dp))
             if (vm.mode !is PlayMode.RecordingPlay) {
                 RoundButton("📺", 44, onSend)
                 Spacer(Modifier.width(10.dp))
@@ -1652,4 +1655,27 @@ private fun LiveControls(vm: TunerViewModel, channel: Channel, onOverlay: (Overl
 private fun StartOverCheck(vm: TunerViewModel, liveChannelId: String?) {
     val minute = vm.now / 60_000
     LaunchedEffect(liveChannelId, minute) { if (liveChannelId != null) vm.checkStartOver() }
+}
+
+/** Listen only: a dark screen (no picture is decoded) with what's playing; the screen can turn off. */
+@Composable
+private fun ListeningCard(vm: TunerViewModel, modifier: Modifier) {
+    val m = vm.mode
+    val (title, sub) = when (m) {
+        is PlayMode.Live -> (vm.nowNext(m.channel.id, vm.now).first?.title ?: m.channel.name) to m.channel.name
+        is PlayMode.CatchupPlay -> m.programme.title to m.channel.name
+        is PlayMode.Vod -> m.title to "Films & series"
+        is PlayMode.RecordingPlay -> m.recording.title to m.recording.channelName
+        null -> "" to ""
+    }
+    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
+            Text("🎧", fontSize = 56.sp)
+            Spacer(Modifier.height(12.dp))
+            Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text(sub, color = TunerColors.TextSecondary, fontSize = 15.sp, maxLines = 1)
+            Spacer(Modifier.height(10.dp))
+            Text("Listening only · lock your phone and it keeps playing", color = TunerColors.TextSecondary, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+    }
 }

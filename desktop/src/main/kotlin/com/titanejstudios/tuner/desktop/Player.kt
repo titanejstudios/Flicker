@@ -147,6 +147,8 @@ class Player {
         if (startMs > 0) opts += ":start-time=${startMs / 1000}"
         // A file on this PC (live TV paused and recorded): a short wait is plenty, so it starts quickly.
         if (url.startsWith("file:")) opts += ":file-caching=300"
+        // Listen only: the picture isn't decoded at all (much less work for a laptop).
+        if (audioOnly) opts += ":no-video"
         runCatching { player()?.media()?.play(url, *opts.toTypedArray()) }
             .onFailure { com.titanejstudios.tuner.data.AppLog.warn("Couldn't start playing", it) }
         applySoundTweaks()
@@ -353,6 +355,9 @@ class Player {
     }
 
     val isMuted: Boolean get() = player()?.audio()?.isMute == true
+
+    /** Listen only: sound without the picture (see the 🎧 button). */
+    var audioOnly = false
 
     /** Tidy up interlaced pictures (old SD channels). */
     var deinterlace = true

@@ -2960,4 +2960,12 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
             }.getOrDefault(original)
         }
     }
+
+    /** Listen only: sound without the picture, so it's light on a laptop; picks up from where it was. */
+    fun toggleListenOnly() {
+        player.audioOnly = !player.audioOnly
+        player.restart()
+        notice = if (player.audioOnly) "🎧 Listening only – minimise Flicker and the sound carries on. 🖼 brings the picture back."
+        else "🖼 Picture back on"
+    }
 }

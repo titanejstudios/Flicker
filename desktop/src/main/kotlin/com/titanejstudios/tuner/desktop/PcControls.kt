@@ -258,6 +258,7 @@ private fun BarContent(app: AppState, fullScreen: () -> Unit, touched: () -> Uni
             Pill("🔊") { act { app.setVolume(app.config.volume + 10) } }
             Pill("Audio") { act { cycle(app.player.audioTracks().filter { it.first >= 0 }, app.player.audioTrack) { app.player.setAudioTrack(it) } } }
             Pill("CC") { act { cycle(listOf(-1 to "Off") + app.player.subtitleTracks().filter { it.first >= 0 }, app.player.subtitleTrack) { app.player.setSubtitleTrack(it) } } }
+            Pill(if (app.player.audioOnly) "🖼" else "🎧") { act { app.toggleListenOnly() } }
             Pill("⛶") { act(fullScreen) }
         }
     }
