@@ -2,6 +2,7 @@
 
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.spoilerSafe
 import com.titanejstudios.tuner.openMood
 import com.titanejstudios.tuner.playRecording
 import com.titanejstudios.tuner.recordProgramme

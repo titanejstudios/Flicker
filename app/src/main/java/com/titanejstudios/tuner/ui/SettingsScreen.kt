@@ -1,5 +1,6 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.toggleSpoilerShield
 import com.titanejstudios.tuner.backupToStorage
 import com.titanejstudios.tuner.cancelHealthCheck
 import com.titanejstudios.tuner.clearDead

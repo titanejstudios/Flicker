@@ -412,7 +412,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var profiles by mutableStateOf<List<Profile>>(emptyList()); internal set
     var activeProfile by mutableStateOf(Profile(Store.MAIN_PROFILE, "Everyone")); internal set
     var editingProfile by mutableStateOf<Profile?>(null); private set
-    var timesUp by mutableStateOf(false); private set
+    var timesUp by mutableStateOf(false); internal set
     /** The gentle "bedtime in 10 minutes" card on screen (kids' profiles with a bedtime). */
     var bedtimeSoon by mutableStateOf<String?>(null)
 
@@ -1284,34 +1284,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     private var teamFixturesJob: Job? = null
     val footballTeams: Set<String> get() = football.teams
 
-    // ---------------- Spoiler shield ----------------
-    var spoilerShield by mutableStateOf(store.spoilerShield); private set
-    var spoilerSeen by mutableStateOf(store.spoilerSeen); private set
-
-    fun toggleSpoilerShield() {
-        spoilerShield = !spoilerShield
-        store.spoilerShield = spoilerShield
-    }
-
-    /** [p] as it should be shown: your teams' started matches lose their score, words and picture until watched. */
-    fun spoilerSafe(p: Programme): Programme =
-        if (spoilerShield && com.titanejstudios.tuner.data.Spoilers.hides(p.title, p.start, System.currentTimeMillis(), football.teams, spoilerSeen))
-            com.titanejstudios.tuner.data.Spoilers.shield(p) else p
-
-    /** A recording's title without the score (recordings start a few minutes early, so allow for that). */
-    fun spoilerSafeTitle(title: String, start: Long): String {
-        val s = start + 10 * 60_000L
-        return if (spoilerShield && com.titanejstudios.tuner.data.Spoilers.hides(title, s, System.currentTimeMillis(), football.teams, spoilerSeen))
-            com.titanejstudios.tuner.data.Spoilers.cleanTitle(title) else title
-    }
-
-    /** Watching it (live, catch-up or a recording) shows its details from then on. */
-    fun markSpoilerSeen(title: String, start: Long) {
-        val k = com.titanejstudios.tuner.data.Spoilers.key(title, start, football.teams) ?: return
-        if (k in spoilerSeen) return
-        spoilerSeen = (spoilerSeen.toList() + k).takeLast(200).toSet()
-        store.spoilerSeen = spoilerSeen
-    }
+    // ---------------- Spoiler shield (what it does: VmSpoilersAndChores.kt) ----------------
+    var spoilerShield by mutableStateOf(store.spoilerShield); internal set
+    var spoilerSeen by mutableStateOf(store.spoilerSeen); internal set
 
     val updates = UpdateFeature(app, store, viewModelScope)
     val updateRepo: String? get() = updates.repo
@@ -5877,80 +5852,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     class TimeRequest(val from: String, val profileId: String, val kidName: String, val chore: String? = null, val choreMinutes: Int = 0)
 
-    // ---------------- Chores for screen time ----------------
+    // ---------------- Chores for screen time (what it does: VmSpoilersAndChores.kt) ----------------
 
     /** Bumped when a chore is ticked off (redraws lists). */
-    var choresVersion by mutableStateOf(0); private set
-
-    fun choresFor(p: Profile): List<com.titanejstudios.tuner.data.Chores.Chore> = com.titanejstudios.tuner.data.Chores.parse(p.chores)
-
-    fun choresDoneToday(p: Profile): Set<String> = com.titanejstudios.tuner.data.Chores.doneNames(store.choresDone(p.id, today()))
-
-    fun choreMinutesToday(p: Profile): Int = com.titanejstudios.tuner.data.Chores.earned(store.choresDone(p.id, today()))
-
-    /** Chores ticked off on each of the last 7 days (newest first): day label to "name +15". */
-    fun choreWeek(p: Profile): List<Pair<String, List<String>>> {
-        val cal = java.util.Calendar.getInstance()
-        val label = java.text.SimpleDateFormat("EEEE", java.util.Locale.UK)
-        return (0 until 7).mapNotNull {
-            val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(cal.time)
-            val done = store.choresDone(p.id, day).map { l -> l.substringBefore('\t') + " +" + l.substringAfter('\t') + " min" }.sorted()
-            val name = if (it == 0) "Today" else label.format(cal.time)
-            cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
-            if (done.isEmpty()) null else name to done
-        }
-    }
-
-    /** A grown-up ticks [chore] off for [kid]: the minutes go on today's time on every linked TV. */
-    fun approveChore(kid: Profile, chore: com.titanejstudios.tuner.data.Chores.Chore) {
-        if (chore.name in choresDoneToday(kid)) return showNotice("${chore.name} is already ticked off today")
-        val give = com.titanejstudios.tuner.data.Chores.grant(chore, choreMinutesToday(kid), kid.choreCapMinutes)
-        if (give <= 0) return showNotice("${kid.name} has earned the most chores can give today (${kid.choreCapMinutes} min)")
-        sendBonusTime(kid, give, chore.name)
-        choresVersion++
-    }
-
-    /** The child says they've done [chore]: ask a grown-up's phone, or a grown-up here with the PIN. */
-    fun askChore(chore: com.titanejstudios.tuner.data.Chores.Chore) {
-        val kid = activeProfile
-        if (!kid.kids) return approveChore(kid, chore)
-        if (chore.name in choresDoneToday(kid)) return showNotice("Already ticked off today – well done!")
-        if (!link.linked) {
-            if (pin != null) requestPin { approveChore(kid, chore) } else showNotice("Ask a grown-up to tick it off on Flicker")
-            return
-        }
-        link.search()
-        showNotice("📱 Asking a grown-up to tick off ${chore.name}…")
-        viewModelScope.launch {
-            delay(3_000)
-            val phones = link.peers.filter { it.phone }.ifEmpty { link.peers }
-            if (phones.isEmpty()) {
-                if (pin != null) requestPin { approveChore(kid, chore) } else showNotice("Couldn't find a grown-up's phone – ask them to tick it off here")
-                return@launch
-            }
-            phones.forEach { p ->
-                link.send(p, JSONObject().put("kind", "askmore").put("profile", kid.id).put("name", kid.name).put("chore", chore.name).put("minutes", chore.minutes)) { }
-            }
-            showNotice("📱 Asked! The minutes appear when a grown-up says yes")
-        }
-    }
-
-    /** Grown-up, here on the TV: tick it off with the PIN. */
-    fun approveChoreHere(chore: com.titanejstudios.tuner.data.Chores.Chore) {
-        val kid = activeProfile
-        if (pin == null) return showNotice("Set a PIN first (Settings › Profiles) so only grown-ups can tick chores off")
-        // sendBonusTime asks for the PIN, but a kids' profile can't send – so check it here first.
-        requestPin {
-            val give = com.titanejstudios.tuner.data.Chores.grant(chore, choreMinutesToday(kid), kid.choreCapMinutes)
-            if (chore.name in choresDoneToday(kid) || give <= 0) return@requestPin showNotice("Nothing more to earn for that today")
-            store.addBonus(kid.id, today(), give)
-            store.addChoreDone(kid.id, today(), chore.name, give)
-            link.tvs.forEach { tv -> link.send(tv, JSONObject().put("kind", "bonus").put("profile", kid.id).put("minutes", give).put("chore", chore.name)) { } }
-            if (!isBedtimeNow()) timesUp = false
-            choresVersion++
-            showNotice("⭐ ${chore.name} – +$give minutes")
-        }
-    }
+    var choresVersion by mutableStateOf(0); internal set
 
     /** A child somewhere in the house is asking for more TV (shown on grown-ups' devices). */
 
