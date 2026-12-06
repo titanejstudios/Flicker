@@ -1,5 +1,6 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.spoilerSafeTitle
 import com.titanejstudios.tuner.deleteRecording
 import com.titanejstudios.tuner.playRecording
 import com.titanejstudios.tuner.refreshRecordings

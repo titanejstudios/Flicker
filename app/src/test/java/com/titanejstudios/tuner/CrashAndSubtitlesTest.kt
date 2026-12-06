@@ -110,8 +110,8 @@ class CrashAndSubtitlesTest {
         assertTrue(http.isOffline(java.net.UnknownHostException("Unable to resolve host \"epg.pw\": No address associated with hostname")))
         assertTrue(http.isOffline(java.io.IOException("wrapped", java.net.UnknownHostException("x"))))
         assertFalse(http.isOffline(java.io.IOException("HTTP 404 from example.com")))
-        assertTrue(http.isOffline("Unable to resolve host \"lecyvision.com\": No address associated with hostname"))
-        assertFalse(http.isOffline("HTTP 503 from lecyvision.com"))
+        assertTrue(http.isOffline("Unable to resolve host \"iptv.example.com\": No address associated with hostname"))
+        assertFalse(http.isOffline("HTTP 503 from iptv.example.com"))
         assertFalse(http.isOffline(null as String?))
     }
 

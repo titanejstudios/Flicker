@@ -1,5 +1,12 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.approveChore
+import com.titanejstudios.tuner.askChore
+import com.titanejstudios.tuner.choreMinutesToday
+import com.titanejstudios.tuner.choreWeek
+import com.titanejstudios.tuner.choresDoneToday
+import com.titanejstudios.tuner.choresFor
+import com.titanejstudios.tuner.spoilerSafe
 import com.titanejstudios.tuner.openStats
 import com.titanejstudios.tuner.statsWeek
 import com.titanejstudios.tuner.recordProgramme
@@ -655,6 +662,7 @@ fun StatsScreen(vm: TunerViewModel) {
                         listOf(15, 30, 60).forEach { m -> PillButton("🎁 +$m min today", { vm.sendBonusTime(profile, m) }, compact = true) }
                     }
                 }
+                ChoresSection(vm, profile)
             }
         }
         if (narrow) {
@@ -723,5 +731,51 @@ private fun StatList(title: String, rows: List<Pair<String, Long>>, show: Int = 
             Spacer(Modifier.width(12.dp))
             Text(WatchStats.hoursText(secs), color = Color.White, fontSize = 15.sp)
         }
+    }
+}
+
+/** Watch time, kids: today's chores (tick off / "I've done it") and the week's. */
+@Composable
+private fun ChoresSection(vm: TunerViewModel, profile: com.titanejstudios.tuner.data.Profile) {
+    @Suppress("UNUSED_VARIABLE") val v = vm.choresVersion
+    val chores = vm.choresFor(profile)
+    val week = vm.choreWeek(profile)
+    if (chores.isEmpty() && week.isEmpty()) {
+        if (!vm.activeProfile.kids) {
+            Spacer(Modifier.height(12.dp))
+            PillButton("⭐ Set up chores for extra time", { vm.startEditProfile(profile) }, compact = true)
+        }
+        return
+    }
+    Spacer(Modifier.height(18.dp))
+    val earned = vm.choreMinutesToday(profile)
+    Text("⭐ Chores", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+    Text(
+        "Earned today: ${earned} min" + (if (profile.choreCapMinutes > 0) " of ${profile.choreCapMinutes}" else ""),
+        color = TunerColors.TextSecondary, fontSize = 14.sp,
+    )
+    Spacer(Modifier.height(6.dp))
+    val done = vm.choresDoneToday(profile)
+    val grownUp = !vm.activeProfile.kids
+    chores.forEach { c ->
+        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text((if (c.name in done) "✓ " else "") + c.name, color = if (c.name in done) TunerColors.TextSecondary else Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text("+${c.minutes} min", color = TunerColors.TextSecondary, fontSize = 14.sp)
+            if (c.name !in done) {
+                Spacer(Modifier.width(10.dp))
+                if (grownUp) PillButton("✓ Tick off", { vm.approveChore(profile, c) }, compact = true)
+                else if (vm.activeProfile.id == profile.id) PillButton("I've done it", { vm.askChore(c) }, compact = true)
+            }
+        }
+    }
+    if (week.isNotEmpty()) {
+        Spacer(Modifier.height(10.dp))
+        week.forEach { (day, list) ->
+            Text("$day: " + list.joinToString(", "), color = TunerColors.TextSecondary, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    if (grownUp) {
+        Spacer(Modifier.height(8.dp))
+        PillButton("Edit chores", { vm.startEditProfile(profile) }, compact = true)
     }
 }

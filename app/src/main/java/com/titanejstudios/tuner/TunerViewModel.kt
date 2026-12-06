@@ -412,7 +412,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var profiles by mutableStateOf<List<Profile>>(emptyList()); internal set
     var activeProfile by mutableStateOf(Profile(Store.MAIN_PROFILE, "Everyone")); internal set
     var editingProfile by mutableStateOf<Profile?>(null); private set
-    var timesUp by mutableStateOf(false); private set
+    var timesUp by mutableStateOf(false); internal set
     /** The gentle "bedtime in 10 minutes" card on screen (kids' profiles with a bedtime). */
     var bedtimeSoon by mutableStateOf<String?>(null)
 
@@ -1284,34 +1284,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     private var teamFixturesJob: Job? = null
     val footballTeams: Set<String> get() = football.teams
 
-    // ---------------- Spoiler shield ----------------
-    var spoilerShield by mutableStateOf(store.spoilerShield); private set
-    var spoilerSeen by mutableStateOf(store.spoilerSeen); private set
-
-    fun toggleSpoilerShield() {
-        spoilerShield = !spoilerShield
-        store.spoilerShield = spoilerShield
-    }
-
-    /** [p] as it should be shown: your teams' started matches lose their score, words and picture until watched. */
-    fun spoilerSafe(p: Programme): Programme =
-        if (spoilerShield && com.titanejstudios.tuner.data.Spoilers.hides(p.title, p.start, System.currentTimeMillis(), football.teams, spoilerSeen))
-            com.titanejstudios.tuner.data.Spoilers.shield(p) else p
-
-    /** A recording's title without the score (recordings start a few minutes early, so allow for that). */
-    fun spoilerSafeTitle(title: String, start: Long): String {
-        val s = start + 10 * 60_000L
-        return if (spoilerShield && com.titanejstudios.tuner.data.Spoilers.hides(title, s, System.currentTimeMillis(), football.teams, spoilerSeen))
-            com.titanejstudios.tuner.data.Spoilers.cleanTitle(title) else title
-    }
-
-    /** Watching it (live, catch-up or a recording) shows its details from then on. */
-    fun markSpoilerSeen(title: String, start: Long) {
-        val k = com.titanejstudios.tuner.data.Spoilers.key(title, start, football.teams) ?: return
-        if (k in spoilerSeen) return
-        spoilerSeen = (spoilerSeen.toList() + k).takeLast(200).toSet()
-        store.spoilerSeen = spoilerSeen
-    }
+    // ---------------- Spoiler shield (what it does: VmSpoilersAndChores.kt) ----------------
+    var spoilerShield by mutableStateOf(store.spoilerShield); internal set
+    var spoilerSeen by mutableStateOf(store.spoilerSeen); internal set
 
     val updates = UpdateFeature(app, store, viewModelScope)
     val updateRepo: String? get() = updates.repo
@@ -2623,6 +2598,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         startOver = null
         startOverChoosing = false
         if (current is PlayMode.Live && current.channel.id != channel.id) previousChannel = current.channel
+        if (!preview) noteDodgeSwitch(channel)
         if (current is PlayMode.Vod) saveResume(syncHome = true)
         mode = PlayMode.Live(channel)
         focusChannelId = channel.id
@@ -2787,7 +2763,107 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         else com.titanejstudios.tuner.listen.ListenService.stop(app)
     }
 
+    // ---------------- Dodge the adverts ----------------
+
+    /** Flicked away from [back] during the adverts; comes back at [until]. */
+    class AdDodge(val back: Channel, val to: Channel, val startedAt: Long, val until: Long, val extended: Boolean = false)
+
+    var adDodge by mutableStateOf<AdDodge?>(null); private set
+    private var adDodgeJob: Job? = null
+    /** True while Flicker itself is changing channel for the dodge (so it doesn't count as you). */
+    private var dodgeSwitching = false
+
+    /** How long this channel's breaks usually are, in seconds (learned; 3 minutes to start). */
+    fun adBreakSeconds(channel: Channel): Int = com.titanejstudios.tuner.data.AdBreaks.lengthFor(store.adBreaksJson, channel.id)
+
+    /** Starts a dodge (for [seconds], or the channel's usual break); while one's going, adds a minute. */
+    fun dodgeAdverts(seconds: Int? = null) {
+        val d = adDodge
+        if (d != null) {
+            adDodge = AdDodge(d.back, d.to, d.startedAt, d.until + 60_000L, extended = true)
+            scheduleDodge()
+            showNotice("+1 minute – back to ${d.back.name} at ${hhmm(d.until + 60_000L)}")
+            return
+        }
+        val m = mode as? PlayMode.Live
+        if (m == null) {
+            showNotice("Dodge the adverts works on live channels")
+            return
+        }
+        val here = m.channel
+        val secs = seconds ?: adBreakSeconds(here)
+        val pool = zapList.ifEmpty { channelsFor(ALL) }
+        val to = previousChannel?.takeIf { it.id != here.id && isAllowed(it) }
+            ?: favourites.let { f -> val i = f.indexOf(here.id); (f.drop(i + 1) + f.take(maxOf(i, 0))).firstNotNullOfOrNull { id -> pool.firstOrNull { it.id == id } ?: allowedAll.firstOrNull { it.id == id } } }
+                ?.takeIf { it.id != here.id }
+            ?: zapNeighbours(here.id, 1).firstOrNull { it.id != here.id }
+        if (to == null) {
+            showNotice("There's no other channel to flick to")
+            return
+        }
+        val now = System.currentTimeMillis()
+        adDodge = AdDodge(here, to, now, now + secs * 1000L)
+        dodgeSwitching = true
+        try { startLive(to) } finally { dodgeSwitching = false }
+        scheduleDodge()
+    }
+
+    private fun scheduleDodge() {
+        adDodgeJob?.cancel()
+        val d = adDodge ?: return
+        adDodgeJob = viewModelScope.launch {
+            val warn = d.until - 10_000L - System.currentTimeMillis()
+            if (warn > 0) {
+                delay(warn)
+                showNotice("Back to ${d.back.name} in 10 seconds")
+            }
+            delay((d.until - System.currentTimeMillis()).coerceAtLeast(0L))
+            val now = adDodge ?: return@launch
+            // Added a minute: that's how long this channel's breaks really are.
+            if (now.extended) learnBreak(now.back, ((now.until - now.startedAt) / 1000).toInt())
+            endDodge()
+            dodgeSwitching = true
+            try { startLive(now.back) } finally { dodgeSwitching = false }
+        }
+    }
+
+    private fun learnBreak(channel: Channel, seconds: Int) {
+        store.adBreaksJson = com.titanejstudios.tuner.data.AdBreaks.learn(store.adBreaksJson, channel.id, seconds)
+    }
+
+    /** Back now (before the time's up): that's a break length to learn from. */
+    fun dodgeBackNow() {
+        val d = adDodge ?: return
+        startLive(d.back)
+    }
+
+    /** Stay on the channel you flicked to. */
+    fun stayAfterDodge() {
+        if (adDodge == null) return
+        endDodge()
+        showNotice("Staying here")
+    }
+
+    private fun endDodge() {
+        adDodgeJob?.cancel()
+        adDodgeJob = null
+        adDodge = null
+    }
+
+    /** You changed channel during a dodge: going back early teaches the break's length; anything else ends it. */
+    private fun noteDodgeSwitch(channel: Channel) {
+        val d = adDodge ?: return
+        if (dodgeSwitching) return
+        if (channel.id == d.back.id) {
+            val secs = ((System.currentTimeMillis() - d.startedAt) / 1000).toInt()
+            // A few seconds in is a change of mind, not the end of the break.
+            if (secs >= 45) learnBreak(d.back, secs)
+        }
+        endDodge()
+    }
+
     fun stopPlayback() {
+        endDodge()
         setListenOnly(false)
         stopPlexConversion()
         trackStats(flush = true)
@@ -3149,16 +3225,17 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     /** From a grown-up's phone (or another TV): extra minutes today for a kids' profile on every linked TV. */
-    fun sendBonusTime(kid: Profile, minutes: Int) {
+    fun sendBonusTime(kid: Profile, minutes: Int, chore: String? = null) {
         val give = {
             val tvs = link.tvs
             // This device too, if it's a TV that profile uses.
             if (!isPhone) store.addBonus(kid.id, today(), minutes)
+            if (chore != null) store.addChoreDone(kid.id, today(), chore, minutes)
             if (tvs.isEmpty()) showNotice(if (isPhone) "No linked TVs found – is Flicker open on them?" else "+$minutes minutes for ${kid.name} today")
             else {
                 var told = 0
                 tvs.forEach { tv ->
-                    link.send(tv, JSONObject().put("kind", "bonus").put("profile", kid.id).put("minutes", minutes)) { problem ->
+                    link.send(tv, JSONObject().put("kind", "bonus").put("profile", kid.id).put("minutes", minutes).apply { if (chore != null) put("chore", chore) }) { problem ->
                         told++
                         if (told == tvs.size) showNotice(if (problem == null) "+$minutes minutes for ${kid.name} today ✓" else problem)
                     }
@@ -3173,10 +3250,14 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         val minutes = j.optInt("minutes").coerceIn(0, 240)
         val kid = profiles.firstOrNull { it.id == pid } ?: return
         if (minutes == 0) return
-        if (isBedtimeNow() && activeProfile.id == pid) bedtimeOverrideUntil = System.currentTimeMillis() + minutes * 60_000L
+        val chore = j.optString("chore").takeIf { it.isNotBlank() }
+        // Chore minutes never stretch past bedtime; a grown-up's own extra time can.
+        if (chore == null && isBedtimeNow() && activeProfile.id == pid) bedtimeOverrideUntil = System.currentTimeMillis() + minutes * 60_000L
         else store.addBonus(pid, today(), minutes)
-        if (activeProfile.id == pid) timesUp = false
-        showNotice("🎁 ${from.ifBlank { "A grown-up" }} gave ${kid.name} $minutes more minutes")
+        if (chore != null) store.addChoreDone(pid, today(), chore, minutes)
+        if (activeProfile.id == pid && !isBedtimeNow()) timesUp = false
+        choresVersion++
+        showNotice(if (chore != null) "⭐ ${kid.name}: $chore – +$minutes minutes" else "🎁 ${from.ifBlank { "A grown-up" }} gave ${kid.name} $minutes more minutes")
     }
 
     fun dismissTimesUp() {
@@ -4356,8 +4437,17 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     // ---------------- Sleep timer ----------------
 
     /** [minutes] > 0 sets a timer, 0 turns it off, -1 = at the end of what's on now. */
+    /** Sleep timer's last minute: how dark the screen is (0 = normal, up to 0.85). */
+    var sleepDim by mutableStateOf(0f); private set
+
+    private fun endSleepFade() {
+        sleepDim = 0f
+        playback.fade = 1f
+    }
+
     fun setSleepTimer(minutes: Int) {
         sleepJob?.cancel()
+        endSleepFade()
         val t = System.currentTimeMillis()
         sleepAt = when {
             minutes == 0 -> 0L
@@ -4375,10 +4465,23 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 delay(warnAt - System.currentTimeMillis())
                 showNotice("Sleep timer: stopping in 1 minute (set it again to keep watching)")
             }
-            delay((sleepAt - System.currentTimeMillis()).coerceAtLeast(0L))
+            // The last minute: the sound fades and the screen dims, rather than stopping dead.
+            try {
+                while (true) {
+                    val left = sleepAt - System.currentTimeMillis()
+                    if (left <= 0L) break
+                    val f = (left / 60_000f).coerceIn(0f, 1f)
+                    playback.fade = f
+                    sleepDim = (1f - f) * 0.85f
+                    delay(minOf(1_000L, left))
+                }
+            } finally {
+                if (sleepAt != 0L && System.currentTimeMillis() < sleepAt) endSleepFade()
+            }
             sleepAt = 0L
             if (mode is PlayMode.Vod) saveResume(syncHome = true)
             stopPlayback()
+            endSleepFade()
             goHome()
             showNotice("Sleep timer – stopped")
             // Lets Home Assistant turn the TV off too.
@@ -5747,7 +5850,12 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     // ---------------- Kids: ask a grown-up for more time ----------------
 
-    class TimeRequest(val from: String, val profileId: String, val kidName: String)
+    class TimeRequest(val from: String, val profileId: String, val kidName: String, val chore: String? = null, val choreMinutes: Int = 0)
+
+    // ---------------- Chores for screen time (what it does: VmSpoilersAndChores.kt) ----------------
+
+    /** Bumped when a chore is ticked off (redraws lists). */
+    var choresVersion by mutableStateOf(0); internal set
 
     /** A child somewhere in the house is asking for more TV (shown on grown-ups' devices). */
 
@@ -5773,13 +5881,20 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     private fun receiveTimeRequest(from: String, j: JSONObject) {
         if (activeProfile.kids) return
-        timeRequest = TimeRequest(from.ifBlank { "The TV" }, j.optString("profile"), j.optString("name").ifBlank { "Your child" })
+        timeRequest = TimeRequest(
+            from.ifBlank { "The TV" }, j.optString("profile"), j.optString("name").ifBlank { "Your child" },
+            j.optString("chore").takeIf { it.isNotBlank() }, j.optInt("minutes"),
+        )
     }
 
     fun answerTimeRequest(minutes: Int) {
         val r = timeRequest ?: return
         timeRequest = null
         val kid = profiles.firstOrNull { it.id == r.profileId } ?: profiles.firstOrNull { it.name.equals(r.kidName, true) }
+        if (minutes > 0 && kid != null && r.chore != null) {
+            approveChore(kid, choresFor(kid).firstOrNull { it.name == r.chore } ?: com.titanejstudios.tuner.data.Chores.Chore(r.chore, r.choreMinutes))
+            return
+        }
         if (minutes > 0 && kid != null) {
             sendBonusTime(kid, minutes)
             return
@@ -7069,18 +7184,38 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         togetherAt = System.currentTimeMillis()
     }
 
-    /** Watches for pauses and jumps here and tells the other device. */
+    /** What's playing, as a key: a different one means you changed channel (or programme). */
+    private fun togetherKey(): String? = when (val m = mode) {
+        is PlayMode.Live -> "c:" + m.channel.id
+        is PlayMode.CatchupPlay -> "u:" + m.channel.id + "@" + m.programme.start
+        is PlayMode.Vod -> "v:" + m.contentId
+        else -> null
+    }
+
+    /** Watches for pauses, jumps and channel changes here and tells the other device. */
     private fun startTogether(peer: com.titanejstudios.tuner.features.LinkFeature.Peer) {
         togetherJob?.cancel()
         togetherWith = peer
         togetherJob = viewModelScope.launch {
             delay(3_000)
             togetherBaseline()
+            var lastKey = togetherKey()
             while (togetherWith === peer) {
                 delay(700)
                 if (mode == null) {
                     stopTogether()
                     break
+                }
+                // Changed channel (or what's playing) here: the other device follows.
+                val key = togetherKey()
+                if (key != null && key != lastKey) {
+                    lastKey = key
+                    sendable()?.let { what ->
+                        link.send(peer, what.put("together", true).put("follow", true)) { }
+                    }
+                    delay(1_500)
+                    togetherBaseline()
+                    continue
                 }
                 val paused = playback.isPaused
                 val pos = playback.positionMs
@@ -7205,7 +7340,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             else link.search { link.peers.firstOrNull { it.name == from }?.let { startTogether(it) } }
         }
         if (ok) {
-            showNotice((if (j.optBoolean("together")) "👫 Watching together with " else "▶ Sent from ") + from.ifBlank { "another device" })
+            showNotice(
+                when {
+                    j.optBoolean("follow") -> "👫 ${from.ifBlank { "The other device" }} changed to " + (j.optString("title").takeIf { it.isNotBlank() && it != "null" } ?: j.optString("name"))
+                    j.optBoolean("together") -> "👫 Watching together with " + from.ifBlank { "another device" }
+                    else -> "▶ Sent from " + from.ifBlank { "another device" }
+                }
+            )
             if (!inForeground) {
                 // Bring Flicker to the front (allowed because it may draw over other apps).
                 runCatching {

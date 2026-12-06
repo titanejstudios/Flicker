@@ -214,6 +214,10 @@ data class Profile(
      * only), -1 automatic (the first grown-up profile, unless another is chosen).
      */
     val plexReports: Int = -1,
+    /** Kids: jobs that earn extra TV, as "name\tminutes" (see Chores). */
+    val chores: List<String> = emptyList(),
+    /** Kids: most minutes chores can earn in a day (0 = no cap). */
+    val choreCapMinutes: Int = 60,
 ) {
     val ytChannelIds: List<String> get() = ytChannels.map { it.substringBefore('\t') }
 }

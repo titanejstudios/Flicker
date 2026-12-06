@@ -1,5 +1,8 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.askChore
+import com.titanejstudios.tuner.choresDoneToday
+import com.titanejstudios.tuner.choresFor
 import androidx.compose.foundation.gestures.detectTapGestures
 import android.view.View
 import android.view.ViewGroup
@@ -493,6 +496,20 @@ fun TimesUpDialog(vm: TunerViewModel) {
                 if (bedtime) "TV is back at 6am. A grown-up can allow a bit longer with the PIN." else "A grown-up can add more time with the PIN.",
                 color = TunerColors.TextSecondary, fontSize = 17.sp,
             )
+            // Chores: earn more time (not at bedtime).
+            val kid = vm.activeProfile
+            @Suppress("UNUSED_VARIABLE") val v = vm.choresVersion
+            val chores = if (bedtime) emptyList() else vm.choresFor(kid)
+            if (chores.isNotEmpty()) {
+                val done = vm.choresDoneToday(kid)
+                val left = chores.filter { it.name !in done }
+                Spacer(Modifier.height(16.dp))
+                Text(if (left.isEmpty()) "⭐ All your chores are done today – brilliant!" else "⭐ Earn more TV – done one of these?", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(left.size) { i -> val c = left[i]; PillButton("${c.name} +${c.minutes}", { vm.askChore(c) }, compact = true) }
+                }
+            }
             Spacer(Modifier.height(22.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 PillButton("OK", { vm.dismissTimesUp() }, Modifier.focusRequester(first))
@@ -1196,6 +1213,18 @@ fun FocusStrip(title: String?, details: String?, image: String?, hint: String, m
 /** On a grown-up's device: a child is asking for more TV. */
 @Composable
 fun TimeRequestDialog(vm: TunerViewModel, r: TunerViewModel.TimeRequest) {
+    if (r.chore != null) {
+        MenuDialog(
+            title = "⭐ ${r.kidName} says they've done: ${r.chore}",
+            subtitle = "From ${r.from} · worth ${r.choreMinutes} minutes" + if (vm.pin != null) " · you'll need the PIN" else "",
+            items = listOf(
+                MenuItem("✓ Yes – give the minutes") { vm.answerTimeRequest(r.choreMinutes.coerceAtLeast(1)) },
+                MenuItem("Not yet") { vm.answerTimeRequest(0) },
+            ),
+            onDismiss = { vm.answerTimeRequest(0) },
+        )
+        return
+    }
     MenuDialog(
         title = "📱 ${r.kidName} is asking for more TV",
         subtitle = "From ${r.from}" + if (vm.pin != null) " · you'll need the PIN" else "",
