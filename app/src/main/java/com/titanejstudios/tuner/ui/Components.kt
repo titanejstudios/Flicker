@@ -248,10 +248,55 @@ private val TvScrolling = object : BringIntoViewSpec {
     }
 }
 
+/** Flicker's typeface (Manrope, SIL Open Font Licence – docs/licences). */
+val FlickerFont = androidx.compose.ui.text.font.FontFamily(
+    androidx.compose.ui.text.font.Font(com.titanejstudios.tuner.R.font.manrope_400, FontWeight.Normal),
+    androidx.compose.ui.text.font.Font(com.titanejstudios.tuner.R.font.manrope_500, FontWeight.Medium),
+    androidx.compose.ui.text.font.Font(com.titanejstudios.tuner.R.font.manrope_600, FontWeight.SemiBold),
+    androidx.compose.ui.text.font.Font(com.titanejstudios.tuner.R.font.manrope_700, FontWeight.Bold),
+    androidx.compose.ui.text.font.Font(com.titanejstudios.tuner.R.font.manrope_800, FontWeight.ExtraBold),
+    androidx.compose.ui.text.font.Font(com.titanejstudios.tuner.R.font.manrope_800, FontWeight.Black),
+)
+
+/** Material's text styles, all in Flicker's typeface. */
+fun flickerTypography(): androidx.compose.material3.Typography {
+    val t = androidx.compose.material3.Typography()
+    fun f(s: androidx.compose.ui.text.TextStyle) = s.copy(fontFamily = FlickerFont)
+    return t.copy(
+        displayLarge = f(t.displayLarge), displayMedium = f(t.displayMedium), displaySmall = f(t.displaySmall),
+        headlineLarge = f(t.headlineLarge), headlineMedium = f(t.headlineMedium), headlineSmall = f(t.headlineSmall),
+        titleLarge = f(t.titleLarge), titleMedium = f(t.titleMedium), titleSmall = f(t.titleSmall),
+        bodyLarge = f(t.bodyLarge), bodyMedium = f(t.bodyMedium), bodySmall = f(t.bodySmall),
+        labelLarge = f(t.labelLarge), labelMedium = f(t.labelMedium), labelSmall = f(t.labelSmall),
+    )
+}
+
+/** A label that may start with an emoji: shown as a line icon (or nothing) and the words. */
+@Composable
+fun GlyphLabel(
+    label: String,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight? = null,
+    maxLines: Int = 1,
+    overflow: TextOverflow = TextOverflow.Ellipsis,
+) {
+    val (icon, words) = remember(label) { Glyphs.split(label) }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) {
+            androidx.compose.material3.Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size((fontSize.value * 1.15f).dp))
+            if (words.isNotEmpty()) Spacer(Modifier.width((fontSize.value * 0.45f).dp))
+        }
+        if (words.isNotEmpty()) Text(words, color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = maxLines, overflow = overflow)
+    }
+}
+
 @kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TunerTheme(content: @Composable () -> Unit) {
     MaterialTheme(
+        typography = flickerTypography(),
         colorScheme = darkColorScheme(
             primary = TunerColors.Accent,
             background = TunerColors.Background,
@@ -264,7 +309,7 @@ fun TunerTheme(content: @Composable () -> Unit) {
             LocalBringIntoViewSpec provides TvScrolling,
             // Material's default text style has a fixed 24sp line height, so big text that wraps onto a
             // second line overlapped the first. Let the line height follow the font size instead.
-            LocalTextStyle provides LocalTextStyle.current.copy(lineHeight = TextUnit.Unspecified),
+            LocalTextStyle provides LocalTextStyle.current.copy(lineHeight = TextUnit.Unspecified, fontFamily = FlickerFont),
             content = content,
         )
     }
@@ -416,13 +461,12 @@ fun PillButton(
         baseColor = Color(0x24FFFFFF),
         shape = RoundedCornerShape(24.dp),
     ) { focused ->
-        Text(
+        GlyphLabel(
             text,
             modifier = Modifier.padding(horizontal = if (compact) 15.dp else 22.dp),
             color = if (focused || selected) Color.White else TunerColors.TextSecondary,
             fontSize = if (compact) 15.sp else 16.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -681,7 +725,7 @@ fun MenuDialog(
                             .then(if (i == 0) Modifier.focusRequester(first) else Modifier),
                     ) { focused ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(item.label, color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            GlyphLabel(item.label, color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
                             item.detail?.let {
                                 Text(it, color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 15.sp)
                             }
@@ -816,7 +860,7 @@ fun NoticeToast(text: String, modifier: Modifier = Modifier) {
             .background(Color(0xEE1F2630))
             .padding(horizontal = 26.dp, vertical = 14.dp)
     ) {
-        Text(text, color = Color.White, fontSize = 17.sp)
+        GlyphLabel(text, color = Color.White, fontSize = 17.sp, maxLines = 4)
     }
 }
 
@@ -994,7 +1038,7 @@ fun TopNav(vm: TunerViewModel, current: Screen, modifier: Modifier = Modifier) {
             Spacer(Modifier.width(14.dp))
         }
         if (vm.vpn.connected) {
-            Text("🔒", fontSize = 18.sp, modifier = Modifier.padding(end = 10.dp))
+            GlyphLabel("🔒", color = TunerColors.TextSecondary, fontSize = 18.sp, modifier = Modifier.padding(end = 10.dp))
         }
         Text(hhmm(vm.now), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
     }

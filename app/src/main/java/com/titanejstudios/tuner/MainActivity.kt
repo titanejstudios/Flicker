@@ -578,7 +578,7 @@ private fun PhoneBottomBar(vm: TunerViewModel) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
             ) {
-                Text(icon, fontSize = 20.sp)
+                com.titanejstudios.tuner.ui.GlyphLabel(icon, color = if (on) TunerColors.Accent else TunerColors.TextSecondary, fontSize = 20.sp)
                 Text(label, color = if (on) TunerColors.Accent else TunerColors.TextSecondary, fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
             }
         }

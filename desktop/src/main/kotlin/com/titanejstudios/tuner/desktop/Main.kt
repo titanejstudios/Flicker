@@ -289,7 +289,7 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
         icon = icon,
         onKeyEvent = onKey,
     ) {
-        MaterialTheme(colorScheme = darkColorScheme(primary = Sky, background = Ink, surface = Panel)) {
+        MaterialTheme(colorScheme = darkColorScheme(primary = Sky, background = Ink, surface = Panel), typography = flickerTypography()) {
             // Text size (Settings › This PC): everything scales together.
             val d = androidx.compose.ui.platform.LocalDensity.current
             androidx.compose.runtime.CompositionLocalProvider(
@@ -322,7 +322,7 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
             alwaysOnTop = app.fullHere,
             onKeyEvent = onKey,
         ) {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Sky, background = Ink, surface = Panel)) {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Sky, background = Ink, surface = Panel), typography = flickerTypography()) {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
                     VideoBox(app, Modifier.fillMaxSize(), inMini = true)
                     // A reminder of how to get out, for a few seconds.
@@ -349,7 +349,7 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
             icon = icon,
             alwaysOnTop = app.miniOnTop,
         ) {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Sky, background = Ink, surface = Panel)) {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Sky, background = Ink, surface = Panel), typography = flickerTypography()) {
                 Column(Modifier.fillMaxSize().background(Color.Black)) {
                     VideoBox(app, Modifier.fillMaxWidth().weight(1f), inMini = true)
                     Row(Modifier.fillMaxWidth().background(InkBottom).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
