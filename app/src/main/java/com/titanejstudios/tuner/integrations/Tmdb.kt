@@ -110,6 +110,31 @@ object Tmdb {
         return parts
     }
 
+    private val recs = HashMap<String, List<Part>>()
+
+    /** TMDB's "if you liked this…" for a film or series (released ones, best known first). */
+    fun recommendations(apiKey: String, id: Long, isSeries: Boolean): List<Part> {
+        if (id <= 0L) return emptyList()
+        val k = (if (isSeries) "tv:" else "film:") + id
+        synchronized(recs) { recs[k]?.let { return it } }
+        val kind = if (isSeries) "tv" else "movie"
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val a = get(apiKey, "$API/$kind/$id/recommendations?language=en-GB").optJSONArray("results") ?: return emptyList()
+        val parts = (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+            .filter { it.optInt("vote_count") >= 20 }
+            .mapNotNull { o ->
+                val date = o.optString(if (isSeries) "first_air_date" else "release_date")
+                if (date.isBlank() || date > today) return@mapNotNull null
+                Part(
+                    o.optString(if (isSeries) "name" else "title").ifBlank { return@mapNotNull null }, date.take(4),
+                    o.optString("poster_path").takeIf { it.startsWith("/") }?.let { IMAGES + "w342" + it },
+                )
+            }
+            .take(16)
+        synchronized(recs) { recs[k] = parts }
+        return parts
+    }
+
     private const val API = "https://api.themoviedb.org/3"
     private const val IMAGES = "https://image.tmdb.org/t/p/"
     private val cache = HashMap<String, Info?>()

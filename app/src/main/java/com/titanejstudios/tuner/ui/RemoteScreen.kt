@@ -1,5 +1,6 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.moreLikeThis
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -606,13 +607,16 @@ private fun AboutTvPanel(vm: TunerViewModel, tv: LinkFeature.Peer, what: String?
     var looking by remember { mutableStateOf(false) }
     var actor by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var films by remember { mutableStateOf<List<TunerViewModel.SeriesPart>?>(null) }
+    var likes by remember { mutableStateOf<List<com.titanejstudios.tuner.LikePick>>(emptyList()) }
     LaunchedEffect(what, series) {
         info = null
         actor = null
+        likes = emptyList()
         if (what == null) return@LaunchedEffect
         looking = true
         info = vm.aboutTv(what, series)
         looking = false
+        info?.let { likes = vm.moreLikeThis(it, series) }
     }
     LaunchedEffect(actor) {
         films = null
@@ -679,6 +683,27 @@ private fun AboutTvPanel(vm: TunerViewModel, tv: LinkFeature.Peer, what: String?
                 ) {
                     Text(p.part.title + (p.part.year?.let { " ($it)" } ?: ""), color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
                     if (mine != null) PillButton("▶ On TV", { vm.playFilmOnTv(tv, mine) }, compact = true)
+                }
+            }
+        }
+        // More like this: tap one you've got (or that's on now) to put it on the TV.
+        if (likes.isNotEmpty()) {
+            item { Text("More like this", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+            item {
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(likes.size) { k ->
+                        val p = likes[k]
+                        LikeTile(p, 92.dp) {
+                            val tvNow = p.onTv?.takeIf { it.second.start <= System.currentTimeMillis() }
+                            when {
+                                p.film != null -> vm.playFilmOnTv(tv, p.film)
+                                tvNow != null -> vm.watchOnTv(vm.liveJson(tvNow.first))
+                                p.onTv != null -> vm.showNotice("${p.part.title}: ${p.onTv.first.name}, ${dayLabel(p.onTv.second.start)} ${hhmm(p.onTv.second.start)}")
+                                p.show != null -> vm.showNotice("${p.part.title} is in your series – find it on the TV")
+                                else -> vm.showNotice("${p.part.title} isn't in your playlists or on TV this week")
+                            }
+                        }
+                    }
                 }
             }
         }

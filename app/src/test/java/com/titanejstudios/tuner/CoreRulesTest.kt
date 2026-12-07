@@ -246,3 +246,15 @@ class WatchForAndLooksTest {
         assertEquals("http://x", out.url)
     }
 }
+
+class LikePickTest {
+    @Test
+    fun picksYouCanWatchCountAsAvailable() {
+        val part = com.titanejstudios.tuner.integrations.Tmdb.Part("Gladiator", "2000", null)
+        val none = com.titanejstudios.tuner.LikePick(part, false, null, null, null)
+        assertFalse(none.available)
+        val ch = Channel("1", "Film4", "Films", null, "http://x/1", null)
+        val onTv = com.titanejstudios.tuner.LikePick(part, false, null, null, ch to Programme(1L, 2L, "Gladiator", null, "Film"))
+        assertTrue(onTv.available)
+    }
+}
