@@ -443,6 +443,7 @@ fun ChannelMenu(
             add(MenuItem("Fix TV guide match") { vm.openEpgMapping(ch) })
         }
         if (!vm.activeProfile.kids) add(MenuItem("➕ Add to my category…") { vm.categoryPickFor = ch })
+        if (!vm.activeProfile.kids) add(MenuItem("✏ Rename or change logo") { vm.channelLookFor = ch })
         if (vm.isCustomGroup(group)) add(MenuItem("Remove from $group") { vm.toggleInCustomGroup(group, ch) })
         add(
             MenuItem(

@@ -104,6 +104,7 @@ enum class HomeRow(val title: String) {
     PlexNew("New on Plex"),
     ServerNew("New on Emby / Jellyfin"),
     TopPicks("Top picks for you"),
+    WatchFor("Coming up that you're watching for"),
     Missed("Missed it?"),
     YouTube("New on your YouTube"),
     YouTubeForYou("Recommended on YouTube"),
@@ -645,6 +646,10 @@ fun HomeScreen(vm: TunerViewModel) {
             put(HomeRow.TopPicks, vm.topPicks.let { picks -> val chans = picks.map { it.channel }; picks.map { pk -> pickCard(vm, pk, chans, now) { pickMenu = pk } } })
             put(HomeRow.YourShows, vm.yourShows.let { picks -> val chans = picks.map { it.channel }; picks.map { pk -> pickCard(vm, pk, chans, now) { pickMenu = pk } } })
             put(HomeRow.Missed, vm.missed.map { missedCard(vm, it) })
+            put(HomeRow.WatchFor, vm.watchForMatches.let { ms ->
+                val chans = ms.map { it.channel }
+                ms.map { m -> pickCard(vm, com.titanejstudios.tuner.data.HomeFeed.Pick(m.channel, m.programme, "Watching for: " + m.item.words), chans, now) { pickMenu = com.titanejstudios.tuner.data.HomeFeed.Pick(m.channel, m.programme) } }
+            })
             if (!vm.activeProfile.kids) put(HomeRow.YouTube, vm.youtube.feed.take(20).map { youTubeCard(vm, it) })
             if (vm.youTubeAllowed && !vm.youTubeApprovedOnly) put(HomeRow.YouTubeLive, vm.youtube.live.map { youTubeCard(vm, it, "● LIVE ON YOUTUBE") })
             if (vm.youTubeAllowed && !vm.youTubeApprovedOnly) put(HomeRow.YouTubeForYou, vm.youtube.recommended.take(20).map { youTubeCard(vm, it, "FOR YOU") })

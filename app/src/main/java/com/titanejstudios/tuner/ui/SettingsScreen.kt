@@ -1,6 +1,10 @@
 package com.titanejstudios.tuner.ui
 
 import com.titanejstudios.tuner.toggleSpoilerShield
+import com.titanejstudios.tuner.addWatchFor
+import com.titanejstudios.tuner.removeWatchFor
+import com.titanejstudios.tuner.toggleWatchForRecord
+import com.titanejstudios.tuner.watchForItems
 import com.titanejstudios.tuner.backupToStorage
 import com.titanejstudios.tuner.cancelHealthCheck
 import com.titanejstudios.tuner.clearDead
@@ -72,6 +76,9 @@ fun SettingsScreen(vm: TunerViewModel) {
         return
     }
     var menuFor by remember { mutableStateOf<Source?>(null) }
+    var watchForMenu by remember { mutableStateOf(false) }
+    var watchForAdding by remember { mutableStateOf(false) }
+    var watchForItem by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf<Source?>(null) }
     var profileMenu by remember { mutableStateOf<Profile?>(null) }
     /** Network drive set-up: 1 = address, 2 = user name, 3 = password. */
@@ -370,6 +377,14 @@ fun SettingsScreen(vm: TunerViewModel) {
             }
 
             section("Home & recommendations")
+            item {
+                SettingRow(
+                    "🔎 Watch for",
+                    subtitle = "Names and words to look out for – \"Attenborough\", \"Gavin & Stacey\". Anything coming up this week shows on Home, and can be recorded",
+                    detail = vm.watchForItems().size.let { if (it == 0) "None yet" else "$it" },
+                    onClick = { watchForMenu = true },
+                )
+            }
             item {
                 SettingRow(
                     "Recommendations",
@@ -1084,6 +1099,35 @@ fun SettingsScreen(vm: TunerViewModel) {
         }
     }
 
+    if (watchForMenu) {
+        val items = vm.watchForItems()
+        MenuDialog(
+            title = "🔎 Watch for",
+            subtitle = "Coming up this week: ${vm.watchForMatches.size} programme" + (if (vm.watchForMatches.size == 1) "" else "s"),
+            items = listOf(MenuItem("+ Add a name or word") { watchForAdding = true }) +
+                items.map { w -> MenuItem(w.words, if (w.record) "● recording everything" else "showing on Home") { watchForItem = w.words } },
+            onDismiss = { watchForMenu = false },
+        )
+    }
+    if (watchForAdding) {
+        TextInputDialog(
+            title = "Watch for…",
+            hint = "e.g. Attenborough",
+            onDismiss = { watchForAdding = false },
+            onDone = { watchForAdding = false; vm.addWatchFor(it) },
+        )
+    }
+    watchForItem?.let { w ->
+        val rec = vm.watchForItems().firstOrNull { it.words == w }?.record == true
+        MenuDialog(
+            title = w,
+            items = listOf(
+                MenuItem(if (rec) "Stop recording these" else "● Record everything with \"$w\"") { vm.toggleWatchForRecord(w) },
+                MenuItem("Remove") { vm.removeWatchFor(w) },
+            ),
+            onDismiss = { watchForItem = null },
+        )
+    }
     menuFor?.let { s ->
         MenuDialog(
             title = s.name,

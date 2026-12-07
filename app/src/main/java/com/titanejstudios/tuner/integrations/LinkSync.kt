@@ -168,6 +168,7 @@ object LinkSync {
         .put("custom", JSONObject().also { o -> store.customGroups.forEach { (k, v) -> o.put(k, JSONArray(v)) } })
         .put("hide_offline", store.hideDead)
         .put("mv_presets", JSONArray(store.multiPresetsJson))
+        .put("channel_looks", JSONObject(store.channelLooksJson))
 
     /** Takes [o] (another device's layout) if it's newer than this one's. True when it changed anything. */
     fun applyLayout(store: Store, o: JSONObject): Boolean {
@@ -190,6 +191,7 @@ object LinkSync {
             }
             if (o.has("hide_offline")) store.hideDead = o.optBoolean("hide_offline")
             o.optJSONArray("mv_presets")?.let { store.multiPresetsJson = it.toString() }
+            o.optJSONObject("channel_looks")?.let { store.channelLooksJson = it.toString() }
         } finally {
             store.applyingLayout = false
         }

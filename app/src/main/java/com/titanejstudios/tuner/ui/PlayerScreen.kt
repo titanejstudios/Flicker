@@ -1,5 +1,6 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.whatDidTheySay
 import com.titanejstudios.tuner.spoilerSafe
 import com.titanejstudios.tuner.recordNow
 import com.titanejstudios.tuner.recordProgramme
@@ -969,6 +970,7 @@ private fun OptionsMenu(
         vm.playingShowName?.let { name ->
             add(MenuItem("🔍 More of $name", "other showings, episodes, films and Plex") { vm.findMoreOf(name) })
         }
+        add(MenuItem("💬 What did they say?", "back 10 seconds, with subtitles for a moment") { vm.whatDidTheySay() })
         // Shown whenever there's sound to choose or explain – films and Plex often have several tracks.
         if (audio.size > 1 || (audio.isNotEmpty() && mode !is PlayMode.Live)) {
             add(MenuItem("🔈 Audio", audio.firstOrNull { it.selected }?.label ?: "${audio.size} tracks") { onOverlay(Overlay.Audio) })

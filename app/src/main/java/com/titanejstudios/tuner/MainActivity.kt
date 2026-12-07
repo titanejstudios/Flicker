@@ -383,6 +383,7 @@ private fun TunerApp(vm: TunerViewModel) {
                 ReminderPopup(r, onWatch = { vm.acceptReminder() }, onDismiss = { vm.dismissReminder() })
             }
             vm.categoryPickFor?.let { CategoryPicker(vm, it) }
+            vm.channelLookFor?.let { com.titanejstudios.tuner.ui.ChannelLookDialog(vm, it) }
             if (vm.timesUp) TimesUpDialog(vm)
             vm.timeRequest?.let { com.titanejstudios.tuner.ui.TimeRequestDialog(vm, it) }
             vm.collectingItem?.let { item -> com.titanejstudios.tuner.ui.CollectionPicker(vm, item) }

@@ -32,9 +32,13 @@ jobs:
       - name: Build first (so the virtual TV isn't waiting)
         run: |
           for attempt in 1 2 3; do
-            if gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest; then exit 0; fi
-            echo "Build failed (attempt $attempt) – waiting a minute and trying again"
-            sleep 60
+            if gradle --no-daemon $( [ $attempt -gt 1 ] && echo --refresh-dependencies ) :app:assembleDebug :app:assembleDebugAndroidTest; then exit 0; fi
+            echo "Build failed (attempt $attempt) – clearing half-downloaded files and trying again"
+            # A download that broke part-way ("Failed to transform kotlin-stdlib…") stays broken in
+            # Gradle's cache, so every retry failed the same way: clear it so the retry fetches afresh.
+            rm -rf ~/.gradle/caches/transforms-* ~/.gradle/caches/*/transforms ~/.gradle/caches/jars-* || true
+            gradle --stop || true
+            sleep 20
           done
           exit 1
 
