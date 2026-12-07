@@ -1417,6 +1417,12 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var filmInfo by mutableStateOf<Tmdb.Info?>(null); private set
     /** IMDb's score for the film info card (shown instead of TMDB's when known). */
     var filmInfoImdb by mutableStateOf<Double?>(null); private set
+    /** "More like this" for the info card (null while looking). */
+    var filmLike by mutableStateOf<List<LikePick>?>(null); private set
+    /** A "More like this" pick that's on TV: when, and record / remind. */
+    var likeTvMenu by mutableStateOf<LikePick?>(null)
+    /** Whether the info card is about a series. */
+    var filmInfoSeries by mutableStateOf(false); private set
     var filmInfoStatus by mutableStateOf<String?>(null); private set
     var subtitleHits by mutableStateOf<List<OpenSubtitles.Hit>?>(null); private set
     var subtitleStatus by mutableStateOf<String?>(null); private set
@@ -6488,6 +6494,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             return
         }
         filmInfo = null
+        filmLike = null
+        filmInfoSeries = isSeries
         filmInfoStatus = "Looking up $name…"
         filmInfoOpen = true
         viewModelScope.launch {
@@ -6500,6 +6508,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     filmInfoImdb = withContext(Dispatchers.IO) { runCatching { Omdb.imdbRating(omdb, info.imdbId) }.getOrNull() }?.takeIf { it > 0.0 }
                 }
                 filmCollection = null
+                if (info != null) launch { filmLike = moreLikeThis(info, isSeries) }
                 if (info != null && !isSeries) filmCollection = loadCollection(info)
                 filmInfoStatus = if (info == null) "Couldn't find \"${Tmdb.cleanTitle(name).first}\" on TMDB" else null
             }.onFailure { filmInfoStatus = it.message ?: "Couldn't reach TMDB" }
@@ -6546,6 +6555,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     internal fun norm(t: String) = t.lowercase().replace("&", "and").replace(Regex("[^a-z0-9]"), "")
 
     /** Your copy of a film called [title] from [year] (a year either side, as releases differ). */
+    internal fun findFilmFor(title: String, year: String?): VodItem? = findFilm(title, year)
+
     private fun findFilm(title: String, year: String?): VodItem? {
         val y = year?.toIntOrNull()
         return filmIndex()[norm(title)]?.firstOrNull { (_, my) -> y == null || my == null || kotlin.math.abs(my - y) <= 1 }?.first

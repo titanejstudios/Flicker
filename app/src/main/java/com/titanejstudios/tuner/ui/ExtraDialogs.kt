@@ -3,6 +3,9 @@ package com.titanejstudios.tuner.ui
 import com.titanejstudios.tuner.keepWatching
 import com.titanejstudios.tuner.stopWatchingNow
 import com.titanejstudios.tuner.whereToWatch
+import com.titanejstudios.tuner.chooseLikePick
+import com.titanejstudios.tuner.addWatchFor
+import com.titanejstudios.tuner.recordProgramme
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,7 +96,25 @@ fun FilmInfoDialog(vm: TunerViewModel) {
         onThumb = { up -> info?.let { vm.thumb(it.title, it.genres.firstOrNull(), up) } },
         onWhereToWatch = { info?.let { vm.whereToWatch(it.title) } },
         onPart = { vm.playSeriesPart(it) },
+        like = vm.filmLike,
+        onLike = { vm.chooseLikePick(it) },
+        onWatchFor = { info?.let { vm.addWatchFor(it.title) } },
     )
+    vm.likeTvMenu?.let { p ->
+        val (ch, prog) = p.onTv ?: return@let
+        val on = prog.start <= System.currentTimeMillis()
+        MenuDialog(
+            title = p.part.title,
+            subtitle = ch.name + " · " + dayLabel(prog.start) + " " + hhmm(prog.start),
+            items = buildList {
+                if (on) add(MenuItem("▶ Watch now") { vm.closeFilmInfo(); vm.play(ch, listOf(ch)) })
+                else add(MenuItem(if (vm.hasReminder(ch, prog)) "⏰ Reminder set" else "⏰ Remind me") { vm.toggleReminder(ch, prog) })
+                add(MenuItem("● Record it") { vm.recordProgramme(ch, prog) })
+                add(MenuItem("ℹ About it") { vm.openFilmInfo(p.part.title, p.series) })
+            },
+            onDismiss = { vm.likeTvMenu = null },
+        )
+    }
 }
 
 /** The film info card itself (no view model, so the layout can be tested at TV size). */
@@ -110,6 +131,9 @@ fun FilmInfoCard(
     onThumb: (Boolean) -> Unit,
     onWhereToWatch: () -> Unit,
     onPart: (TunerViewModel.SeriesPart) -> Unit,
+    like: List<com.titanejstudios.tuner.LikePick>? = null,
+    onLike: (com.titanejstudios.tuner.LikePick) -> Unit = {},
+    onWatchFor: (() -> Unit)? = null,
 ) {
     val first = remember { FocusRequester() }
     LaunchedEffect(info != null) {
@@ -175,6 +199,7 @@ fun FilmInfoCard(
                     PillButton("👍", { onThumb(true) }, selected = thumb == 1)
                     PillButton("👎", { onThumb(false) }, selected = thumb == -1)
                     PillButton("📍 Where to watch", onWhereToWatch)
+                    onWatchFor?.let { PillButton("🔎 Watch for", it) }
                 }
                 // Part of a series: the films in order, yours to play.
                 collection?.let { (name, parts) ->
@@ -199,6 +224,15 @@ fun FilmInfoCard(
                                 }
                             }
                         }
+                    }
+                }
+                // More like this: TMDB's suggestions, the ones you can watch first.
+                if (!like.isNullOrEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("More like this", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(like.size) { i -> LikeTile(like[i]) { onLike(like[i]) } }
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -263,6 +297,36 @@ fun UpdateDialog(vm: TunerViewModel, release: com.titanejstudios.tuner.apps.Upda
             }
             Spacer(Modifier.height(8.dp))
             Text("The TV will ask you to confirm. Your settings and recordings are kept.", color = TunerColors.TextSecondary, fontSize = 13.sp)
+        }
+    }
+}
+
+/** A "More like this" poster: where it is (yours, on TV) or dimmed when it's nowhere yet. */
+@Composable
+fun LikeTile(p: com.titanejstudios.tuner.LikePick, width: androidx.compose.ui.unit.Dp = 96.dp, onClick: () -> Unit) {
+    FocusSurface(onClick = onClick, baseColor = TunerColors.PanelLight, modifier = Modifier.width(width)) { _ ->
+        Column {
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
+                AsyncImage(model = p.part.poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                if (!p.available) Box(Modifier.fillMaxSize().background(Color(0x88000000)))
+                val tag = when {
+                    p.film != null || p.show != null -> "▶ YOURS"
+                    p.onTv != null -> "📺 " + hhmm(p.onTv.second.start).let { t -> dayLabel(p.onTv.second.start).take(3).uppercase() + " " + t }
+                    else -> null
+                }
+                tag?.let {
+                    Text(
+                        it, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(4.dp).clip(RoundedCornerShape(4.dp))
+                            .background(if (p.onTv != null && p.film == null && p.show == null) Color(0xCC6B3FA0) else TunerColors.Accent).padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            Text(
+                p.part.title + (p.part.year?.let { " ($it)" } ?: ""),
+                color = if (p.available) Color.White else TunerColors.TextSecondary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(4.dp),
+            )
         }
     }
 }
