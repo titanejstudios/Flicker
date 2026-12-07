@@ -26,6 +26,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -54,10 +58,25 @@ fun ThemePickerDialog(vm: TunerViewModel) {
     // Whether the highlight is inside the picker. Until it is, the remote would move the Settings
     // list behind it, so keep asking for a moment (the grid can take a frame or two to lay out).
     var inside by remember { mutableStateOf(false) }
+    val themes = TunerColors.themes
+    val current = themes.indexOfFirst { it.key == vm.themeName }.coerceAtLeast(0)
+    // Open scrolled to the theme in use: a tile further down isn't drawn until it's scrolled to,
+    // and the highlight can't go onto a tile that isn't there.
+    val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState(initialFirstVisibleItemIndex = current)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(Unit) {
+        runCatching { grid.scrollToItem(current) }
         repeat(15) {
             delay(80)
             if (inside) return@LaunchedEffect
+            runCatching { first.requestFocus() }
+        }
+    }
+    /** Back up into the themes (from the colour buttons), on the theme in use. */
+    fun backToThemes() {
+        scope.launch {
+            runCatching { grid.scrollToItem(themes.indexOfFirst { it.key == vm.themeName }.coerceAtLeast(0)) }
+            delay(60)
             runCatching { first.requestFocus() }
         }
     }
@@ -67,16 +86,20 @@ fun ThemePickerDialog(vm: TunerViewModel) {
             Modifier.fillMaxWidth(0.94f).widthIn(max = 980.dp).clip(RoundedCornerShape(16.dp)).background(TunerColors.Panel)
                 .onFocusChanged { inside = it.hasFocus }.padding(26.dp),
         ) {
-            Text("Colour theme", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            // Done up here, so it's always on screen however small the TV's picture is.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Colour theme", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                PillButton("Done", close, compact = true)
+            }
             Text(
                 "Just for ${vm.activeProfile.name} – each profile keeps its own. The PC app has the same themes.",
                 color = TunerColors.TextSecondary, fontSize = 15.sp,
             )
             Spacer(Modifier.height(16.dp))
-            val themes = TunerColors.themes
-            val current = themes.indexOfFirst { it.key == vm.themeName }.coerceAtLeast(0)
+            val inUse = themes.indexOfFirst { it.key == vm.themeName }.coerceAtLeast(0)
             LazyVerticalGrid(
                 GridCells.Adaptive(150.dp),
+                state = grid,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 // Room around the tiles: the highlighted one grows, and its outline mustn't be cut off.
@@ -92,7 +115,7 @@ fun ThemePickerDialog(vm: TunerViewModel) {
                         selected = t.key == vm.themeName,
                         baseColor = Color(t.panel),
                         zoom = true,
-                        modifier = Modifier.height(96.dp).then(if (i == current) Modifier.focusRequester(first) else Modifier),
+                        modifier = Modifier.height(96.dp).then(if (i == inUse) Modifier.focusRequester(first) else Modifier),
                     ) { _ ->
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(t.bg), Color(t.bgBottom))))) {
                             // A tiny "screen": a panel, a highlighted button and two lines of text.
@@ -113,14 +136,20 @@ fun ThemePickerDialog(vm: TunerViewModel) {
             Spacer(Modifier.height(14.dp))
             Text("Highlight colour", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                // Up from here: back to the theme in use (it may be scrolled out of sight).
+                modifier = Modifier.onPreviewKeyEvent { e ->
+                    if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.key == androidx.compose.ui.input.key.Key.DirectionUp) {
+                        backToThemes(); true
+                    } else false
+                },
+            ) {
                 items(TunerColors.accents.size) { i ->
                     val (key, name) = TunerColors.accents[i]
                     PillButton(name, { vm.setTheme(accent = key) }, selected = vm.themeAccent == key, compact = true)
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            PillButton("Done", close)
         }
     }
 }
