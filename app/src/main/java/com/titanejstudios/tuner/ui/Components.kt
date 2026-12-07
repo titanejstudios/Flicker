@@ -1248,7 +1248,8 @@ fun FocusStrip(title: String?, details: String?, image: String?, hint: String, m
         Column(Modifier.weight(1f)) {
             Text(title ?: "", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             details?.let { Text(it, color = Color(0xFFD4DDF5), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            Text(hint, color = Color(0xFF8FA3D4), fontSize = 13.sp, maxLines = 1)
+            // Remote-control hints ("OK to watch · hold OK for more") are left off: the new look keeps it to the facts.
+            if (hint.isNotBlank() && !hint.contains("OK")) Text(hint, color = Color(0xFF8FA3D4), fontSize = 13.sp, maxLines = 1)
         }
     }
 }

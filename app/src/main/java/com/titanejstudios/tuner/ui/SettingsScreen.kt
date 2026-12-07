@@ -1189,8 +1189,10 @@ fun SettingRow(
         Row(Modifier.fillMaxWidth().padding(horizontal = if (narrow) 14.dp else 20.dp, vertical = if (narrow) 10.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 GlyphLabel(title, color = Color.White, fontSize = if (narrow) 16.sp else 18.sp, maxLines = if (narrow) 2 else 1)
-                subtitle?.let {
-                    Text(it, color = if (focused) Color(0xDDFFFFFF) else TunerColors.TextSecondary, fontSize = if (narrow) 13.sp else 14.sp, maxLines = if (narrow) 4 else 1, overflow = TextOverflow.Ellipsis)
+                // The explanation: on a TV only for the highlighted row (so the list reads as a clean
+                // list of names); on a phone, two short lines.
+                subtitle?.takeIf { narrow || focused }?.let {
+                    Text(it, color = if (focused) Color(0xDDFFFFFF) else TunerColors.TextSecondary, fontSize = if (narrow) 13.sp else 14.sp, maxLines = if (narrow) 2 else 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             detail?.let {

@@ -554,8 +554,8 @@ fun PlayerScreen(vm: TunerViewModel) {
                     val behindText = if (behind > 1_000) "  ·  ${clock(behind)} behind live" else ""
                     Chip(
                         when {
-                            playback.isPaused && playback.timeshiftActive -> "⏸  Paused – still recording$behindText  ·  OK to resume"
-                            playback.isPaused -> "⏸  Paused  ·  OK to resume" + (if (playback.canSeek) "  ·  ◀ ▶ rewind / forward" else "")
+                            playback.isPaused && playback.timeshiftActive -> "⏸  Paused – still recording$behindText"
+                            playback.isPaused -> "⏸  Paused"
                             else -> "⏱  Timeshift$behindText  ·  ◀ ▶ skip  ·  hold OK › Jump to live"
                         }
                     )
@@ -1397,7 +1397,7 @@ private fun MiniGuideOverlay(vm: TunerViewModel, current: Channel, modifier: Mod
         }
         Spacer(Modifier.height(14.dp))
         if (progs.isEmpty()) {
-            Text("No guide information · OK to watch", color = TunerColors.TextSecondary, fontSize = 17.sp)
+            Text("No guide information", color = TunerColors.TextSecondary, fontSize = 17.sp)
         } else {
             val first = (progIndex - 1).coerceAtLeast(0)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1443,9 +1443,9 @@ private fun MiniGuideOverlay(vm: TunerViewModel, current: Channel, modifier: Mod
                 }
                 Text(
                     when {
-                        p.start <= now && p.stop > now -> "OK to watch  ·  hold OK to record"
-                        p.start > now -> (if (vm.hasReminder(ch, p)) "OK to cancel the reminder" else "OK to set a reminder") + "  ·  hold OK to record"
-                        vm.canCatchup(ch, p) -> "OK to watch on catch-up"
+                        p.start <= now && p.stop > now -> "On now"
+                        p.start > now -> if (vm.hasReminder(ch, p)) "Reminder set" else "Later"
+                        vm.canCatchup(ch, p) -> "Catch-up"
                         else -> "Finished"
                     },
                     color = TunerColors.Accent,

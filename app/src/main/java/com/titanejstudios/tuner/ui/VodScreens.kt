@@ -227,7 +227,7 @@ private fun <T> CatalogueScreen(
             Text(category, fontSize = 18.sp, color = TunerColors.TextSecondary)
             Spacer(Modifier.width(16.dp))
             Text(
-                if (updating) "⟳ Updating the list…" else "Hold OK on a poster for info and My list",
+                if (updating) "Updating the list…" else "",
                 fontSize = 14.sp,
                 color = TunerColors.TextSecondary,
             )

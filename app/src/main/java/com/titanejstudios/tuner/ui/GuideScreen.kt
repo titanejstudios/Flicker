@@ -300,9 +300,8 @@ private fun GuideHeader(
             val t = vm.now
             val tag = if (p == null || channel == null) "" else when {
                 p.start <= t && p.stop > t -> "  ·  On now"
-                p.stop <= t && vm.canCatchup(channel, p) -> "  ·  ↺ Catch-up – OK to watch"
-                p.start > t && vm.hasReminder(channel, p) -> "  ·  ⏰ Reminder set"
-                p.start > t -> "  ·  OK to set a reminder"
+                p.stop <= t && vm.canCatchup(channel, p) -> "  ·  Catch-up"
+                p.start > t && vm.hasReminder(channel, p) -> "  ·  Reminder set"
                 else -> ""
             }
             Text(
