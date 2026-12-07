@@ -87,9 +87,11 @@ fun RemoteScreen(vm: TunerViewModel) {
     val link = vm.link
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var tvId by remember { mutableStateOf<String?>(null) }
+    // Opened from the phone's "On the TV" card: that TV, on its "About" tab.
+    val openAbout = remember { vm.remoteOpenAbout.also { vm.remoteOpenAbout = null } }
+    var tvId by remember { mutableStateOf(openAbout) }
     val tv: LinkFeature.Peer? = link.tvs.firstOrNull { it.id == tvId } ?: link.tvs.firstOrNull()
-    var tab by remember { mutableStateOf("buttons") }
+    var tab by remember { mutableStateOf(if (openAbout != null) "about" else "buttons") }
     var state by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var stateAt by remember { mutableLongStateOf(0L) }
     var channels by remember { mutableStateOf<List<org.json.JSONObject>?>(null) }

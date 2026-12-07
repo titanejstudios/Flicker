@@ -1284,6 +1284,12 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     private var teamFixturesJob: Job? = null
     val footballTeams: Set<String> get() = football.teams
 
+    // ---------------- On the TV (phones; VmTvNow.kt) ----------------
+    /** What each linked TV is playing, for the phone's Home card. */
+    var tvNowList by mutableStateOf<List<TvNow>>(emptyList()); internal set
+    /** Open the remote straight on its "About" tab (from the Home card). */
+    var remoteOpenAbout by mutableStateOf<String?>(null)
+
     // ---------------- Watch for (what it does: VmWatchFor.kt) ----------------
     var watchFor by mutableStateOf(store.watchFor); internal set
     var watchForMatches by mutableStateOf<List<com.titanejstudios.tuner.data.WatchFor.Match>>(emptyList()); internal set

@@ -2,6 +2,7 @@
 
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.followTvNow
 import com.titanejstudios.tuner.spoilerSafe
 import com.titanejstudios.tuner.openMood
 import com.titanejstudios.tuner.playRecording
@@ -1005,6 +1006,44 @@ internal fun HomeCardRail(cards: List<HomeCard>, firstModifier: Modifier, small:
 }
 
 /** Home on a phone held upright: a featured picture, quick buttons, then rows of smaller tiles. */
+/** Phone Home: "📺 On the living room TV" – poster, ratings, a little plot and the cast; tap for more. */
+@Composable
+private fun TvNowCard(vm: TunerViewModel, t: com.titanejstudios.tuner.TvNow) {
+    val i = t.info
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(TunerColors.Panel)
+            .tvClickable({ vm.remoteOpenAbout = t.tvId; vm.navigate(Screen.Remote) }).padding(12.dp),
+    ) {
+        val pic = i?.poster ?: t.logo
+        if (pic != null) {
+            AsyncImage(
+                model = pic, contentDescription = null, contentScale = if (i?.poster != null) ContentScale.Crop else ContentScale.Fit,
+                modifier = Modifier.width(78.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(TunerColors.PanelLight),
+            )
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text("📺 ON ${t.tvName.uppercase()}", color = TunerColors.Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, maxLines = 1)
+            Text(
+                (t.what ?: t.title) + (i?.year?.let { " ($it)" } ?: ""),
+                color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            val facts = listOfNotNull(
+                t.imdb?.let { "IMDb ★ " + String.format(java.util.Locale.UK, "%.1f", it) }
+                    ?: i?.rating?.takeIf { (i.votes) >= 20 }?.let { "TMDB ★ " + String.format(java.util.Locale.UK, "%.1f", it) },
+                i?.certificate,
+                i?.genres?.take(2)?.joinToString(", ")?.takeIf { it.isNotBlank() },
+                i?.runtimeMinutes?.takeIf { it > 0 }?.let { "${it / 60}h ${it % 60}m".removePrefix("0h ") },
+            )
+            Text(if (facts.isEmpty()) t.detail else facts.joinToString("  ·  "), color = Color(0xFFD4DDF5), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            (t.desc ?: i?.overview)?.let { Text(it, color = TunerColors.TextSecondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
+            val cast = i?.cast?.take(4).orEmpty()
+            if (cast.isNotEmpty()) Text("With " + cast.joinToString(", "), color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            Text("Tap for the cast and more ›", color = TunerColors.Accent, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
 @Composable
 private fun PhoneHomeBody(
     vm: TunerViewModel,
@@ -1016,6 +1055,7 @@ private fun PhoneHomeBody(
     firstTile: FocusRequester,
 ) {
     val featured = rows.firstOrNull()?.let { cards[it]?.firstOrNull() }
+    LaunchedEffect(vm.link.linked, vm.activeProfile.id) { vm.followTvNow() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item(key = "top") {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1029,6 +1069,8 @@ private fun PhoneHomeBody(
             }
         }
         if (vm.safeMode && !vm.safeModeBannerHidden) item(key = "safe") { Box(Modifier.padding(horizontal = 12.dp)) { SafeModeBanner(vm) } }
+        // What the TVs in the house are playing, with the details.
+        vm.tvNowList.forEach { t -> item(key = "tvnow-" + t.tvId) { Box(Modifier.padding(horizontal = 12.dp)) { TvNowCard(vm, t) } } }
         if (vm.sourceProblems.isNotEmpty()) item(key = "playlist-problems") { Box(Modifier.padding(horizontal = 12.dp)) { PlaylistProblems(vm) } }
         // The featured item: the first tile of the first row, big.
         val hero = featured?.hero ?: h
