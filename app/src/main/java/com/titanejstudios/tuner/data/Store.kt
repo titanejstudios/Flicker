@@ -901,6 +901,19 @@ class Store(context: Context) {
         get() = prefs.getString("ad_breaks", "{}") ?: "{}"
         set(value) = prefs.edit().putString("ad_breaks", value).apply()
 
+    /** "Watch for" words, as "words" or "words\t1" (1 = record them). */
+    var watchFor: List<String>
+        get() = prefs.getString("watch_for", null)?.let { s -> runCatching { org.json.JSONArray(s).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrNull() } ?: emptyList()
+        set(value) = prefs.edit().putString("watch_for", org.json.JSONArray(value).toString()).apply()
+
+    /** Your own channel names and logos (see ChannelLooks); they travel with the channel layout. */
+    var channelLooksJson: String
+        get() = prefs.getString("channel_looks", "{}") ?: "{}"
+        set(value) {
+            if (value != (prefs.getString("channel_looks", "{}") ?: "{}")) layoutTouched()
+            prefs.edit().putString("channel_looks", value).apply()
+        }
+
     var themeGlow: Boolean
         get() = prefs.getBoolean("theme_glow", false)
         set(value) = prefs.edit().putBoolean("theme_glow", value).apply()

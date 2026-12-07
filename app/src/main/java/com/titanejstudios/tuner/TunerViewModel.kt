@@ -1284,6 +1284,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     private var teamFixturesJob: Job? = null
     val footballTeams: Set<String> get() = football.teams
 
+    // ---------------- Watch for (what it does: VmWatchFor.kt) ----------------
+    var watchFor by mutableStateOf(store.watchFor); internal set
+    var watchForMatches by mutableStateOf<List<com.titanejstudios.tuner.data.WatchFor.Match>>(emptyList()); internal set
+
     // ---------------- Spoiler shield (what it does: VmSpoilersAndChores.kt) ----------------
     var spoilerShield by mutableStateOf(store.spoilerShield); internal set
     var spoilerSeen by mutableStateOf(store.spoilerSeen); internal set
@@ -1431,6 +1435,50 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var customGroups by mutableStateOf<Map<String, List<String>>>(emptyMap()); private set
     /** Channel waiting to be added to one of your categories (shows the picker). */
     var categoryPickFor by mutableStateOf<Channel?>(null)
+    /** Renaming a channel or changing its logo (ChannelLookDialog). */
+    var channelLookFor by mutableStateOf<Channel?>(null)
+
+    /** Saves your own [name] and/or [logo] for [ch] (null = the playlist's own) and reloads the channels. */
+    fun setChannelLook(ch: Channel, name: String?, logo: String?) {
+        val looks = com.titanejstudios.tuner.data.ChannelLooks.parse(store.channelLooksJson).toMutableMap()
+        val old = looks[ch.id]
+        val n = name ?: old?.name
+        val l = logo ?: old?.logo
+        if (n == null && l == null) looks.remove(ch.id) else looks[ch.id] = com.titanejstudios.tuner.data.ChannelLooks.Look(n, l)
+        store.channelLooksJson = com.titanejstudios.tuner.data.ChannelLooks.toJson(looks)
+        reapplyLooks()
+    }
+
+    /** The channels as the playlists have them (before your own names and logos). */
+    internal var rawChannels: List<Channel> = emptyList()
+    private var appliedLooks = "{}"
+
+    /** Puts your own names and logos on the channels again (without reloading anything). */
+    internal fun reapplyLooks() {
+        appliedLooks = store.channelLooksJson
+        if (rawChannels.isEmpty()) return
+        allChannels = com.titanejstudios.tuner.data.ChannelLooks.apply(rawChannels, com.titanejstudios.tuner.data.ChannelLooks.parse(appliedLooks))
+        recomputeVisible()
+        refreshHomeFeed()
+    }
+
+    /** Back to the playlist's own name and logo. */
+    fun resetChannelLook(ch: Channel) {
+        val looks = com.titanejstudios.tuner.data.ChannelLooks.parse(store.channelLooksJson) - ch.id
+        store.channelLooksJson = com.titanejstudios.tuner.data.ChannelLooks.toJson(looks)
+        reapplyLooks()
+        showNotice("Back to the playlist's name and logo")
+    }
+
+    fun hasChannelLook(ch: Channel): Boolean = ch.id in com.titanejstudios.tuner.data.ChannelLooks.parse(store.channelLooksJson)
+
+    /** Other logos for the same channel (from your other playlists or copies), for picking one. */
+    fun otherLogos(ch: Channel): List<String> {
+        val key = com.titanejstudios.tuner.data.ChannelLooks.tidy(ch.name).lowercase()
+        return allChannels.asSequence()
+            .filter { it.logo != null && it.logo != ch.logo && com.titanejstudios.tuner.data.ChannelLooks.tidy(it.name).lowercase() == key }
+            .mapNotNull { it.logo }.distinct().take(8).toList()
+    }
     private var originalGroups: Set<String> = emptySet()
 
     // TV's own channel list / Live tab
@@ -1849,7 +1897,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 }
             }
         }
-        allChannels = list
+        rawChannels = list
+        appliedLooks = store.channelLooksJson
+        allChannels = com.titanejstudios.tuner.data.ChannelLooks.apply(list, com.titanejstudios.tuner.data.ChannelLooks.parse(appliedLooks))
         recomputeVisible()
         initialLoadDone = true
         com.titanejstudios.tuner.data.Timings.sinceStart(com.titanejstudios.tuner.data.Timings.READY)
@@ -2011,6 +2061,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         updateWidget()
         checkUsual()
         applySportFollow()
+        refreshWatchFor()
         refreshTeamFixtures()
     }
 
@@ -6082,6 +6133,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         if (sources.isEmpty()) {
             stopPlayback()
             allChannels = emptyList()
+            rawChannels = emptyList()
             epg = emptyMap()
             recomputeVisible()
             editingSource = null
@@ -7425,6 +7477,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
         if (com.titanejstudios.tuner.integrations.LinkSync.INTROS in changed) introEnds = store.introEnds
         if (com.titanejstudios.tuner.integrations.LinkSync.LAYOUT in changed) {
+            if (store.channelLooksJson != appliedLooks) reapplyLooks()
             multiPresets = com.titanejstudios.tuner.data.MultiPresets.fromJson(store.multiPresetsJson)
             hiddenGroups = store.hiddenGroups
             hiddenChannels = store.hiddenChannels

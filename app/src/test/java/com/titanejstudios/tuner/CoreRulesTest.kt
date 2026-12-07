@@ -210,3 +210,39 @@ class ChoresTest {
         assertEquals(90, back.choreCapMinutes)
     }
 }
+
+class WatchForAndLooksTest {
+    @Test
+    fun watchForFindsWholeWordsOncePerProgramme() {
+        val now = 1_000_000_000_000L
+        val hour = 3_600_000L
+        val bbc = Channel("1", "BBC One", "UK", null, "http://x/1", null)
+        val hd = Channel("2", "BBC One HD", "UK", null, "http://x/2", null)
+        val epg = mapOf(
+            "1" to listOf(
+                Programme(now + hour, now + 2 * hour, "Planet Earth III", "Narrated by David Attenborough.", "Nature"),
+                Programme(now + 3 * hour, now + 4 * hour, "Attenboroughs Unite", null, "Comedy"),   // not the whole word
+            ),
+            "2" to listOf(Programme(now + hour, now + 2 * hour, "Planet Earth III", "Narrated by David Attenborough.", "Nature")),
+        )
+        val items = com.titanejstudios.tuner.data.WatchFor.parse(listOf("Attenborough\t1", "nothing matches"))
+        assertTrue(items[0].record)
+        val found = com.titanejstudios.tuner.data.WatchFor.find(items, listOf(bbc, hd), epg, favourites = setOf("2"), now = now)
+        assertEquals(1, found.size)
+        assertEquals("2", found[0].channel.id)       // the favourite copy
+    }
+
+    @Test
+    fun channelNamesTidyAndYourOwnLooksStick() {
+        val cl = com.titanejstudios.tuner.data.ChannelLooks
+        assertEquals("Sky Sports Main Event", cl.tidy("UK| SKY SPORTS MAIN EVENT FHD ᴿᴬᵂ"))
+        assertEquals("BBC One", cl.tidy("UK: BBC One HD"))
+        assertEquals("ITV1", cl.tidy("ITV1"))
+        val c = Channel("a", "UK| ITV1 HD", "UK", "http://old.png", "http://x", null)
+        val looks = cl.parse(cl.toJson(mapOf("a" to com.titanejstudios.tuner.data.ChannelLooks.Look("ITV1", "http://new.png"))))
+        val out = cl.apply(listOf(c), looks).single()
+        assertEquals("ITV1", out.name)
+        assertEquals("http://new.png", out.logo)
+        assertEquals("http://x", out.url)
+    }
+}
