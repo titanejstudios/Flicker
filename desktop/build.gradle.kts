@@ -18,6 +18,7 @@ val sharedFiles = listOf(
     "data/Languages.kt", "data/FilmName.kt", "data/Taste.kt", "data/Recommend.kt", "data/SportFollow.kt",
     "data/Watchlist.kt", "integrations/Plex.kt", "integrations/Tmdb.kt", "integrations/YouTube.kt", "integrations/GoogleDrive.kt", "integrations/Espn.kt", "integrations/OpenSubtitles.kt",
     "data/Fuzzy.kt", "data/SyncCrypto.kt", "integrations/Trakt.kt", "data/PlexPrivate.kt", "data/SpeedTest.kt", "data/Scrub.kt", "data/PlexQuality.kt", "integrations/MediaServer.kt",
+    "ui/Glyphs.kt",
 )
 
 // Keys built in from GitHub's secrets (the same ones as the TV app): Google sign-in for sync,
@@ -83,6 +84,7 @@ java {
 dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
+    implementation(compose.materialIconsExtended)
     // The same JSON and XML readers Android has built in.
     implementation("org.json:json:20240303")
     implementation("net.sf.kxml:kxml2:2.3.0")

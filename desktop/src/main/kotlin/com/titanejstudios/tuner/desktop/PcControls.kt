@@ -208,7 +208,7 @@ class ControlsBar(private val app: AppState, private val fullScreen: () -> Unit)
         focusableWindowState = false
         val panel = androidx.compose.ui.awt.ComposePanel()
         panel.setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Sky, background = Ink, surface = Panel)) {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Sky, background = Ink, surface = Panel), typography = flickerTypography()) {
                 BarContent(app, fullScreen) { shownAt = System.currentTimeMillis() }
             }
         }

@@ -1555,7 +1555,7 @@ private fun PhoneControls(
             Modifier.size(size.dp).clip(RoundedCornerShape(50)).background(Color(0x66000000))
                 .tvClickable({ onClick(); onPoke() }),
             contentAlignment = Alignment.Center,
-        ) { Text(label, color = Color.White, fontSize = (size * 0.4f).sp) }
+        ) { GlyphLabel(label, color = Color.White, fontSize = (size * 0.4f).sp) }
     }
     Box(modifier.background(Color(0x55000000))) {
         // Top: back, title, channels and the menu.

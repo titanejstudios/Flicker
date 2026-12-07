@@ -107,10 +107,42 @@ fun openInBrowser(url: String) {
 
 @Composable
 fun Pill(text: String, selected: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Text(
-        text, color = if (selected) Color.White else Soft, fontSize = 14.sp, maxLines = 1,
-        modifier = modifier.clip(RoundedCornerShape(50)).background(if (selected) Sky.copy(alpha = 0.55f) else Panel)
+    // A leading emoji becomes a line icon (the same set as the TV app).
+    val (icon, words) = androidx.compose.runtime.remember(text) { com.titanejstudios.tuner.ui.Glyphs.split(text) }
+    val c = if (selected) Color.White else Soft
+    androidx.compose.foundation.layout.Row(
+        modifier.clip(RoundedCornerShape(50)).background(if (selected) Sky.copy(alpha = 0.55f) else Panel)
             .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            androidx.compose.material3.Icon(icon, contentDescription = null, tint = c, modifier = Modifier.size(16.dp))
+            if (words.isNotEmpty()) androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp))
+        }
+        if (words.isNotEmpty()) Text(words, color = c, fontSize = 14.sp, maxLines = 1)
+    }
+}
+
+/** Flicker's typeface (Manrope, SIL Open Font Licence – docs/licences). */
+val FlickerFont = androidx.compose.ui.text.font.FontFamily(
+    androidx.compose.ui.text.platform.Font("fonts/manrope_400.ttf", FontWeight.Normal),
+    androidx.compose.ui.text.platform.Font("fonts/manrope_500.ttf", FontWeight.Medium),
+    androidx.compose.ui.text.platform.Font("fonts/manrope_600.ttf", FontWeight.SemiBold),
+    androidx.compose.ui.text.platform.Font("fonts/manrope_700.ttf", FontWeight.Bold),
+    androidx.compose.ui.text.platform.Font("fonts/manrope_800.ttf", FontWeight.ExtraBold),
+    androidx.compose.ui.text.platform.Font("fonts/manrope_800.ttf", FontWeight.Black),
+)
+
+/** Material's text styles, all in Flicker's typeface. */
+fun flickerTypography(): androidx.compose.material3.Typography {
+    val t = androidx.compose.material3.Typography()
+    fun f(s: androidx.compose.ui.text.TextStyle) = s.copy(fontFamily = FlickerFont)
+    return t.copy(
+        displayLarge = f(t.displayLarge), displayMedium = f(t.displayMedium), displaySmall = f(t.displaySmall),
+        headlineLarge = f(t.headlineLarge), headlineMedium = f(t.headlineMedium), headlineSmall = f(t.headlineSmall),
+        titleLarge = f(t.titleLarge), titleMedium = f(t.titleMedium), titleSmall = f(t.titleSmall),
+        bodyLarge = f(t.bodyLarge), bodyMedium = f(t.bodyMedium), bodySmall = f(t.bodySmall),
+        labelLarge = f(t.labelLarge), labelMedium = f(t.labelMedium), labelSmall = f(t.labelSmall),
     )
 }
 

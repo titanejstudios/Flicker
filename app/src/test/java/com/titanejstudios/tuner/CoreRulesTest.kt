@@ -258,3 +258,20 @@ class LikePickTest {
         assertTrue(onTv.available)
     }
 }
+
+class GlyphsTest {
+    @Test
+    fun leadingEmojiBecomesAnIcon() {
+        val g = com.titanejstudios.tuner.ui.Glyphs
+        val (tv, words) = g.split("📺 Watch on TV")
+        assertTrue(tv != null)
+        assertEquals("Watch on TV", words)
+        assertEquals(null to "Plain words", g.split("Plain words"))
+        val (gear, rest) = g.split("⚙️ Settings")          // with the emoji variation mark
+        assertTrue(gear != null)
+        assertEquals("Settings", rest)
+        val (none, kept) = g.split("🦄 Unicorn")             // no icon for it: just the words
+        assertNull(none)
+        assertEquals("Unicorn", kept)
+    }
+}
