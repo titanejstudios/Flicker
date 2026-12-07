@@ -211,9 +211,8 @@ object TunerColors {
 }
 
 /** The navy gradient used behind every screen. */
-fun Modifier.skyBackground(): Modifier = this.background(
-    Brush.verticalGradient(listOf(TunerColors.Background, TunerColors.BackgroundBottom))
-).then(
+// Flat: one colour, no wash from top to bottom (the new look). The glow, if on, is the only gradient.
+fun Modifier.skyBackground(): Modifier = this.background(TunerColors.Background).then(
     if (!TunerColors.glow) Modifier else {
         val c = TunerColors.Accent
         Modifier.drawBehind {
@@ -392,7 +391,7 @@ fun FocusSurface(
     onFocused: (() -> Unit)? = null,
     selected: Boolean = false,
     baseColor: Color = Color.Transparent,
-    shape: Shape = RoundedCornerShape(10.dp),
+    shape: Shape = RoundedCornerShape(8.dp),
     zoom: Boolean = false,
     /** Names this item so Back can put the highlight back on it (see PlaceMemory). */
     memoryKey: String? = null,
