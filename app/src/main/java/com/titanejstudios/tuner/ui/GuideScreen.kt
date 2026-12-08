@@ -423,8 +423,7 @@ private fun GuideRow(
             Modifier
                 .width(CHANNEL_COL)
                 .fillMaxHeight()
-                .padding(end = 3.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .padding(end = 1.dp, bottom = 1.dp)
                 .background(TunerColors.Panel)
                 .padding(horizontal = if (CHANNEL_COL < 100.dp) 4.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -433,7 +432,14 @@ private fun GuideRow(
                 // Phones: just the logo.
                 ChannelLogo(channel.logo, channel.name, Modifier.size(width = 44.dp, height = 32.dp))
             } else {
-                Text("$number", color = TunerColors.TextSecondary, fontSize = 14.sp, modifier = Modifier.width(36.dp))
+                // Numbers lined up on the right, all the same width (TiviMate-style).
+                Text(
+                    "$number", color = TunerColors.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.width(34.dp),
+                )
+                Spacer(Modifier.width(10.dp))
                 ChannelLogo(channel.logo, channel.name, Modifier.size(width = 54.dp, height = 36.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
@@ -461,7 +467,7 @@ private fun GuideRow(
             var mod: Modifier = Modifier
                 .width(dpPerMs * (seg.end - seg.start).toFloat())
                 .fillMaxHeight()
-                .padding(end = 3.dp)
+                .padding(end = 1.dp, bottom = 1.dp)
             if (isFirst) mod = mod.focusRequester(firstReq)
             if (isLast) mod = mod.focusRequester(lastReq)
             if (isFirst && initialFocus != null) mod = mod.focusRequester(initialFocus)
@@ -483,12 +489,10 @@ private fun GuideRow(
                     past -> Color(0xFF14181E)
                     else -> TunerColors.Panel
                 },
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(2.dp),
                 modifier = mod,
             ) { isFocused ->
-                if (genre != null) {
-                    Box(Modifier.width(4.dp).fillMaxHeight().background(genre))
-                }
+                // The kind of programme: a small dot by the time, rather than a coloured stripe.
                 Column(Modifier.padding(horizontal = 10.dp)) {
                     val prefix = when {
                         recording -> "● "
@@ -496,7 +500,7 @@ private fun GuideRow(
                         catchup -> "↺ "
                         else -> ""
                     }
-                    Text(
+                    GlyphLabel(
                         prefix + (prog?.title ?: "No information"),
                         color = when {
                             isFocused -> Color.White
@@ -507,16 +511,20 @@ private fun GuideRow(
                         },
                         fontSize = 15.sp,
                         fontWeight = if (live) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                     if (prog != null) {
-                        Text(
-                            "${hhmm(prog.start)} – ${hhmm(prog.stop)}",
-                            color = if (isFocused) Color(0xDDFFFFFF) else TunerColors.TextSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (genre != null) {
+                                Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(genre))
+                                Spacer(Modifier.width(5.dp))
+                            }
+                            Text(
+                                "${hhmm(prog.start)} – ${hhmm(prog.stop)}",
+                                color = if (isFocused) Color(0xDDFFFFFF) else TunerColors.TextSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

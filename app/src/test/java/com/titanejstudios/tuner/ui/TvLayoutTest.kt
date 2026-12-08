@@ -124,8 +124,8 @@ class TvLayoutTest {
         }
         compose.waitForIdle()
         shot("home_rows")
-        landmarks = arrayOf("#1 TRENDING", "Film 2")
-        fullyOnScreen("#1 TRENDING")
+        landmarks = arrayOf("#1 trending", "Film 2")
+        fullyOnScreen("#1 trending")   // tags are plain words now
         fullyOnScreen("Spider-Man: Brand New Day")
         fullyOnScreen("On your Plex", minHeightPx = 10f)
     }

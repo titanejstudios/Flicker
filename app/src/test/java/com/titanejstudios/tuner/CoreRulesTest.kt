@@ -275,3 +275,13 @@ class GlyphsTest {
         assertEquals("Unicorn", kept)
     }
 }
+
+class PlainTagTest {
+    @Test
+    fun tagsStopShouting() {
+        assertEquals("Live on YouTube", com.titanejstudios.tuner.ui.plainTag("● LIVE ON YOUTUBE"))
+        assertEquals("Top pick for you", com.titanejstudios.tuner.ui.plainTag("✨ TOP PICK FOR YOU"))
+        assertEquals("New on Plex", com.titanejstudios.tuner.ui.plainTag("NEW ON PLEX"))
+        assertEquals("Missed it?", com.titanejstudios.tuner.ui.plainTag("Missed it?"))
+    }
+}

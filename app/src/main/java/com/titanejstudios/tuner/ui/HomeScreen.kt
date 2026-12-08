@@ -792,7 +792,8 @@ fun HomeScreen(vm: TunerViewModel) {
             // The big area: what's highlighted, plus the live picture if something's playing.
             Box(Modifier.fillMaxWidth().height(heroHeight)) {
                 Column(Modifier.fillMaxWidth(0.56f).fillMaxHeight()) {
-                    h?.label?.let {
+                    h?.label?.let { raw ->
+                        val it = Glyphs.split(raw).second.replace("✨", "").trim()
                         Text(it, color = h.labelColor, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp, maxLines = 1)
                         Spacer(Modifier.height(4.dp))
                     }
@@ -1089,7 +1090,7 @@ private fun PhoneHomeBody(
                 }
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color(0xEE050A1E))))
                 Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
-                    hero.label?.let { Text(it, color = hero.labelColor, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, maxLines = 1) }
+                    hero.label?.let { Text(Glyphs.split(it).second.replace("✨", "").trim(), color = hero.labelColor, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, maxLines = 1) }
                     Text(hero.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 26.sp)
                     hero.score?.let { Text(it, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
                     Text(hero.subtitle, color = Color(0xFFD4DDF5), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1225,12 +1226,38 @@ private fun androidx.compose.foundation.layout.BoxScope.MoodTileArt(c: HomeCard,
 }
 
 @Composable
-private fun TileTag(text: String, bg: Color, fg: Color, modifier: Modifier) {
-    Text(
-        text,
-        modifier = modifier.clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 7.dp, vertical = 2.dp),
-        color = fg, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-    )
+private fun TileTag(text: String, @Suppress("UNUSED_PARAMETER") bg: Color, @Suppress("UNUSED_PARAMETER") fg: Color, modifier: Modifier) {
+    // One quiet style for every tag: a dark chip, plain words, and a red dot for anything live.
+    val live = text.contains("LIVE", ignoreCase = true) || text.startsWith("●")
+    val words = plainTag(text)
+    Row(
+        modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xCC0B0E14)).padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (live) {
+            Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(Color(0xFFEF4444)))
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(words, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** "● LIVE ON YOUTUBE" → "Live on YouTube": no symbols, and not shouting. */
+internal fun plainTag(text: String): String {
+    var s = Glyphs.split(text.trim()).second.replace("●", "").replace("★", "").trim()
+    if (s == s.uppercase() && s.any { it.isLetter() }) {
+        val keep = setOf("TV", "BBC", "ITV", "IMDB", "TMDB", "UK", "US", "4K", "HD", "F1", "NFL", "NBA", "UFC", "TNT", "BT")
+        s = s.split(' ').mapIndexed { i, w ->
+            when {
+                w in keep -> if (w == "IMDB") "IMDb" else w
+                w == "YOUTUBE" -> "YouTube"
+                w == "PLEX" -> "Plex"
+                i == 0 -> w.lowercase().replaceFirstChar { it.titlecase() }
+                else -> w.lowercase()
+            }
+        }.joinToString(" ")
+    }
+    return s
 }
 
 /** Settings › Home rows: show, hide and reorder Home's rows. */
