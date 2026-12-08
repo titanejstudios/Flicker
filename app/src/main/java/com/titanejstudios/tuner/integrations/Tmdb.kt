@@ -35,6 +35,8 @@ object Tmdb {
         val collectionName: String? = null,
         /** The cast's TMDB ids and names (for "what else are they in?"). */
         val castIds: List<Pair<Long, String>> = emptyList(),
+        /** Headshots by TMDB person id (only those TMDB has a photo for). */
+        val castPhotos: Map<Long, String> = emptyMap(),
         /** TMDB's own id (for episode details). */
         val id: Long = 0,
         /** Series: the next episode to be shown, if one's announced. */
@@ -232,6 +234,13 @@ object Tmdb {
             castIds = o.optJSONObject("credits")?.optJSONArray("cast")?.let { a ->
                 (0 until minOf(8, a.length())).mapNotNull { i -> a.optJSONObject(i)?.let { c -> c.optLong("id") to c.optString("name") } }
                     .filter { it.first > 0 && it.second.isNotBlank() }
+            }.orEmpty(),
+            castPhotos = o.optJSONObject("credits")?.optJSONArray("cast")?.let { a ->
+                (0 until minOf(8, a.length())).mapNotNull { i ->
+                    val c = a.optJSONObject(i) ?: return@mapNotNull null
+                    val path = c.optString("profile_path").takeIf { it.startsWith("/") } ?: return@mapNotNull null
+                    c.optLong("id").takeIf { it > 0 }?.let { it to IMAGES + "w185" + path }
+                }.toMap()
             }.orEmpty(),
             id = id,
         )
