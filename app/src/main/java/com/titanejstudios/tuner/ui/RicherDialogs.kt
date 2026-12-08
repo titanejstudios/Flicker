@@ -127,7 +127,7 @@ fun ThemePickerDialog(vm: TunerViewModel) {
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 Text(t.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                                Text(if (t.key == vm.themeName) "✓ In use" else "Move here to try it", color = Color(t.soft), fontSize = 12.sp)
+                                if (t.key == vm.themeName) Text("In use", color = Color(t.soft), fontSize = 12.sp)
                             }
                         }
                     }

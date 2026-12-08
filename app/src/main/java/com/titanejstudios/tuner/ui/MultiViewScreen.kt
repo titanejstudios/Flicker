@@ -112,7 +112,7 @@ fun MultiViewScreen(vm: TunerViewModel) {
         }
         Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                "Sound follows the highlighted picture  ·  OK to change channel  ·  BACK for full screen",
+                "Sound follows the highlighted picture",
                 color = TunerColors.TextSecondary,
                 fontSize = 13.sp,
                 modifier = Modifier.weight(1f),

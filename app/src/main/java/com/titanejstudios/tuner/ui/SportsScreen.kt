@@ -249,9 +249,9 @@ private fun SportRow(vm: TunerViewModel, ev: SportEvent, now: Long, restorer: Fo
             }
             Text(
                 when {
-                    onNow -> "OK to watch"
-                    reminder -> "OK to cancel reminder"
-                    else -> "OK to remind me"
+                    onNow -> "On now"
+                    reminder -> "Reminder set"
+                    else -> ""
                 },
                 color = if (focused) Color.White else TunerColors.TextSecondary,
                 fontSize = 14.sp,
