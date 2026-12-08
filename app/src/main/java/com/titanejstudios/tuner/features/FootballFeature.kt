@@ -106,7 +106,11 @@ class FootballFeature(
 
     /** The teams you can pick from (all the leagues, cached for a fortnight). */
     suspend fun loadTeamList(force: Boolean = false) {
-        if (!force && teamList.isNotEmpty() && System.currentTimeMillis() - store.espnTeamListAt < 14 * 86_400_000L) return
+        val age = System.currentTimeMillis() - store.espnTeamListAt
+        // Leagues added in an update aren't in the saved list yet: fetch again (at most daily).
+        val have = teamList.map { it.league }.toSet()
+        val newLeagues = Espn.LEAGUES.count { it.first !in have } > 3 && age > 86_400_000L
+        if (!force && teamList.isNotEmpty() && age < 14 * 86_400_000L && !newLeagues) return
         val all = withContext(Dispatchers.IO) {
             Espn.LEAGUES.flatMap { (code, name) ->
                 runCatching { Espn.teams(code, name) }.onFailure { AppLog.warn("ESPN: couldn't load $name teams", it) }.getOrDefault(emptyList())

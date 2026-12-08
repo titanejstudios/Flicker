@@ -141,6 +141,8 @@ object Updater {
             c.readTimeout = 15_000
             c.setRequestProperty("Accept", "application/vnd.github+json")
             c.setRequestProperty("User-Agent", "Flicker-PC")
+            // GitHub's hourly limit (behind a VPN it's soon used up): the ordinary release page instead.
+            if (c.responseCode == 403 || c.responseCode == 429) return latestFromPage()
             if (c.responseCode != 200) return null
             val o = JSONObject(c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
             val assets = o.optJSONArray("assets") ?: return null
@@ -151,6 +153,22 @@ object Updater {
                 }
             }
             return null
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** From github.com's release page (no notes): /releases/latest → /releases/tag/v6.25.1 → Flicker-6.25.1.msi. */
+    private fun latestFromPage(): Release? {
+        val c = URL("https://github.com/$REPO/releases/latest").openConnection() as HttpURLConnection
+        try {
+            c.instanceFollowRedirects = false
+            c.connectTimeout = 10_000
+            c.readTimeout = 15_000
+            c.setRequestProperty("User-Agent", "Flicker-PC")
+            val tag = c.getHeaderField("Location")?.substringAfter("/releases/tag/", "")?.substringBefore('?')?.ifBlank { null } ?: return null
+            val v = tag.removePrefix("v")
+            return Release(v, "https://github.com/$REPO/releases/download/$tag/Flicker-$v.msi", null)
         } finally {
             c.disconnect()
         }

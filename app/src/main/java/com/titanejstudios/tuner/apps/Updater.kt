@@ -52,6 +52,9 @@ object Updater {
         }
         try {
             if (conn.responseCode == 404) return null
+            // 403/429: GitHub's hourly limit for checks without an account (soon used up behind a VPN,
+            // whose address is shared). The ordinary release page isn't limited that way.
+            if (conn.responseCode == 403 || conn.responseCode == 429) return latestFromPage(repo) ?: throw IllegalStateException("GitHub said ${conn.responseCode}")
             if (conn.responseCode != 200) throw IllegalStateException("GitHub said ${conn.responseCode}")
             val o = JSONObject(conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
             val assets = o.optJSONArray("assets") ?: return null
@@ -64,6 +67,26 @@ object Updater {
             return null
         } finally {
             conn.disconnect()
+        }
+    }
+
+    /**
+     * The latest release from github.com's own page (no notes): /releases/latest sends you on to
+     * /releases/tag/v6.25.1, and the APK is always app-release.apk. Blocking.
+     */
+    fun latestFromPage(repo: String): Release? {
+        val r = repo.trim().trim('/')
+        val c = (URL("https://github.com/$r/releases/latest").openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
+            connectTimeout = 10_000
+            readTimeout = 15_000
+        }
+        try {
+            val where = c.getHeaderField("Location") ?: return null
+            val tag = where.substringAfter("/releases/tag/", "").substringBefore('?').ifBlank { return null }
+            return Release(tag, "https://github.com/$r/releases/download/$tag/app-release.apk", null)
+        } finally {
+            c.disconnect()
         }
     }
 

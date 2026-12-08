@@ -56,6 +56,7 @@ fun TeamsScreen(vm: TunerViewModel) {
     var teamMenu by remember { mutableStateOf<String?>(null) }
     var fixtureMenu by remember { mutableStateOf<TeamFixture?>(null) }
     val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { vm.loadOdds() }
     LaunchedEffect(Unit) {
         delay(80)
         runCatching { first.requestFocus() }
@@ -117,7 +118,7 @@ fun TeamsScreen(vm: TunerViewModel) {
                         m.competition,
                         f.channel?.let { c -> c.name + if (f.channels.size > 1) " + ${f.channels.size - 1} more" else "" }
                             ?: if (f.guideCoversIt) "Not on your channels" else "Not in the guide yet",
-                    ).joinToString("  ·  "),
+                    ).joinToString("  ·  ") + (vm.oddsVersion.let { vm.oddsFor(m) }?.let { "\n$it" } ?: ""),
                     narrow = narrow,
                     onClick = { if (on && f.channel != null) vm.watchFixture(f) else fixtureMenu = f },
                 )
@@ -284,7 +285,7 @@ fun FixtureRow(time: String, live: Boolean, title: String, detail: String, narro
             )
             Column(Modifier.weight(1f)) {
                 Text(title, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(detail, color = TunerColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(detail, color = TunerColors.TextSecondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }

@@ -33,6 +33,8 @@ object Espn {
                 listOf(
                     "rugby/267979" to "Premiership Rugby", "rugby/270557" to "United Rugby Championship",
                     "rugby/270559" to "Top 14", "rugby/180659" to "Six Nations", "rugby/242041" to "Super Rugby",
+                    "rugby/271937" to "Champions Cup", "rugby/272073" to "Challenge Cup",
+                    "rugby/244293" to "Rugby Championship", "rugby/289234" to "Internationals",
                 ),
                 "A club or country, e.g. Newcastle Red Bulls or England",
             ),
@@ -41,6 +43,11 @@ object Espn {
             SportChoice("nba", "Basketball", "🏀", "US sports", listOf("basketball/nba" to "NBA"), "e.g. Lakers"),
             SportChoice("nhl", "Ice hockey", "🏒", "US sports", listOf("hockey/nhl" to "NHL"), "e.g. Maple Leafs"),
             SportChoice("mlb", "Baseball", "⚾", "US sports", listOf("baseball/mlb" to "MLB"), "e.g. Yankees"),
+            SportChoice(
+                "college", "US college sports", "🏈", "US sports",
+                listOf("football/college-football" to "College football", "basketball/mens-college-basketball" to "College basketball"),
+                "e.g. Alabama",
+            ),
             SportChoice("cricket", "Cricket", "🏏", "Cricket", emptyList(), "A team or competition, e.g. England or The Hundred"),
             SportChoice("motorsport", "F1 & motorsport", "🏎", "Motorsport", emptyList(), "As the guide says it, e.g. Formula 1 or MotoGP"),
             SportChoice("darts", "Darts & snooker", "🎯", "Darts & Snooker", emptyList(), "A player or event, e.g. Luke Littler or Premier League Darts"),
@@ -66,14 +73,35 @@ object Espn {
         "eng.5" to "National League",
         "sco.1" to "Scottish Premiership",
         "sco.2" to "Scottish Championship",
+        "sco.3" to "Scottish League One",
+        "sco.4" to "Scottish League Two",
+        "nir.1" to "NIFL Premiership",
         "wal.1" to "Cymru Premier",
         "irl.1" to "League of Ireland",
         "esp.1" to "LaLiga",
+        "esp.2" to "LaLiga 2",
         "ita.1" to "Serie A",
+        "ita.2" to "Serie B",
         "ger.1" to "Bundesliga",
+        "ger.2" to "2. Bundesliga",
         "fra.1" to "Ligue 1",
+        "fra.2" to "Ligue 2",
         "ned.1" to "Eredivisie",
         "por.1" to "Primeira Liga",
+        "bel.1" to "Belgian Pro League",
+        "tur.1" to "Turkish Süper Lig",
+        "gre.1" to "Greek Super League",
+        "aut.1" to "Austrian Bundesliga",
+        "sui.1" to "Swiss Super League",
+        "den.1" to "Danish Superliga",
+        "nor.1" to "Eliteserien",
+        "swe.1" to "Allsvenskan",
+        "ksa.1" to "Saudi Pro League",
+        "bra.1" to "Brazilian Série A",
+        "arg.1" to "Argentine Primera",
+        "mex.1" to "Liga MX",
+        "jpn.1" to "J1 League",
+        "aus.1" to "A-League",
         "usa.1" to "MLS",
         "eng.w.1" to "Women's Super League",
     )
@@ -105,6 +133,8 @@ object Espn {
         /** The full names ("Manchester United" for "Man Utd"), when ESPN gives them. */
         val homeFull: String = "",
         val awayFull: String = "",
+        /** Bookmakers' prices as decimals (home, draw or NaN, away) when ESPN has them (mostly US sports). */
+        val prices: Triple<Double, Double, Double>? = null,
     ) {
         val live: Boolean get() = state == "in"
         val finished: Boolean get() = state == "post"
@@ -183,7 +213,7 @@ object Espn {
         return Fixture(
             e.optString("id").ifBlank { "$home-$away-$kickoff" }, home, away, kickoff, competition,
             state.ifBlank { "pre" }, comp.optBoolean("timeValid", e.optBoolean("timeValid", true)), followedName,
-            homeFull, awayFull,
+            homeFull, awayFull, Odds.fromEspn(comp),
         )
     }
 
@@ -194,7 +224,18 @@ object Espn {
         "uefa.europa.conf" to "Conference League",
         "eng.fa" to "FA Cup",
         "eng.league_cup" to "Carabao Cup",
+        "eng.trophy" to "EFL Trophy",
+        "eng.charity" to "Community Shield",
         "sco.tennents" to "Scottish Cup",
+        "sco.cis" to "Scottish League Cup",
+        "esp.copa_del_rey" to "Copa del Rey",
+        "ita.coppa_italia" to "Coppa Italia",
+        "ger.dfb_pokal" to "DFB-Pokal",
+        "fra.coupe_de_france" to "Coupe de France",
+        "uefa.super_cup" to "UEFA Super Cup",
+        "uefa.nations" to "Nations League",
+        "uefa.wchampions" to "Women's Champions League",
+        "fifa.cwc" to "Club World Cup",
     )
 
     /** Every match in one competition between two days ("20261128", "20261205"), soonest first. Blocking. */
@@ -212,7 +253,7 @@ object Espn {
         for (i in 0 until events.length()) {
             val f = parseEvent(events.optJSONObject(i) ?: continue, name, "") ?: continue
             // Each competition's own name (the event's "league" can be the season type).
-            out += Fixture(f.id, f.home, f.away, f.kickoff, name, f.state, f.timeKnown, "", f.homeFull, f.awayFull)
+            out += Fixture(f.id, f.home, f.away, f.kickoff, name, f.state, f.timeKnown, "", f.homeFull, f.awayFull, f.prices)
         }
         return out.sortedBy { it.kickoff }
     }

@@ -285,3 +285,34 @@ class PlainTagTest {
         assertEquals("Missed it?", com.titanejstudios.tuner.ui.plainTag("Missed it?"))
     }
 }
+
+class OddsTest {
+    private val o = com.titanejstudios.tuner.integrations.Odds
+
+    @Test
+    fun pricesReadMatchAndShowUkStyle() {
+        val csv = "﻿Div,Date,Time,HomeTeam,AwayTeam,B365H,B365D,B365A,AvgH,AvgD,AvgA\n" +
+            "E0,13/12/2026,15:00,Newcastle,Arsenal,2.2,3.4,3.2,2.25,3.4,3.25\n" +
+            "E0,13/12/2026,17:30,Man City,Man United,1.5,4.5,6.0,1.5,4.6,6.0\n"
+        val rows = o.parse(csv)
+        assertEquals(2, rows.size)
+        assertEquals("20261213", rows[0].day)
+        val r = o.find(rows, "20261213", "Newcastle United", "Arsenal")!!
+        assertEquals("Newcastle 5/4 · Draw 12/5 · Arsenal 9/4", o.label("Newcastle", "Arsenal", Triple(r.h, r.d, r.a)))
+        assertNull(o.find(rows, "20261213", "Manchester United", "Arsenal"))           // not Man City's game
+        assertTrue(o.find(rows, "20261213", "Manchester City", "Manchester United") != null)
+        assertFalse(o.sameTeam("Manchester United", "Man City"))
+        assertEquals("Evens", o.fractional(2.0))
+        assertEquals("1/2", o.fractional(1.5))
+        assertEquals(2.5, o.americanToDecimal(150.0), 0.001)
+        assertEquals(1.5, o.americanToDecimal(-200.0), 0.001)
+    }
+
+    @Test
+    fun newLeaguesAreListed() {
+        val e = com.titanejstudios.tuner.integrations.Espn
+        assertTrue(e.LEAGUES.any { it.first == "ger.2" } && e.LEAGUES.any { it.first == "sco.3" })
+        assertTrue(e.CUPS.any { it.first == "ger.dfb_pokal" })
+        assertTrue(e.SPORTS.any { it.key == "college" })
+    }
+}

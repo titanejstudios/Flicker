@@ -1294,6 +1294,43 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** Open the remote straight on its "About" tab (from the Home card). */
     var remoteOpenAbout by mutableStateOf<String?>(null)
 
+    // ---------------- Odds (Settings › Sport) ----------------
+    var showOdds by mutableStateOf(store.showOdds); private set
+    private var oddsRows: List<com.titanejstudios.tuner.integrations.Odds.Row> = emptyList()
+    private var oddsAt = 0L
+    /** Bumped when the prices arrive (redraws fixture lists). */
+    var oddsVersion by mutableStateOf(0); private set
+
+    fun toggleOdds() {
+        showOdds = !showOdds
+        store.showOdds = showOdds
+        if (showOdds) loadOdds()
+    }
+
+    /** Fetches football-data.co.uk's prices (at most every 3 hours) when odds are on. */
+    fun loadOdds() {
+        if (!showOdds || activeProfile.kids || System.currentTimeMillis() - oddsAt < 3 * 3_600_000L) return
+        oddsAt = System.currentTimeMillis()
+        viewModelScope.launch {
+            val rows = withContext(Dispatchers.IO) {
+                runCatching { com.titanejstudios.tuner.integrations.Odds.parse(com.titanejstudios.tuner.integrations.Odds.download()) }
+                    .onFailure { AppLog.warn("Odds: couldn't load football-data.co.uk", it) }.getOrNull()
+            } ?: return@launch
+            oddsRows = rows
+            oddsVersion++
+        }
+    }
+
+    /** "Newcastle 6/5 · Draw 12/5 · Arsenal 9/4" for a fixture still to come, or null (off, kids, none found). */
+    fun oddsFor(f: com.titanejstudios.tuner.integrations.Espn.Fixture): String? {
+        if (!showOdds || activeProfile.kids || f.state != "pre") return null
+        val o = com.titanejstudios.tuner.integrations.Odds
+        val home = f.homeFull.ifBlank { f.home }
+        val away = f.awayFull.ifBlank { f.away }
+        o.find(oddsRows, o.ukDay(f.kickoff), home, away)?.let { r -> return o.label(f.home, f.away, Triple(r.h, r.d, r.a)) }
+        return f.prices?.let { o.label(f.home, f.away, it) }
+    }
+
     // ---------------- Watch for (what it does: VmWatchFor.kt) ----------------
     var watchFor by mutableStateOf(store.watchFor); internal set
     var watchForMatches by mutableStateOf<List<com.titanejstudios.tuner.data.WatchFor.Match>>(emptyList()); internal set

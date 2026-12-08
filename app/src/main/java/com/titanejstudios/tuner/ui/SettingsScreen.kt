@@ -695,6 +695,14 @@ fun SettingsScreen(vm: TunerViewModel) {
                     onClick = { vm.cycleSportFollow() },
                 )
             }
+            if (!vm.activeProfile.kids) item {
+                SettingRow(
+                    "Odds",
+                    subtitle = "Bookmakers' prices on fixtures – football from football-data.co.uk (main leagues), US sports from ESPN. Prices only",
+                    detail = if (vm.showOdds) "On" else "Off",
+                    onClick = { vm.toggleOdds() },
+                )
+            }
             item {
                 SettingRow(
                     "🙈 Spoiler shield",

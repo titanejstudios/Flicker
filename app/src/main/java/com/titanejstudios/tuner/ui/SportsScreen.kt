@@ -61,6 +61,7 @@ fun SportsScreen(vm: TunerViewModel) {
     val now = vm.now
     val pool = remember(vm.channels, vm.unlocked, vm.favourites) { vm.channelsFor(ALL) }
     var events by remember { mutableStateOf<List<SportEvent>?>(null) }
+    LaunchedEffect(Unit) { vm.loadOdds() }
     LaunchedEffect(vm.epg, pool, now / 300_000) {
         val guide = vm.epg
         val favs = vm.favouriteSet
@@ -338,7 +339,7 @@ private fun AllFixtures(vm: TunerViewModel, onBack: () -> Unit) {
                         time = if (on) "ON NOW" else if (f.timeKnown) hhmm(f.kickoff) else "TBC",
                         live = on,
                         title = "${e.sport.emoji}  ${f.home} v ${f.away}",
-                        detail = f.competition ?: e.sport.label,
+                        detail = (f.competition ?: e.sport.label) + (vm.oddsVersion.let { vm.oddsFor(f) }?.let { "  ·  $it" } ?: ""),
                         narrow = narrow,
                         onClick = { vm.chooseFixtureChannel(f) },
                     )

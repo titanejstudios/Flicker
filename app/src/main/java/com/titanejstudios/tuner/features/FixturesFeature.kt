@@ -33,7 +33,8 @@ class FixturesFeature(private val scope: CoroutineScope) {
     /** Every competition with its sport. */
     private fun competitions(): List<Triple<String, String, Espn.SportChoice>> {
         val football = Espn.SPORTS.first()
-        return Espn.SPORTS.flatMap { s -> s.leagues.map { (lg, name) -> Triple(lg, name, s) } } +
+        // US college sport has hundreds of games a week: only for teams you follow, not the full list.
+        return Espn.SPORTS.filter { it.key != "college" }.flatMap { s -> s.leagues.map { (lg, name) -> Triple(lg, name, s) } } +
             Espn.CUPS.map { (lg, name) -> Triple(lg, name, football) }
     }
 

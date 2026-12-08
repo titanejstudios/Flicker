@@ -918,6 +918,11 @@ class Store(context: Context) {
             prefs.edit().putString("channel_looks", value).apply()
         }
 
+    /** Show bookmakers' prices on fixtures (off unless turned on; never for kids). */
+    var showOdds: Boolean
+        get() = prefs.getBoolean("show_odds", false)
+        set(value) = prefs.edit().putBoolean("show_odds", value).apply()
+
     var themeGlow: Boolean
         get() = prefs.getBoolean("theme_glow", false)
         set(value) = prefs.edit().putBoolean("theme_glow", value).apply()
