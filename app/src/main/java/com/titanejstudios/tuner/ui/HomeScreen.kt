@@ -442,8 +442,8 @@ private fun youTubeCard(vm: TunerViewModel, v: com.titanejstudios.tuner.integrat
     key = "yt" + v.id,
     tag = "YOUTUBE", tagBg = Color(0xE6FF0033), tagFg = Color.White,
     title = v.title,
-    line1 = v.channel,
-    line2 = com.titanejstudios.tuner.integrations.YouTube.age(v.publishedAt),
+    line1 = v.channel + "  ·  " + com.titanejstudios.tuner.integrations.YouTube.age(v.publishedAt),
+    line2 = null,
     image = v.thumb,
     poster = false,
     channel = null,
@@ -574,7 +574,7 @@ private fun pickCard(vm: TunerViewModel, pick: HomeFeed.Pick, channels: List<Cha
         tagFg = if (upcoming) Color.White else TunerColors.NowLine,
         title = p.title,
         line1 = pick.channel.name + (if (upcoming) "" else " · until ${hhmm(p.stop)}"),
-        line2 = if (upcoming) (if (vm.hasReminder(pick.channel, p)) "⏰ Reminder set" else "OK sets a reminder") else pick.reason,
+        line2 = if (upcoming) (if (vm.hasReminder(pick.channel, p)) "Reminder set" else pick.reason) else pick.reason,
         image = p.image,
         poster = false,
         channel = pick.channel,
@@ -797,10 +797,13 @@ fun HomeScreen(vm: TunerViewModel) {
                         Text(it, color = h.labelColor, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp, maxLines = 1)
                         Spacer(Modifier.height(4.dp))
                     }
+                    val heroTitle = h?.title ?: vm.playing?.name ?: if (vm.status != null || !vm.initialLoadDone) "Getting things ready…" else "Welcome"
+                    // Long titles (YouTube's) get two lines and a slightly smaller size instead of being cut off.
+                    val long = heroTitle.length > 34
                     Text(
-                        h?.title ?: vm.playing?.name ?: if (vm.status != null || !vm.initialLoadDone) "Getting things ready…" else "Welcome",
-                        color = Color.White, fontSize = if (roomy) 36.sp else 30.sp, fontWeight = FontWeight.ExtraBold,
-                        maxLines = if (roomy) 2 else 1, overflow = TextOverflow.Ellipsis, lineHeight = if (roomy) 40.sp else 34.sp,
+                        heroTitle,
+                        color = Color.White, fontSize = if (roomy) 36.sp else if (long) 25.sp else 30.sp, fontWeight = FontWeight.ExtraBold,
+                        maxLines = if (roomy || long) 2 else 1, overflow = TextOverflow.Ellipsis, lineHeight = if (roomy) 40.sp else if (long) 29.sp else 34.sp,
                     )
                     h?.score?.let {
                         Spacer(Modifier.height(6.dp))
@@ -894,7 +897,7 @@ fun HomeScreen(vm: TunerViewModel) {
                                     Column {
                                         val because = vm.plexFeature.similarTo ?: vm.becauseFilmOf
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(if (row == HomeRow.Because && because != null) "Because you watched $because" else if (row == HomeRow.ServerNew) "New on ${vm.media.label}" else row.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 2.dp))
+                                            Text(if (row == HomeRow.Because && because != null) "Because you watched $because" else if (row == HomeRow.ServerNew) "New on ${vm.media.label}" else rowTitle(row, vm.now), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 2.dp))
                                             // Plex answers after YouTube and your own films: say more are on the way.
                                             if (row == HomeRow.Continue && vm.plexLinked && vm.plexFeature.firstLoad) LoadingMore("Loading Plex…")
                                         }
@@ -1127,7 +1130,7 @@ private fun PhoneHomeBody(
                     val because = vm.plexFeature.similarTo ?: vm.becauseFilmOf
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            if (row == HomeRow.Because && because != null) "Because you watched $because" else if (row == HomeRow.ServerNew) "New on ${vm.media.label}" else row.title,
+                            if (row == HomeRow.Because && because != null) "Because you watched $because" else if (row == HomeRow.ServerNew) "New on ${vm.media.label}" else rowTitle(row, vm.now),
                             color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 14.dp, top = 6.dp),
                         )
                         if (row == HomeRow.Continue && vm.plexLinked && vm.plexFeature.firstLoad) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) { LoadingMore("Loading Plex…") }
@@ -1190,7 +1193,8 @@ internal fun HomeTile(c: HomeCard, modifier: Modifier, onFocus: (HeroInfo) -> Un
         }
         c.tag?.let { TileTag(it, c.tagBg, c.tagFg, Modifier.align(Alignment.TopStart).padding(6.dp)) }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
-            Text(c.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Two lines for the title when there's room (YouTube titles are long).
+            Text(c.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = if (c.line2 == null) 2 else 1, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
             c.line1?.let { Text(it, color = sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             c.line2?.let { Text(it, color = sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             c.progress?.let { ProgressBar(it, Modifier.padding(top = 5.dp).fillMaxWidth(), color = if (focused) Color.White else c.progressColor) }
@@ -1223,6 +1227,13 @@ private fun androidx.compose.foundation.layout.BoxScope.MoodTileArt(c: HomeCard,
         )
         c.line1?.let { Text(it, color = Color(0xEEFFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
+}
+
+/** A row's title for the time of day: "Your shows today" in the morning, "…tonight" from 5pm. */
+internal fun rowTitle(row: HomeRow, now: Long): String {
+    if (row != HomeRow.YourShows) return row.title
+    val h = java.util.Calendar.getInstance().apply { timeInMillis = now }.get(java.util.Calendar.HOUR_OF_DAY)
+    return if (h in 5..16) "Your shows today" else "Your shows tonight"
 }
 
 @Composable
