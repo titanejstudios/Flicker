@@ -120,6 +120,14 @@ class Config {
     var normalise = false
     var theme = "Evening"
     var themeGlow: Boolean get() = more.optBoolean("themeGlow"); set(v) { more.put("themeGlow", v) }
+
+    /** Recent searches (newest first), kept apart for the kids' profile. */
+    fun recentSearches(kids: Boolean): List<String> =
+        more.optJSONArray(if (kids) "searchRecentKids" else "searchRecent")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } } ?: emptyList()
+
+    fun setRecentSearches(kids: Boolean, list: List<String>) {
+        more.put(if (kids) "searchRecentKids" else "searchRecent", org.json.JSONArray(list))
+    }
     var textScale = 1f
     /** Windows notifications for reminders and finished recordings. */
     var notifications = true

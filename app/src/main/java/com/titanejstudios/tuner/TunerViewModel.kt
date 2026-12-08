@@ -457,6 +457,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var plexCopyChoice by mutableStateOf<PlexCopyChoice?>(null); private set
     var preferPlexFilms by mutableStateOf(store.preferPlexFilms); private set
     internal var searchJob: Job? = null
+    /** Saves a search once you've stopped typing (and it found something). */
+    internal var saveSearchJob: Job? = null
+    /** This profile's recent searches (Search, when the box is empty). */
+    var recentSearches by mutableStateOf<List<String>>(emptyList()); internal set
     var homeRowOrder by mutableStateOf(store.homeRowOrder); private set
     var homeRowsHidden by mutableStateOf(store.homeRowsHidden); private set
     var homeSmart by mutableStateOf(store.homeSmart); private set

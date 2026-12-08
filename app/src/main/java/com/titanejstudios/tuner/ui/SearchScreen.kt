@@ -1,5 +1,9 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.clearRecentSearches
+import com.titanejstudios.tuner.forgetSearch
+import com.titanejstudios.tuner.loadRecentSearches
+import com.titanejstudios.tuner.rememberSearch
 import com.titanejstudios.tuner.recordProgramme
 import com.titanejstudios.tuner.recordingFor
 import com.titanejstudios.tuner.updateSearch
@@ -8,6 +12,7 @@ import com.titanejstudios.tuner.whereToWatch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,6 +69,7 @@ fun SearchScreen(vm: TunerViewModel) {
     var menuFor by remember { mutableStateOf<Pair<Channel, Programme>?>(null) }
     RestoreFocusWhenClosed(menuFor != null, restorer)
     LaunchedEffect(Unit) {
+        vm.loadRecentSearches()
         delay(60)
         runCatching { fieldFocus.requestFocus() }
     }
@@ -126,6 +132,27 @@ fun SearchScreen(vm: TunerViewModel) {
         )
         Spacer(Modifier.height(16.dp))
 
+        // Nothing typed: what you searched for lately (press to search again, hold to remove).
+        if (vm.searchQuery.isBlank() && vm.recentSearches.isNotEmpty()) {
+            Text("Recent searches", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(vm.recentSearches.size, key = { "rs" + vm.recentSearches[it] }) { i ->
+                    val q = vm.recentSearches[i]
+                    FocusSurface(
+                        onClick = { vm.updateSearch(q) },
+                        onLongClick = { vm.forgetSearch(q) },
+                        baseColor = TunerColors.Panel,
+                        shape = RoundedCornerShape(21.dp),
+                        modifier = Modifier.height(42.dp),
+                    ) { focused ->
+                        GlyphLabel("🕘 $q", color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 15.dp))
+                    }
+                }
+                item(key = "rs-clear") { PillButton("Clear", { vm.clearRecentSearches() }, compact = true) }
+            }
+        }
+
         val plexFound = vm.searchPlex
         if (vm.searchQuery.trim().length >= 2 && results.channels.isEmpty() && results.programmes.isEmpty() &&
             results.films.isEmpty() && results.seriesFound.isEmpty() && plexFound.isEmpty() && vm.searchMedia.isEmpty()
@@ -145,7 +172,7 @@ fun SearchScreen(vm: TunerViewModel) {
                                 image = e.image,
                                 caption = listOfNotNull(e.year, e.library).joinToString("  ·  ").ifEmpty { null },
                                 progress = null,
-                                onClick = { if (e.isShow) vm.openPlexShow(e) else vm.playPlexEntry(e) },
+                                onClick = { vm.rememberSearch(vm.searchQuery); if (e.isShow) vm.openPlexShow(e) else vm.playPlexEntry(e) },
                                 modifier = Modifier.width(118.dp),
                             )
                         }
@@ -164,7 +191,7 @@ fun SearchScreen(vm: TunerViewModel) {
                                 image = e.image,
                                 caption = if (e.type == "Episode") listOfNotNull(e.subtitle?.substringAfter(" · ", "")?.ifEmpty { null }, e.title).joinToString(" · ") else listOfNotNull(e.year?.toString(), if (e.isSeries) "TV" else "Film").joinToString("  ·  "),
                                 progress = if (!e.isSeries && e.durationMs > 0 && e.positionMs > 0 && !e.played) e.positionMs.toFloat() / e.durationMs else null,
-                                onClick = { vm.playMediaItem(e) },
+                                onClick = { vm.rememberSearch(vm.searchQuery); vm.playMediaItem(e) },
                                 modifier = Modifier.width(118.dp),
                             )
                         }
@@ -179,7 +206,7 @@ fun SearchScreen(vm: TunerViewModel) {
                             val m = results.films[i]
                             PosterCard(
                                 title = m.name, image = m.poster, caption = m.category, progress = null,
-                                onClick = { vm.playMovie(m, fromStart = false) },
+                                onClick = { vm.rememberSearch(vm.searchQuery); vm.playMovie(m, fromStart = false) },
                                 modifier = Modifier.width(118.dp),
                             )
                         }
@@ -194,7 +221,7 @@ fun SearchScreen(vm: TunerViewModel) {
                             val s = results.seriesFound[i]
                             PosterCard(
                                 title = s.name, image = s.cover, caption = s.category, progress = null,
-                                onClick = { vm.openSeriesDetail(s) },
+                                onClick = { vm.rememberSearch(vm.searchQuery); vm.openSeriesDetail(s) },
                                 modifier = Modifier.width(118.dp),
                             )
                         }
@@ -218,7 +245,7 @@ fun SearchScreen(vm: TunerViewModel) {
                         channel = ch,
                         number = vm.displayNumber(ch, all.indexOfFirst { it.id == ch.id }),
                         modifier = Modifier,
-                        onClick = { vm.play(ch, all) },
+                        onClick = { vm.rememberSearch(vm.searchQuery); vm.play(ch, all) },
                     )
                 }
             }

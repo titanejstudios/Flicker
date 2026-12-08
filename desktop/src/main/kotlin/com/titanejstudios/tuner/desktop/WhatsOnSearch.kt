@@ -245,6 +245,12 @@ fun SearchPage(app: AppState) {
     var plex by remember { mutableStateOf<List<Plex.Entry>>(emptyList()) }
     var onServer by remember { mutableStateOf<List<com.titanejstudios.tuner.integrations.MediaServer.Item>>(emptyList()) }
     var youtube by remember { mutableStateOf<List<YouTube.Video>>(emptyList()) }
+    var recent by remember { mutableStateOf(app.config.recentSearches(app.kids)) }
+    fun keep(list: List<String>) {
+        recent = list
+        app.config.setRecentSearches(app.kids, list)
+        app.config.save()
+    }
     LaunchedEffect(Unit) { app.loadVod() }
     val q = query.trim().lowercase()
     LaunchedEffect(q) {
@@ -285,12 +291,29 @@ fun SearchPage(app: AppState) {
             .sortedByDescending { it.second }.map { it.first }.take(15).toList()
     } }
 
+    // Stopped typing for a couple of seconds and it found something: keep it as a recent search.
+    LaunchedEffect(q, chans.isEmpty() && progs.isEmpty() && films.isEmpty() && shows.isEmpty()) {
+        if (q.length < 2 || (chans.isEmpty() && progs.isEmpty() && films.isEmpty() && shows.isEmpty())) return@LaunchedEffect
+        delay(2_500)
+        val typed = query.trim()
+        keep((listOf(typed) + recent.filterNot { it.equals(typed, ignoreCase = true) }).take(10))
+    }
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         item {
             OutlinedTextField(
                 query, { query = it }, singleLine = true, placeholder = { Text("Channels, programmes, films, series, Plex and YouTube") },
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+        if (query.isBlank() && recent.isNotEmpty()) {
+            item { SectionTitle("Recent searches") }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(recent, key = { "rs$it" }) { r -> Pill("🕘 $r") { query = r } }
+                    item(key = "rs-clear") { Pill("Clear") { keep(emptyList()) } }
+                }
+            }
         }
         if (chans.isNotEmpty()) {
             item { SectionTitle("Channels") }
