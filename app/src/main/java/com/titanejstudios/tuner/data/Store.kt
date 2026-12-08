@@ -154,6 +154,10 @@ class Store(context: Context) {
     fun favourites(profileId: String): List<String> = getList(profileKey("favs_v2", profileId))
     fun setFavourites(profileId: String, value: List<String>) = putList(profileKey("favs_v2", profileId), value)
 
+    /** What this profile searched for lately (newest first). */
+    fun recentSearches(profileId: String): List<String> = getList(profileKey("search_recent", profileId))
+    fun setRecentSearches(profileId: String, value: List<String>) = putList(profileKey("search_recent", profileId), value)
+
     fun recents(profileId: String): List<String> = getList(profileKey("recents_v2", profileId))
     fun setRecents(profileId: String, value: List<String>) = putList(profileKey("recents_v2", profileId), value)
 

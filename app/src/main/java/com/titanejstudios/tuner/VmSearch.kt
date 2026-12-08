@@ -108,9 +108,41 @@ import java.util.Locale
 
 // Part of TunerViewModel, split out by subject (functions only; its state stays in the view model).
 
+/** Search opened: this profile's recent searches. */
+fun TunerViewModel.loadRecentSearches() {
+    recentSearches = store.recentSearches(activeProfile.id)
+}
+
+/** Keeps [query] at the top of this profile's recent searches (10 at most). */
+fun TunerViewModel.rememberSearch(query: String) {
+    val q = query.trim()
+    if (q.length < 2) return
+    recentSearches = (listOf(q) + store.recentSearches(activeProfile.id).filterNot { it.equals(q, ignoreCase = true) }).take(10)
+    store.setRecentSearches(activeProfile.id, recentSearches)
+}
+
+fun TunerViewModel.forgetSearch(query: String) {
+    recentSearches = recentSearches.filterNot { it == query }
+    store.setRecentSearches(activeProfile.id, recentSearches)
+}
+
+fun TunerViewModel.clearRecentSearches() {
+    recentSearches = emptyList()
+    store.setRecentSearches(activeProfile.id, emptyList())
+}
+
 internal fun TunerViewModel.updateSearch(query: String) {
     searchQuery = query
     searchJob?.cancel()
+    // Stopped typing for a couple of seconds and it found something: keep it (not half-typed words).
+    saveSearchJob?.cancel()
+    if (query.trim().length >= 2) saveSearchJob = viewModelScope.launch {
+        delay(2_500)
+        val r = searchResults
+        val found = r.channels.isNotEmpty() || r.programmes.isNotEmpty() || r.films.isNotEmpty() || r.seriesFound.isNotEmpty() ||
+            searchPlex.isNotEmpty() || searchMedia.isNotEmpty()
+        if (found && searchQuery == query) rememberSearch(query)
+    }
     searchJob = viewModelScope.launch {
         delay(250)
         val q = query.trim()
