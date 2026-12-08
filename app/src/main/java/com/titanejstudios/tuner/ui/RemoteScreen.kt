@@ -659,12 +659,12 @@ private fun AboutTvPanel(vm: TunerViewModel, tv: LinkFeature.Peer, what: String?
             }
         }
         if (i.castIds.isNotEmpty()) {
-            item { Text("Cast – tap for what else they're in", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+            item { Text("Cast – tap someone for what else they're in", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(i.castIds.size) { k ->
                         val c = i.castIds[k]
-                        PillButton(c.second, { actor = if (actor == c) null else c }, compact = true, selected = actor == c)
+                        CastFace(c.second, i.castPhotos[c.first], actor == c) { actor = if (actor == c) null else c }
                     }
                 }
             }
@@ -708,5 +708,36 @@ private fun AboutTvPanel(vm: TunerViewModel, tv: LinkFeature.Peer, what: String?
             }
         }
         item { Text("Details from TMDB", color = TunerColors.TextSecondary, fontSize = 12.sp) }
+    }
+}
+
+
+/** One cast member: round headshot (or their initials) with the name underneath. Tap for what else they're in. */
+@Composable
+private fun CastFace(name: String, photo: String?, selected: Boolean, onTap: () -> Unit) {
+    Column(
+        Modifier.width(76.dp).clip(RoundedCornerShape(8.dp)).pointerInput(name) { detectTapGestures { onTap() } },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(68.dp).clip(CircleShape)
+                .background(if (selected) TunerColors.Accent else TunerColors.Panel)
+                .padding(if (selected) 3.dp else 0.dp)
+                .clip(CircleShape).background(TunerColors.Panel),
+            contentAlignment = Alignment.Center,
+        ) {
+            val initials = name.split(' ').filter { it.isNotBlank() }.let { w -> (w.firstOrNull()?.take(1).orEmpty() + (if (w.size > 1) w.last().take(1) else "")).uppercase() }
+            Text(initials, color = TunerColors.TextSecondary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            if (photo != null) coil.compose.AsyncImage(
+                model = photo, contentDescription = name,
+                modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            name, color = if (selected) Color.White else Color(0xFFD5DCF2), fontSize = 12.sp, maxLines = 2,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center, lineHeight = 14.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        )
     }
 }
