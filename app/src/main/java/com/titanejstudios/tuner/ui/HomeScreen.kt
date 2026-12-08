@@ -1229,7 +1229,6 @@ private fun androidx.compose.foundation.layout.BoxScope.MoodTileArt(c: HomeCard,
     }
 }
 
-@Composable
 /** A row's title for the time of day: "Your shows today" in the morning, "…tonight" from 5pm. */
 internal fun rowTitle(row: HomeRow, now: Long): String {
     if (row != HomeRow.YourShows) return row.title
@@ -1237,6 +1236,7 @@ internal fun rowTitle(row: HomeRow, now: Long): String {
     return if (h in 5..16) "Your shows today" else "Your shows tonight"
 }
 
+@Composable
 private fun TileTag(text: String, @Suppress("UNUSED_PARAMETER") bg: Color, @Suppress("UNUSED_PARAMETER") fg: Color, modifier: Modifier) {
     // One quiet style for every tag: a dark chip, plain words, and a red dot for anything live.
     val live = text.contains("LIVE", ignoreCase = true) || text.startsWith("●")
