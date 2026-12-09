@@ -146,7 +146,8 @@ internal fun TunerViewModel.updateSearch(query: String) {
     searchJob = viewModelScope.launch {
         delay(250)
         val q = query.trim()
-        if (q.length < 2) {
+        // Two letters at least, but a channel number can be a single digit.
+        if (q.length < 2 && !(q.isNotEmpty() && q.all { it.isDigit() })) {
             searchResults = SearchResults(emptyList(), emptyList())
             searchPlex = emptyList()
             searchMedia = emptyList()
@@ -196,7 +197,9 @@ internal fun TunerViewModel.updateSearch(query: String) {
         val ids = activeSources().map { it.id }
         searchResults = withContext(Dispatchers.IO) {
             val needle = q.lowercase()
-            val matchedChannels = pool.filter { it.name.lowercase().contains(needle) }.take(50)
+            val matchedChannels = pool.withIndex().associate { (i, c) -> c.id to (if (c.number > 0) c.number else i + 1) }.let { nums ->
+                com.titanejstudios.tuner.data.ChannelSearch.find(q, pool, { it.name }, { nums[it.id] ?: 0 })
+            }
             val byId = pool.associateBy { it.id }
             val t = System.currentTimeMillis()
             val progs = db.searchProgrammes(ids, q, t - 7 * 86_400_000L, 600)

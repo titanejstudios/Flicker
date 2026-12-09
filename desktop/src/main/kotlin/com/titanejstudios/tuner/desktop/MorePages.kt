@@ -46,7 +46,7 @@ fun MultiPage(app: AppState) {
     val favourites = remember(app.listsVersion, app.profileId) { app.favourites }
     val list = remember(app.visibleChannels, favourites, search) {
         val q = search.trim().lowercase()
-        val base = if (q.isNotEmpty()) app.visibleChannels.filter { it.name.lowercase().contains(q) }
+        val base = if (q.isNotEmpty()) com.titanejstudios.tuner.data.ChannelSearch.find(q, app.visibleChannels, { it.name }, { it.number }, limit = 500)
         else app.visibleChannels.filter { it.id in favourites }.ifEmpty { app.visibleChannels }
         base.take(500)
     }
