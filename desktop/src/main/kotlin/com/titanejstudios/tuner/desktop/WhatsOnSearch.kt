@@ -270,7 +270,8 @@ fun SearchPage(app: AppState) {
     val now = app.now
     // Exact matches first, then near misses (small typos: "strictley", "eastenders").
     val chans = remember(q, app.visibleChannels) {
-        if (q.length < 2) emptyList() else app.visibleChannels.filter { it.name.lowercase().contains(q) }.take(20)
+        if (q.length < 2 && !(q.isNotEmpty() && q.all { it.isDigit() })) emptyList() else app.visibleChannels.withIndex().associate { (i, c) -> c.id to (if (c.number > 0) c.number else i + 1) }
+            .let { nums -> com.titanejstudios.tuner.data.ChannelSearch.find(q, app.visibleChannels, { it.name }, { nums[it.id] ?: 0 }, limit = 20) }
             .let { exact -> if (exact.size >= 10) exact else exact + app.visibleChannels.filter { it !in exact && com.titanejstudios.tuner.data.Fuzzy.matches(q, it.name) }.take(10) }
     }
     val progs = if (q.length < 3) emptyList() else app.visibleChannels.flatMap { c ->

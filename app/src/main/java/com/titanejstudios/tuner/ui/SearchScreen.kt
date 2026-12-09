@@ -161,6 +161,87 @@ fun SearchScreen(vm: TunerViewModel) {
         }
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Programmes grouped by when: on now, coming up (the week ahead), then earlier.
+            val progGroups = listOf(
+                "On now" to results.programmes.filter { (_, p) -> p.start <= now && p.stop > now },
+                "Coming up" to results.programmes.filter { (_, p) -> p.start > now }.sortedBy { it.second.start },
+                "Earlier – catch-up" to results.programmes.filter { (_, p) -> p.stop <= now }.sortedByDescending { it.second.start },
+            ).filter { it.second.isNotEmpty() }
+            fun progSection(groupTitle: String, group: List<Pair<Channel, Programme>>) {
+                item(key = "pt$groupTitle") { SectionTitle(groupTitle) }
+                items(group, key = { (c, p) -> "p" + c.id + "@" + p.start }) { (ch, p) ->
+                    val key = ch.id + "@" + p.start
+                    val live = p.start <= now && p.stop > now
+                    val catchup = p.stop <= now && vm.canCatchup(ch, p)
+                    val reminder = p.start > now && vm.hasReminder(ch, p)
+                    // Finished with no catch-up from your provider: the broadcaster's own app may have it.
+                    val onApp = if (!live && !catchup && p.stop <= now) vm.catchupAppFor(ch)?.first else null
+                    val tag = when {
+                        live -> "On now"
+                        catchup -> "↺ Catch-up"
+                        reminder -> "⏰ Reminder set"
+                        p.start > now -> "Upcoming"
+                        onApp != null -> "▶ On ${onApp.name}"
+                        else -> "Earlier"
+                    }
+                    FocusSurface(
+                        memoryKey = "sr|$key",
+                        onClick = {
+                            when {
+                                live -> vm.play(ch, all)
+                                catchup -> vm.playCatchup(ch, p, all)
+                                p.start > now -> vm.toggleReminder(ch, p)
+                                onApp != null -> vm.openInCatchupApp(ch, p.title)
+                                else -> vm.showNotice("This has finished and has no catch-up")
+                            }
+                        },
+                        onLongClick = {
+                            restorer.key = key
+                            menuFor = ch to p
+                        },
+                        baseColor = TunerColors.Panel,
+                        modifier = Modifier.fillMaxWidth().height(70.dp).then(restorer.mod(key)),
+                    ) { focused ->
+                        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.width(if (narrowScreen()) 78.dp else 150.dp)) {
+                                Text(dayLabel(p.start), color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 14.sp)
+                                Text("${hhmm(p.start)} – ${hhmm(p.stop)}", color = Color.White, fontSize = 16.sp)
+                            }
+                            ChannelLogo(ch.logo, ch.name, Modifier.size(width = 60.dp, height = 40.dp))
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(p.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(ch.name, color = if (focused) Color(0xDDFFFFFF) else TunerColors.TextSecondary, fontSize = 14.sp, maxLines = 1)
+                            }
+                            Text(
+                                tag,
+                                color = when {
+                                    focused -> Color.White
+                                    catchup -> TunerColors.Catchup
+                                    reminder -> TunerColors.Gold
+                                    live -> TunerColors.Accent
+                                    else -> TunerColors.TextSecondary
+                                },
+                                fontSize = 15.sp,
+                            )
+                        }
+                    }
+                }
+            }
+            // Channels first: they were below all the poster rows, so on the TV it looked as if they weren't searched.
+            if (results.channels.isNotEmpty()) {
+                item { SectionTitle("Channels") }
+                items(results.channels, key = { "c" + it.id }) { ch ->
+                    ChannelRow(
+                        vm = vm,
+                        channel = ch,
+                        number = vm.displayNumber(ch, all.indexOfFirst { it.id == ch.id }),
+                        modifier = Modifier,
+                        onClick = { vm.rememberSearch(vm.searchQuery); vm.play(ch, all) },
+                    )
+                }
+            }
+            progGroups.firstOrNull { it.first == "On now" }?.let { (t, g) -> progSection(t, g) }
             if (plexFound.isNotEmpty()) {
                 item { SectionTitle("On Plex") }
                 item(key = "plexrow") {
@@ -237,85 +318,7 @@ fun SearchScreen(vm: TunerViewModel) {
                     }
                 }
             }
-            if (results.channels.isNotEmpty()) {
-                item { SectionTitle("Channels") }
-                items(results.channels, key = { "c" + it.id }) { ch ->
-                    ChannelRow(
-                        vm = vm,
-                        channel = ch,
-                        number = vm.displayNumber(ch, all.indexOfFirst { it.id == ch.id }),
-                        modifier = Modifier,
-                        onClick = { vm.rememberSearch(vm.searchQuery); vm.play(ch, all) },
-                    )
-                }
-            }
-            // Programmes grouped by when: on now, coming up (the week ahead), then earlier.
-            val progGroups = listOf(
-                "On now" to results.programmes.filter { (_, p) -> p.start <= now && p.stop > now },
-                "Coming up" to results.programmes.filter { (_, p) -> p.start > now }.sortedBy { it.second.start },
-                "Earlier – catch-up" to results.programmes.filter { (_, p) -> p.stop <= now }.sortedByDescending { it.second.start },
-            ).filter { it.second.isNotEmpty() }
-            for ((groupTitle, group) in progGroups) {
-                item(key = "pt$groupTitle") { SectionTitle(groupTitle) }
-                items(group, key = { (c, p) -> "p" + c.id + "@" + p.start }) { (ch, p) ->
-                    val key = ch.id + "@" + p.start
-                    val live = p.start <= now && p.stop > now
-                    val catchup = p.stop <= now && vm.canCatchup(ch, p)
-                    val reminder = p.start > now && vm.hasReminder(ch, p)
-                    // Finished with no catch-up from your provider: the broadcaster's own app may have it.
-                    val onApp = if (!live && !catchup && p.stop <= now) vm.catchupAppFor(ch)?.first else null
-                    val tag = when {
-                        live -> "On now"
-                        catchup -> "↺ Catch-up"
-                        reminder -> "⏰ Reminder set"
-                        p.start > now -> "Upcoming"
-                        onApp != null -> "▶ On ${onApp.name}"
-                        else -> "Earlier"
-                    }
-                    FocusSurface(
-                        memoryKey = "sr|$key",
-                        onClick = {
-                            when {
-                                live -> vm.play(ch, all)
-                                catchup -> vm.playCatchup(ch, p, all)
-                                p.start > now -> vm.toggleReminder(ch, p)
-                                onApp != null -> vm.openInCatchupApp(ch, p.title)
-                                else -> vm.showNotice("This has finished and has no catch-up")
-                            }
-                        },
-                        onLongClick = {
-                            restorer.key = key
-                            menuFor = ch to p
-                        },
-                        baseColor = TunerColors.Panel,
-                        modifier = Modifier.fillMaxWidth().height(70.dp).then(restorer.mod(key)),
-                    ) { focused ->
-                        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.width(if (narrowScreen()) 78.dp else 150.dp)) {
-                                Text(dayLabel(p.start), color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 14.sp)
-                                Text("${hhmm(p.start)} – ${hhmm(p.stop)}", color = Color.White, fontSize = 16.sp)
-                            }
-                            ChannelLogo(ch.logo, ch.name, Modifier.size(width = 60.dp, height = 40.dp))
-                            Spacer(Modifier.width(14.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(p.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(ch.name, color = if (focused) Color(0xDDFFFFFF) else TunerColors.TextSecondary, fontSize = 14.sp, maxLines = 1)
-                            }
-                            Text(
-                                tag,
-                                color = when {
-                                    focused -> Color.White
-                                    catchup -> TunerColors.Catchup
-                                    reminder -> TunerColors.Gold
-                                    live -> TunerColors.Accent
-                                    else -> TunerColors.TextSecondary
-                                },
-                                fontSize = 15.sp,
-                            )
-                        }
-                    }
-                }
-            }
+            for ((groupTitle, group) in progGroups) if (groupTitle != "On now") progSection(groupTitle, group)
         }
     }
 

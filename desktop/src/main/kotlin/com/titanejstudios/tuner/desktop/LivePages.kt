@@ -80,7 +80,7 @@ fun LivePage(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Unit) {
             }
             val q = search.trim().lowercase()
             if (q.isEmpty()) base else channels.filter { c ->
-                c.name.lowercase().contains(q) || guide[c.id]?.any { it.stop > now && it.start < now + 6 * 3_600_000L && it.title.lowercase().contains(q) } == true
+                com.titanejstudios.tuner.data.ChannelSearch.score(q, c.name, c.number) > 0 || guide[c.id]?.any { it.stop > now && it.start < now + 6 * 3_600_000L && it.title.lowercase().contains(q) } == true
             }
         }
     }
