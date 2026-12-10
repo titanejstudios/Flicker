@@ -205,10 +205,10 @@ private fun TunerViewModel.noteHour() {
 /** Watch time for an earlier (or later) week, on the same profile. */
 internal fun TunerViewModel.statsWeek(weeksBack: Int) {
     statsWeeksBack = weeksBack.coerceIn(0, 3)
-    openStats(statsProfile ?: activeProfile, keepWeek = true)
+    openStats(statsProfile ?: activeProfile, keepWeek = true, fetch = false)
 }
 
-internal fun TunerViewModel.openStats(profile: Profile = activeProfile, keepWeek: Boolean = false) {
+internal fun TunerViewModel.openStats(profile: Profile = activeProfile, keepWeek: Boolean = false, fetch: Boolean = true) {
     trackStats(flush = true)
     if (screen != Screen.Stats) navigate(Screen.Stats)
     if (!keepWeek) statsWeeksBack = 0
@@ -216,34 +216,24 @@ internal fun TunerViewModel.openStats(profile: Profile = activeProfile, keepWeek
     val bed = profile.bedtimeMinutes
     statsProfile = profile
     statsSummary = null
+    statsFrom = null
     val pid = profile.id
     statsBlocked = blockedThisWeek(profile)
     viewModelScope.launch {
         statsSummary = withContext(Dispatchers.Default) { WatchStats.summary(store.stats(pid), System.currentTimeMillis(), back, bed) }
-        // A kids' profile: add in what they watched on the other linked devices (the TVs).
+        if (!profile.kids) return@launch
+        // A kids' profile: add in what they watched on the other devices (the TVs).
         val k = store.linkKey
-        // No linked devices seen yet: look, then add theirs in.
-        if (profile.kids && k != null && link.peers.isEmpty()) {
-            link.search { if (statsProfile?.id == pid && screen == Screen.Stats && link.peers.isNotEmpty()) openStats(profile, keepWeek = true) }
-            return@launch
+        // No linked devices seen yet: look, then come back here with them.
+        if (fetch && k != null && link.peers.isEmpty()) {
+            link.search { if (statsProfile?.id == pid && screen == Screen.Stats && link.peers.isNotEmpty()) openStats(profile, keepWeek = true, fetch = false) }
         }
-        if (profile.kids && k != null && link.peers.isNotEmpty()) {
-            val peers = link.peers
-            val (merged, blocked) = withContext(Dispatchers.IO) {
-                var json = WatchStats.tagDevice(store.stats(pid), link.deviceName)
-                val lines = ArrayList(store.blockedLog(pid))
-                for (p in peers) runCatching {
-                    val o = com.titanejstudios.tuner.integrations.LinkServer.state(p.host, p.port, k).optJSONObject("kidsweek")?.optJSONObject(pid)
-                    if (o != null) {
-                        json = WatchStats.merge(json, WatchStats.tagDevice(o.optString("stats", "{}"), p.name))
-                        o.optJSONArray("blocked")?.let { a -> for (i in 0 until a.length()) lines += a.optString(i) }
-                    }
-                }
-                json to lines
+        fun show(merged: String, blocked: List<String>, from: String?) {
+            if (statsProfile?.id != pid || statsWeeksBack != back) return
+            statsFrom = from
+            viewModelScope.launch {
+                statsSummary = withContext(Dispatchers.Default) { WatchStats.summary(merged, System.currentTimeMillis(), back, bed) }
             }
-            if (statsProfile?.id != pid) return@launch
-            if (statsWeeksBack != back) return@launch
-            statsSummary = withContext(Dispatchers.Default) { WatchStats.summary(merged, System.currentTimeMillis(), back, bed) }
             val weekAgo = System.currentTimeMillis() - 7 * 86_400_000L
             statsBlocked = blocked.distinct().mapNotNull { l ->
                 val parts = l.split('\t')
@@ -251,7 +241,45 @@ internal fun TunerViewModel.openStats(profile: Profile = activeProfile, keepWeek
                 if (t < weekAgo) null else Triple(t, parts.getOrElse(1) { "" }, parts.getOrElse(2) { "" })
             }.sortedByDescending { it.first }
         }
+        // Each other device once: live over Wi-Fi when it's on, otherwise its last copy in your Google account
+        // (the TVs upload every few minutes while they're in use), so the week shows even with the TVs off.
+        suspend fun gather(): Triple<String, List<String>, String?> = withContext(Dispatchers.IO) {
+            var json = WatchStats.tagDevice(store.stats(pid), link.deviceName)
+            val lines = ArrayList(store.blockedLog(pid))
+            val done = HashSet<String>()
+            val notes = ArrayList<String>()
+            if (k != null) for (p in link.peers) runCatching {
+                val o = com.titanejstudios.tuner.integrations.LinkServer.state(p.host, p.port, k).optJSONObject("kidsweek")?.optJSONObject(pid)
+                if (o != null) {
+                    json = WatchStats.merge(json, WatchStats.tagDevice(o.optString("stats", "{}"), p.name))
+                    o.optJSONArray("blocked")?.let { a -> for (i in 0 until a.length()) lines += a.optString(i) }
+                    done += p.id
+                    notes += p.name
+                }
+            }
+            for (w in cloud.kidsWeeks(pid)) {
+                if (w.deviceId in done || w.deviceId == store.linkDeviceId) continue
+                json = WatchStats.merge(json, WatchStats.tagDevice(w.entry.optString("stats", "{}"), w.name))
+                w.entry.optJSONArray("blocked")?.let { a -> for (i in 0 until a.length()) lines += a.optString(i) }
+                done += w.deviceId
+                notes += if (w.at > 0) w.name + " (as of " + uploadedWhen(w.at) + ")" else w.name
+            }
+            Triple(json, lines, notes.takeIf { it.isNotEmpty() }?.joinToString(", "))
+        }
+        gather().let { (m, b, f) -> if (f != null) show(m, b, f) }
+        // Then the newest copies from your Google account.
+        if (fetch && cloud.signedIn) {
+            runCatching { cloud.refreshNow() }
+            gather().let { (m, b, f) -> if (f != null) show(m, b, f) }
+        }
     }
+}
+
+/** "9:40pm" today, otherwise "Tue 9:40pm". */
+private fun uploadedWhen(at: Long): String {
+    val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.UK).let { it.format(java.util.Date(at)) == it.format(java.util.Date()) }
+    val f = java.text.SimpleDateFormat(if (today) "h:mma" else "EEE h:mma", java.util.Locale.UK)
+    return f.format(java.util.Date(at)).replace("AM", "am").replace("PM", "pm")
 }
 
 internal fun TunerViewModel.toggleAudioPassthrough() {

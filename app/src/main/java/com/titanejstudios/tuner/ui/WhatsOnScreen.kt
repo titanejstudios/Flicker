@@ -516,7 +516,8 @@ fun StatsScreen(vm: TunerViewModel) {
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            if (profile.kids && vm.link.peers.isNotEmpty()) "Every linked device – including YouTube."
+            vm.statsFrom?.takeIf { profile.kids }?.let { (if (vm.isPhone) "This phone and " else "This TV and ") + it + " – including YouTube." }
+                ?: if (profile.kids && vm.link.peers.isNotEmpty()) "Every linked device – including YouTube."
             else if (vm.isPhone) "Time spent watching in Flicker on this phone."
             else "Time spent watching in Flicker on this TV.",
             color = TunerColors.TextSecondary, fontSize = 15.sp,

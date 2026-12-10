@@ -417,7 +417,8 @@ private fun TunerApp(vm: TunerViewModel) {
                 )
             }
             // A TV short of memory with Lite mode off: suggest it (once, unless it runs low again).
-            if (vm.crashNotice == null && vm.cloud.foundPlaylists == null && vm.sources.isNotEmpty()) vm.liteAdvice?.let { why ->
+            // Not on phones: Lite mode is for TVs and sticks (still in Settings if wanted).
+            if (!vm.isPhone && vm.crashNotice == null && vm.cloud.foundPlaylists == null && vm.sources.isNotEmpty()) vm.liteAdvice?.let { why ->
                 MenuDialog(
                     title = "🪶 Turn on Lite mode?",
                     subtitle = "$why Lite mode keeps fewer pictures in memory and reads the TV guide a few hours at a time, " +
