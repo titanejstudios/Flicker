@@ -86,7 +86,9 @@ class TvShare(context: Context, private val serviceType: String = SERVICE_TYPE) 
                 }
 
                 override fun onServiceResolved(info: NsdServiceInfo) {
-                    val host = (if (Build.VERSION.SDK_INT >= 34) info.hostAddresses.firstOrNull() else info.host)?.hostAddress
+                    // Android 14 can list the newer (IPv6) address first: take the IPv4 one, which is
+                    // what the other device answers on (taking the first dropped such devices).
+                    val host = (if (Build.VERSION.SDK_INT >= 34) info.hostAddresses.firstOrNull { it is java.net.Inet4Address } else info.host)?.hostAddress
                     main.post {
                         resolving = false
                         if (host != null && !host.contains(':')) onFound(Found(info.serviceName, host, info.port))
