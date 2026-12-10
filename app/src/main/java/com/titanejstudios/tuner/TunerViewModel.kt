@@ -384,6 +384,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** Home rows worked out in the background (they look at every channel's guide). */
     var sportNow by mutableStateOf<List<Channel>>(emptyList()); private set
     var topPicks by mutableStateOf<List<HomeFeed.Pick>>(emptyList()); private set
+    /** True when [topPicks] follow this profile's own viewing (not just what's popular). */
+    var picksFromTaste by mutableStateOf(false); private set
+    /** Kids' Home "Picked for you": Plex kids-library titles like ones this child watched. */
+    var kidsPicks by mutableStateOf<List<com.titanejstudios.tuner.integrations.Plex.Entry>>(emptyList()); internal set
+    var kidsPicksBecause by mutableStateOf<String?>(null); internal set
+    internal var kidsPicksKey = ""
+    internal var kidsPicksAt = 0L
     private var homeFeedJob: Job? = null
 
     var status by mutableStateOf<String?>(null); internal set
@@ -2433,14 +2440,17 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             val learned = Taste.fromJson(taste.toJson())
             // Checking tens of thousands of channel names for clutter is slow: never on the screen's thread.
             val chans = withContext(Dispatchers.Default) { all.filter { c -> c.id in mine || (!WhatsOn.isClutter(c) && !WhatsOn.isWorld(c)) } }
+            var fromTaste = false
             val result = withContext(Dispatchers.Default) {
                 // Once Tuner has learned a little about you, picks follow your taste (with reasons).
-                val picks = if (learned.isEmpty) HomeFeed.topPicks(chans, guide, rec, favs, t)
-                else Recommend.topPicks(chans, guide, learned, rec, t).ifEmpty { HomeFeed.topPicks(chans, guide, rec, favs, t) }
+                val own = if (learned.isEmpty) emptyList() else Recommend.topPicks(chans, guide, learned, rec, t)
+                val picks = own.ifEmpty { HomeFeed.topPicks(chans, guide, rec, favs, t) }
+                fromTaste = own.isNotEmpty()
                 Triple(HomeFeed.sport(chans, guide, t), picks, Recommend.yourShowsTonight(chans, guide, learned, t))
             }
             sportNow = result.first
             topPicks = result.second
+            picksFromTaste = fromTaste
             yourShows = result.third
             val slots = HashSet(watchingSlots)
             missed = if (learned.isEmpty) emptyList() else withContext(Dispatchers.Default) { missedPicks(chans, guide, learned, t, slots) }

@@ -1692,8 +1692,24 @@ private fun KidsHome(vm: TunerViewModel) {
             else -> vm.youtube.feed.take(20).map { youTubeCard(vm, it) }
         }
     }
+    // Picked for you: like what this child watched, from the kids' Plex libraries only.
+    LaunchedEffect(vm.activeProfile.id, vm.started) { vm.loadKidsPicks() }
+    val pickCards = remember(vm.kidsPicks) { vm.kidsPicks.map { plexEntryCard(vm, it, "FOR YOU") } }
+    // On their own channels, following what they usually watch (only once Flicker has learned that).
+    val tvCards = remember(minute, vm.topPicks, vm.picksFromTaste, channels) {
+        if (!vm.picksFromTaste) emptyList() else {
+            val allowed = channels.map { it.id }.toSet()
+            val picks = vm.topPicks.filter { it.channel.id in allowed }.take(10)
+            val chans = picks.map { it.channel }
+            picks.map { pickCard(vm, it, chans, vm.now) }
+        }
+    }
     val ytKids = remember { vm.youTubeKidsPackage != null }
-    val sections = listOf("Carry on watching" to carryOn, (if (vm.youTubeApprovedOnly) "New from your YouTube channels" else "New on your YouTube") to ytCards).filter { it.second.isNotEmpty() }
+    val sections = listOf(
+        "Carry on watching" to carryOn,
+        (vm.kidsPicksBecause?.let { "Because you watched $it" } ?: "Picked for you") to pickCards,
+        "On TV for you" to tvCards,
+        (if (vm.youTubeApprovedOnly) "New from your YouTube channels" else "New on your YouTube") to ytCards).filter { it.second.isNotEmpty() }
     val first = remember { FocusRequester() }
     LaunchedEffect(channels.isNotEmpty(), sections.isNotEmpty()) {
         delay(80)

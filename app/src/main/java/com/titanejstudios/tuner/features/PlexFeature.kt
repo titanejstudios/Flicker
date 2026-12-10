@@ -347,6 +347,22 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
         kidsSections = store.plexKidsSections
     }
 
+    private var kidsLibraryCache: Pair<Long, List<Plex.Entry>>? = null
+
+    /** Everything in the kids' libraries (kept for an hour). */
+    suspend fun kidsLibrary(): List<Plex.Entry> = withContext(Dispatchers.IO) {
+        kidsLibraryCache?.let { (at, list) -> if (System.currentTimeMillis() - at < 3_600_000L && list.isNotEmpty()) return@withContext list }
+        val list = runCatching {
+            if (servers.isEmpty()) activeToken()?.let { servers = client().servers(it) }
+            val secs = sections.ifEmpty { client().sections(servers) }
+            secs.filter { it.id in kidsSections }.flatMap { sec ->
+                runCatching { client().sectionItems(sec) }.onFailure { AppLog.warn("Plex: couldn't load ${sec.title}", it) }.getOrDefault(emptyList())
+            }
+        }.getOrDefault(emptyList())
+        kidsLibraryCache = System.currentTimeMillis() to list
+        list
+    }
+
     /** For search results and recently added: is this from a kids' library? */
     fun isKidsEntry(e: Plex.Entry): Boolean = e.sectionKey != null && (e.server.machineId + "/" + e.sectionKey) in kidsSections
 
