@@ -2,6 +2,7 @@
 
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.loadKidsPicks
 import com.titanejstudios.tuner.followTvNow
 import com.titanejstudios.tuner.spoilerSafe
 import com.titanejstudios.tuner.openMood
