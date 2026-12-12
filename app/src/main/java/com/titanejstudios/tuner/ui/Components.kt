@@ -710,6 +710,7 @@ fun MenuDialog(
                 Text(subtitle, fontSize = 15.sp, color = TunerColors.TextSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(16.dp))
+            val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
             LazyColumn(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 itemsIndexed(items) { i, item ->
                     FocusSurface(
@@ -720,13 +721,20 @@ fun MenuDialog(
                         baseColor = TunerColors.PanelLight,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .heightIn(min = 54.dp)
                             .then(if (i == 0) Modifier.focusRequester(first) else Modifier),
                     ) { focused ->
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GlyphLabel(item.label, color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                            item.detail?.let {
-                                Text(it, color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 15.sp)
+                        val detail = item.detail
+                        // On a phone a long note beside the name squeezed the name off the button: put it underneath.
+                        if (detail != null && (narrow || detail.length > 24)) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
+                                GlyphLabel(item.label, color = Color.White, fontSize = 18.sp)
+                                Text(detail, color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 14.sp)
+                            }
+                        } else {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                GlyphLabel(item.label, color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                                detail?.let { Text(it, color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 15.sp, maxLines = 1) }
                             }
                         }
                     }

@@ -1196,6 +1196,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     // Watch stats (seconds not yet saved, flushed every minute)
     var statsSummary by mutableStateOf<WatchStats.Summary?>(null); internal set
+    /** Where a kids' profile's watch time came from, when it's more than this device ("Living Room TV, as of 9:40pm"). */
+    var statsFrom by mutableStateOf<String?>(null); internal set
     var statsProfile by mutableStateOf<Profile?>(null); internal set
 
     // Per-channel picture size and lip sync; preferred languages

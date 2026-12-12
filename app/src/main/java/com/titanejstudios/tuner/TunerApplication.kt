@@ -87,7 +87,9 @@ class TunerApplication : Application(), ImageLoaderFactory {
             AppLog.warn("Android: $what (Flicker using ${(rt.totalMemory() - rt.freeMemory()) / 1_048_576} MB + ${android.os.Debug.getNativeHeapAllocatedSize() / 1_048_576} MB native, while: ${com.titanejstudios.tuner.data.SafeMode.doing})")
         }
         // Worth suggesting Lite mode next time Flicker opens.
-        if (level >= TRIM_MEMORY_RUNNING_LOW) com.titanejstudios.tuner.data.Lite.noteRanLow()
+        // Only real shortages while Flicker is on screen: phones send the higher "background" levels
+        // every time you leave the app, which made Lite mode get suggested on every open.
+        if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL) com.titanejstudios.tuner.data.Lite.noteRanLow()
         // Pictures are the easiest thing to give back; they reload when needed.
         if (level >= TRIM_MEMORY_RUNNING_LOW) runCatching { coil.Coil.imageLoader(this).memoryCache?.clear() }
     }

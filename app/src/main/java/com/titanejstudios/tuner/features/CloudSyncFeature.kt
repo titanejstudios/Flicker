@@ -40,6 +40,22 @@ class CloudSyncFeature(
 
     /** The other devices' latest lists (for "Copy profiles from this device"). */
     private val snapshots = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
+    /** Other devices' names and when they last uploaded, by id. */
+    private val uploaded = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+
+    /** A kids' profile's week as each other device last uploaded it: (device id, name, uploaded at, its entry). */
+    fun kidsWeeks(profileId: String): List<KidsWeek> = snapshots.mapNotNull { (id, snap) ->
+        val o = snap.optJSONObject("kidsweek")?.optJSONObject(profileId) ?: return@mapNotNull null
+        val (name, at) = uploaded[id] ?: ("Another device" to 0L)
+        KidsWeek(id, name, at, o)
+    }
+
+    class KidsWeek(val deviceId: String, val name: String, val at: Long, val entry: JSONObject)
+
+    /** Sync now and wait for it (Watch time wants the TVs' newest copies). */
+    suspend fun refreshNow() {
+        if (signedIn && available) syncOnce()
+    }
 
     /** Makes this device's profiles a copy of [d]'s (and tells the rest to follow). */
     fun copyProfilesFrom(d: Device) {
@@ -335,6 +351,7 @@ class CloudSyncFeature(
             seen += Device(id, d.optString("name"), theirHouse, d.optBoolean("phone"), at, names)
             val snap = snap0 ?: continue
             snapshots[id] = JSONObject(snap.toString())
+            uploaded[id] = d.optString("name") to at
             // Each house keeps its own favourites unless you've chosen to share them.
             if (!theirHouse.equals(house, true) && !shareFavourites) snap.optJSONObject("sections")?.remove(TvSync.FAVOURITES)
             // Offline channels only within the same house (another house may have a different provider).

@@ -178,7 +178,8 @@ jobs:
           VLC=3.0.21
           curl -fsSL --retry 3 -o vlc.zip "https://get.videolan.org/vlc/$VLC/win64/vlc-$VLC-win64.zip" \
             || curl -fsSL --retry 3 -o vlc.zip "https://download.videolan.org/pub/videolan/vlc/$VLC/win64/vlc-$VLC-win64.zip"
-          unzip -q vlc.zip -d vlc-unzipped
+          # unzip is no longer on GitHub's Windows machines (Dec 2026); 7-Zip is.
+          7z x -y -ovlc-unzipped vlc.zip > /dev/null
           mkdir -p desktop/resources/windows/vlc
           cp vlc-unzipped/vlc-$VLC/libvlc.dll vlc-unzipped/vlc-$VLC/libvlccore.dll desktop/resources/windows/vlc/
           cp -r vlc-unzipped/vlc-$VLC/plugins desktop/resources/windows/vlc/

@@ -178,7 +178,7 @@ object WatchStats {
             d?.optJSONObject("h")?.let { h -> for (k in h.keys()) { val hr = k.toIntOrNull() ?: continue; if (isLate(hr, lateFrom)) dayLate += h.optLong(k) } }
             late += dayLate
             days += label.format(cal.time) to total
-            details += Day(label.format(cal.time), dateText.format(cal.time), total, dayTitles.entries.sortedByDescending { it.value }.take(8).map { it.key to it.value }, dayLate)
+            details += Day(label.format(cal.time), dateText.format(cal.time), total, dayTitles.entries.filter { it.value >= 60 }.sortedByDescending { it.value }.take(8).map { it.key to it.value }, dayLate)
             cal.add(Calendar.DAY_OF_YEAR, 1)
         }
         val range = SimpleDateFormat("d MMM", Locale.UK).let { f -> f.format(firstDay) + " – " + f.format(Date(end)) }
@@ -193,13 +193,13 @@ object WatchStats {
         return Summary(
             totalSeconds = days.sumOf { it.second },
             days = days,
-            channels = channels.entries.sortedByDescending { it.value }.take(10).map { it.key to it.value },
-            genres = genres.entries.sortedByDescending { it.value }.take(8).map { it.key to it.value },
+            channels = channels.entries.filter { it.value >= 60 }.sortedByDescending { it.value }.take(10).map { it.key to it.value },
+            genres = genres.entries.filter { it.value >= 60 }.sortedByDescending { it.value }.take(8).map { it.key to it.value },
             previousWeekSeconds = previous,
-            titles = titles.entries.sortedByDescending { it.value }.take(15).map { it.key to it.value },
+            titles = titles.entries.filter { it.value >= 60 }.sortedByDescending { it.value }.take(15).map { it.key to it.value },
             dayDetails = details,
-            youtubers = youtubers.entries.sortedByDescending { it.value }.take(10).map { it.key to it.value },
-            devices = devices.entries.sortedByDescending { it.value }.map { it.key to it.value },
+            youtubers = youtubers.entries.filter { it.value >= 60 }.sortedByDescending { it.value }.take(10).map { it.key to it.value },
+            devices = devices.entries.filter { it.value >= 60 }.sortedByDescending { it.value }.map { it.key to it.value },
             lateSeconds = late,
             lateFrom = lateFrom,
             pictures = pictures,
