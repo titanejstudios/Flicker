@@ -1211,6 +1211,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var streamBusySeries by mutableStateOf(false); internal set
     internal var streamRowsLoading = emptySet<String>()
     /** Plex films [0] and shows [1] by title, for marking picks ▶ YOURS (with when they were read). */
+    internal val plexIndexLock = kotlinx.coroutines.sync.Mutex()
     internal val plexIndexCache = arrayOfNulls<Pair<Long, Map<String, List<com.titanejstudios.tuner.integrations.Plex.Entry>>>>(2)
     /** Open the Sports page straight on All fixtures (from a Premier League channel with no guide). */
     var sportsStartOnFixtures = false
