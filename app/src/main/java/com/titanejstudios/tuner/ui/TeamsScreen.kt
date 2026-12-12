@@ -1,5 +1,6 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.checkFixtureAgain
 import com.titanejstudios.tuner.playRecording
 import com.titanejstudios.tuner.recordProgramme
 import com.titanejstudios.tuner.recordingFor
@@ -263,12 +264,12 @@ fun FixtureChannelsDialog(vm: TunerViewModel, f: com.titanejstudios.tuner.TeamFi
                 ).joinToString("  ·  "),
             ) {
                 if (later) {
-                    vm.fixtureChoice = null
+                    vm.dismissFixtureChoice()
                     vm.toggleReminder(c, p)
-                } else vm.watchFixtureOn(c)
+                } else vm.watchFixtureOn(c, f)
             }
-        },
-        onDismiss = { vm.fixtureChoice = null },
+        } + MenuItem("🔄 Check again", "Search the TV guide again") { vm.checkFixtureAgain(f) },
+        onDismiss = { vm.dismissFixtureChoice() },
     )
 }
 
