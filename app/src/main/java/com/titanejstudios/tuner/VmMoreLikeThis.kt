@@ -180,3 +180,9 @@ private suspend fun TunerViewModel.plexIndex(shows: Boolean): Map<String, List<c
     if (list.isNotEmpty()) plexIndexCache[k] = System.currentTimeMillis() to m
     return m
 }
+
+/** A title's trailer on YouTube (from TMDB; looked-up titles are remembered), or null. */
+internal suspend fun TunerViewModel.trailerKeyFor(title: String, isSeries: Boolean): String? {
+    val key = tmdbKey ?: return null
+    return withContext(Dispatchers.IO) { runCatching { Tmdb.lookup(key, title, isSeries)?.trailerKey }.getOrNull() }
+}

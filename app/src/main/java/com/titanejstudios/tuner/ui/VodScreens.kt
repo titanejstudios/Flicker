@@ -3,6 +3,7 @@ package com.titanejstudios.tuner.ui
 import com.titanejstudios.tuner.clearMood
 import com.titanejstudios.tuner.chooseLikePickFromBrowse
 import com.titanejstudios.tuner.addWatchFor
+import com.titanejstudios.tuner.trailerKeyFor
 import com.titanejstudios.tuner.loadStreamingRows
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -1012,6 +1013,8 @@ internal fun StreamHero(vm: TunerViewModel, picks: List<HeroPick>, compact: Bool
         picks, compact, playFocus,
         onPrimary = { p -> if (p.yours) vm.chooseLikePickFromBrowse(p) else vm.addWatchFor(p.part.title) },
         onInfo = { p -> vm.openFilmInfo(p.part.title, p.series) },
+        // Its trailer, silently behind it (the "Trailers play silently" setting; never in Lite mode).
+        trailerFor = if (vm.trailerAutoplay) ({ p -> vm.trailerKeyFor(p.part.title, p.series) }) else null,
     )
 }
 
@@ -1023,23 +1026,50 @@ internal fun StreamHeroCard(
     playFocus: FocusRequester? = null,
     onPrimary: (com.titanejstudios.tuner.LikePick) -> Unit,
     onInfo: (com.titanejstudios.tuner.LikePick) -> Unit,
+    /** Looks up a title's trailer (YouTube id), or null for no trailers. */
+    trailerFor: (suspend (com.titanejstudios.tuner.LikePick) -> String?)? = null,
 ) {
     if (picks.isEmpty()) return
     var index by remember(picks) { mutableStateOf(0) }
     var focused by remember { mutableStateOf(false) }
+    // The trailer showing now (it starts a few seconds after each title appears).
+    var trailer by remember { mutableStateOf<String?>(null) }
+    // Next title every 10 seconds – 45 while a trailer plays – but never while you're on its buttons.
     LaunchedEffect(picks) {
+        var seconds = 0
         while (picks.size > 1) {
-            delay(10_000L)
-            if (!focused) index = (index + 1) % picks.size
+            delay(1_000L)
+            seconds++
+            if (!focused && seconds >= (if (trailer != null) 45 else 10)) {
+                index = (index + 1) % picks.size
+                seconds = 0
+            }
         }
     }
     val h = picks[index % picks.size]
     val p = h.pick
+    LaunchedEffect(h) {
+        trailer = null
+        if (trailerFor == null) return@LaunchedEffect
+        val key = runCatching { trailerFor(p) }.getOrNull() ?: return@LaunchedEffect
+        delay(3_000L)
+        trailer = key
+    }
     val yours = p.yours
     Box(
         Modifier.fillMaxWidth().height(if (compact) 210.dp else 300.dp).clip(RoundedCornerShape(16.dp)).background(TunerColors.Panel),
     ) {
         AsyncImage(model = p.part.backdrop, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        // The trailer over the picture: the whole card on a phone, the right-hand 16:9 on a TV (the words stay on the left).
+        trailer?.let { id ->
+            androidx.compose.runtime.key(id) {
+                MutedTrailer(
+                    id,
+                    if (compact) Modifier.fillMaxSize()
+                    else Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f),
+                )
+            }
+        }
         Box(
             Modifier.fillMaxSize().background(
                 androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xEE000000), Color(0x99000000), Color(0x00000000))),
