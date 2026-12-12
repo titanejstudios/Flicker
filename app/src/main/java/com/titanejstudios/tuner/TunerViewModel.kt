@@ -4378,7 +4378,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 // For the phone's "now playing" card: logo, how far through, and what's next.
                 o.put("logo", m.channel.logo ?: "").put("paused", playback.isPaused)
                 if (p != null) o.put("start", p.start).put("stop", p.stop)
-                if (next != null) o.put("next", "${hhmmOf(next.start)} ${next.title}")
+                if (next != null) o.put("next", "${hhmmOf(next.start)} ${next.title.replace(Regex("^\\s*next\\s*:\\s*", RegexOption.IGNORE_CASE), "")}")
                 // For the phone's "About this": what's on, and whether it's a film.
                 if (p != null) o.put("what", p.title).put("desc", p.desc ?: "")
                     .put("series", Genres.of(p.category, p.title, m.channel.group) != "Film")
@@ -4392,6 +4392,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             is PlayMode.RecordingPlay -> o.put("title", m.recording.title).put("detail", "Recording · ${m.recording.channelName}")
             null -> o.put("title", "Flicker").put("detail", "Nothing playing · ${screen.name}")
         }
+        // "Watch on here": what another device needs to carry on with it.
+        sendable()?.let { o.put("hand", it) }
         // Films, catch-up and recordings: how far through.
         if (mode != null && mode !is PlayMode.Live) {
             val d = playback.durationMs
@@ -7234,6 +7236,49 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
     }
 
+    // ---------------- "Watch on here": take over from another device ----------------
+
+    /** Starts here what [peer] is playing (from its reported [state]), then stops it there. */
+    fun watchHereFrom(peer: com.titanejstudios.tuner.features.LinkFeature.Peer, state: JSONObject) {
+        val hand = state.optJSONObject("hand")
+        if (hand == null) {
+            showNotice(if (state.optString("detail").startsWith("Recording")) "Recordings stay on the device that made them" else "Nothing to move here")
+            return
+        }
+        phonePlaying = null
+        if (!handleLinkPlay("", hand)) {
+            showNotice("That isn't available on this device – it's still playing on ${peer.name}")
+            return
+        }
+        link.send(peer, JSONObject().put("kind", "handstop")) { problem ->
+            showNotice(if (problem == null) "▶ Moved here from ${peer.name}" else "Playing here – couldn't stop it on ${peer.name}")
+        }
+    }
+
+    /** On a TV: a linked phone that's playing something (offered on Home as "Watch on here"). */
+    var phonePlaying by mutableStateOf<Pair<com.titanejstudios.tuner.features.LinkFeature.Peer, JSONObject>?>(null); private set
+
+    private var phoneSearchAt = 0L
+
+    /** TV Home: is one of the linked phones playing something we could take over? */
+    suspend fun checkPhonesPlaying() {
+        if (isPhone || store.linkKey == null) {
+            phonePlaying = null
+            return
+        }
+        // Look for phones now and then (not on every check: searching the network takes a few seconds).
+        if (link.peers.none { it.phone } && System.currentTimeMillis() - phoneSearchAt > 5 * 60_000L) {
+            phoneSearchAt = System.currentTimeMillis()
+            link.search()
+        }
+        var found: Pair<com.titanejstudios.tuner.features.LinkFeature.Peer, JSONObject>? = null
+        for (p in link.peers.filter { it.phone }) {
+            val s = runCatching { link.remoteState(p) }.getOrNull() ?: continue
+            if (s.optJSONObject("hand") != null) { found = p to s; break }
+        }
+        phonePlaying = found
+    }
+
     // ---------------- 👫 Watch together (linked devices in the same house) ----------------
 
     /** The linked device we're watching along with (pause and skips mirror both ways). */
@@ -7369,6 +7414,14 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     /** Another linked device sent something to play here. */
     private fun handleLinkPlay(from: String, j: JSONObject): Boolean {
+        if (j.optString("kind") == "handstop") {
+            // Another device took over what was playing here ("Watch on here").
+            if (mode is PlayMode.Vod) saveResume(syncHome = true)
+            stopPlayback()
+            if (screen == Screen.Player) back()
+            showNotice("▶ Carrying on on " + from.ifBlank { "the other device" })
+            return true
+        }
         if (j.optString("kind") == "together") {
             handleTogether(from.ifBlank { "the other device" }, j)
             return true
@@ -7896,8 +7949,25 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         teamFixturesJob = viewModelScope.launch {
             football.loadFixtures(force)
             matchFixtureChannels()
+            // Pressed Update: say what came of it.
+            if (force) showNotice(
+                when {
+                    teamFixtures.isNotEmpty() -> "⚽ ${teamFixtures.size} game" + (if (teamFixtures.size == 1) "" else "s") + " found for your teams"
+                    football.emptyAnswer -> "ESPN didn't send any fixtures – trying again in a minute"
+                    else -> "No games found for your teams this week"
+                },
+            )
+            // ESPN came back with nothing: try once more in a minute (it's usually a blip).
+            if (football.emptyAnswer && !teamFixturesRetried) {
+                teamFixturesRetried = true
+                kotlinx.coroutines.delay(60_000L)
+                football.loadFixtures(force = true)
+                matchFixtureChannels()
+            }
+            if (!football.emptyAnswer) teamFixturesRetried = false
         }
     }
+    private var teamFixturesRetried = false
 
     /**
      * Looks in the stored guide (about a week) around each kick-off for a channel showing it. With
@@ -7911,7 +7981,16 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         val favs = favouriteSet
         val teams = football.teams.toList()
         val espnTeams = football.espnTeams
-        val list = football.fixtures.filter { !it.finished && it.kickoff > t - 3 * 3_600_000L }.take(12)
+        // Your teams' games from ESPN, plus any in All fixtures (if it's been opened) that ESPN's team list missed.
+        val fromAll = allFixtures.entries.orEmpty().mapNotNull { e ->
+            val f = e.fixture
+            val team = espnTeams.entries.firstOrNull { (_, tm) ->
+                listOf(f.home, f.away, f.homeFull, f.awayFull).any { it.isNotBlank() && (it == tm.name || it == tm.shortName) }
+            }?.key ?: return@mapNotNull null
+            com.titanejstudios.tuner.integrations.Espn.Fixture(f.id, f.home, f.away, f.kickoff, f.competition, f.state, f.timeKnown, team, f.homeFull, f.awayFull)
+        }
+        val list = (football.fixtures + fromAll).distinctBy { it.id }
+            .filter { !it.finished && it.kickoff > t - 3 * 3_600_000L }.sortedBy { it.kickoff }.take(12)
         // Each team's sport, so a Newcastle rugby fan isn't shown Newcastle United.
         val sportOf = teams.associateWith { football.sportOf(it).guideType }
         var pastGames: List<Pair<Channel, Programme>> = emptyList()

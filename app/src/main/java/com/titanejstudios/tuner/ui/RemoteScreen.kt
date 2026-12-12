@@ -189,6 +189,10 @@ fun RemoteScreen(vm: TunerViewModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 10.dp)) {
             PillButton("Remote", { tab = "buttons" }, compact = true, selected = tab == "buttons")
             PillButton("Channels", { tab = "channels" }, compact = true, selected = tab == "channels")
+            // Take over what the TV is playing: it starts here and stops on the TV.
+            state?.takeIf { it.optJSONObject("hand") != null }?.let { st ->
+                PillButton("📱 Watch on here", { vm.watchHereFrom(t, st) }, compact = true)
+            }
         }
 
         when (tab) {
@@ -350,7 +354,7 @@ private fun NowPlayingCard(s: org.json.JSONObject?, at: Long, onInfo: () -> Unit
             }
             s?.optString("next")?.takeIf { it.isNotBlank() }?.let {
                 Spacer(Modifier.height(4.dp))
-                Text("Next: $it", color = TunerColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Next: " + it.replace(Regex("^(\\d{1,2}:\\d{2}\\s+)next\\s*:\\s*", RegexOption.IGNORE_CASE), "$1"), color = TunerColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (s?.optString("what")?.isNotBlank() == true) {
