@@ -276,13 +276,20 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         places.returnedTo(screenKey)
         when (left) {
             // Phones: leaving the player keeps it going in the mini player along the bottom.
-            Screen.Player -> when (mode) {
-                is PlayMode.Vod -> {
-                    saveResume(syncHome = true)
-                    if (!isPhone) stopPlayback()
+            Screen.Player -> {
+                when (mode) {
+                    is PlayMode.Vod -> {
+                        saveResume(syncHome = true)
+                        if (!isPhone) stopPlayback()
+                    }
+                    is PlayMode.CatchupPlay, is PlayMode.RecordingPlay -> if (!isPhone) stopPlayback()
+                    else -> Unit
                 }
-                is PlayMode.CatchupPlay, is PlayMode.RecordingPlay -> if (!isPhone) stopPlayback()
-                else -> Unit
+                // Watched a match from its channel list: back brings the list up again, to try another channel.
+                fixtureReturn?.let { (f, at) ->
+                    if (stack.last() != Screen.Player && System.currentTimeMillis() - at < 4 * 3_600_000L) fixtureChoice = f
+                    else fixtureReturn = null
+                }
             }
             Screen.MultiView -> {
                 // Leaving multi-view: carry on full screen with the channel you were listening to.
@@ -7857,9 +7864,19 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** "Ipswich v Aston Villa" while its channels are being looked for (a card says so). */
     var findingFixture by mutableStateOf<String?>(null)
 
-    fun watchFixtureOn(ch: Channel) {
+    /** The match whose channel list to bring back when you back out of the player (and when it was chosen). */
+    internal var fixtureReturn: Pair<TeamFixture, Long>? = null
+
+    fun watchFixtureOn(ch: Channel, from: TeamFixture? = fixtureChoice) {
+        fixtureReturn = from?.let { it to System.currentTimeMillis() }
         fixtureChoice = null
         play(ch, channelsFor(ALL))
+    }
+
+    /** Closed the match's channel list yourself: don't bring it back again. */
+    fun dismissFixtureChoice() {
+        fixtureChoice = null
+        fixtureReturn = null
     }
 
     /** The teams to pick from on My teams (from ESPN). */

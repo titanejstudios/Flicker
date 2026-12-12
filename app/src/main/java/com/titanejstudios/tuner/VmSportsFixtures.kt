@@ -119,3 +119,22 @@ fun TunerViewModel.chooseFixtureChannel(m: Espn.Fixture) {
         fixtureChoice = TeamFixture(m, all.first().first, all.first().second, true, all)
     }
 }
+
+/** "Check again" in a match's channel list: search the guide again and show the list afresh. */
+fun TunerViewModel.checkFixtureAgain(f: TeamFixture) {
+    if (findingFixture != null) return
+    val m = f.match
+    findingFixture = "${m.home} v ${m.away}"
+    viewModelScope.launch {
+        val all = withContext(Dispatchers.IO) {
+            runCatching { channelsShowing(m) }.onFailure { AppLog.warn("Check again: couldn't search the guide", it) }.getOrDefault(emptyList())
+        }
+        findingFixture = null
+        if (all.isEmpty()) {
+            showNotice("${m.home} v ${m.away} still isn't on any of your channels")
+            if (f.channels.isNotEmpty()) fixtureChoice = f
+            return@launch
+        }
+        fixtureChoice = TeamFixture(m, all.first().first, all.first().second, true, all)
+    }
+}
