@@ -30,6 +30,7 @@ class CleanNameTest {
         org.junit.Assert.assertEquals("HK", c.countryOf("Now Sports 1", "NOW HK"))
         org.junit.Assert.assertEquals("NL", c.countryOf("NL: Nat Geo Wild", "Netherlands Locals"))
         org.junit.Assert.assertEquals(null, c.countryOf("Arsenal", "⚽️ | EPL Teams"))
+        org.junit.Assert.assertEquals("SG", c.countryOf("Hub Premier 1 FHD", "EPL Star Hub (BU)"))
     }
 
     @Test
