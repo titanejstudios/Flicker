@@ -89,7 +89,56 @@ object Tmdb {
     }
 
     /** One film in a series, in release order. */
-    class Part(val title: String, val year: String?, val poster: String?)
+    class Part(
+        val title: String,
+        val year: String?,
+        val poster: String?,
+        /** Wide picture, description and score (filled for the "Popular on…" rows). */
+        val backdrop: String? = null,
+        val overview: String? = null,
+        val rating: Double? = null,
+    )
+
+    /** A streaming service, by its TMDB watch-provider id. */
+    class Service(val key: String, val name: String, val providerId: Int)
+
+    /** The services with a "Popular on…" row (UK ids). */
+    val SERVICES = listOf(
+        Service("netflix", "Netflix", 8),
+        Service("apple", "Apple TV+", 350),
+        Service("disney", "Disney+", 337),
+        Service("prime", "Prime Video", 9),
+        Service("now", "NOW", 39),
+        Service("iplayer", "BBC iPlayer", 38),
+        Service("itvx", "ITVX", 41),
+        Service("c4", "Channel 4", 103),
+    )
+
+    private val popularOn = HashMap<String, Pair<Long, List<Part>>>()
+
+    /** What's popular on [service] in the UK right now (films or series), most popular first. Kept for 6 hours. */
+    fun popularOn(apiKey: String, service: Service, isSeries: Boolean): List<Part> {
+        val k = service.key + (if (isSeries) ":tv" else ":film")
+        synchronized(popularOn) { popularOn[k]?.let { (at, l) -> if (System.currentTimeMillis() - at < 6 * 3_600_000L) return l } }
+        val kind = if (isSeries) "tv" else "movie"
+        val a = get(
+            apiKey,
+            "$API/discover/$kind?language=en-GB&watch_region=GB&with_watch_providers=${service.providerId}" +
+                "&with_watch_monetization_types=flatrate&sort_by=popularity.desc&vote_count.gte=10",
+        ).optJSONArray("results") ?: return emptyList()
+        val parts = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.mapNotNull { o ->
+            val title = o.optString(if (isSeries) "name" else "title").ifBlank { return@mapNotNull null }
+            Part(
+                title, o.optString(if (isSeries) "first_air_date" else "release_date").take(4).ifBlank { null },
+                o.optString("poster_path").takeIf { it.startsWith("/") }?.let { IMAGES + "w342" + it },
+                o.optString("backdrop_path").takeIf { it.startsWith("/") }?.let { IMAGES + "w1280" + it },
+                o.optString("overview").ifBlank { null },
+                o.optDouble("vote_average").takeIf { !it.isNaN() && it > 0 },
+            )
+        }.take(20)
+        synchronized(popularOn) { popularOn[k] = System.currentTimeMillis() to parts }
+        return parts
+    }
 
     private val collections = HashMap<Long, List<Part>>()
 

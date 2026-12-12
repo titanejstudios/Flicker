@@ -5,7 +5,9 @@ import com.titanejstudios.tuner.data.Programme
 import com.titanejstudios.tuner.data.SeriesItem
 import com.titanejstudios.tuner.data.VodItem
 import com.titanejstudios.tuner.integrations.Tmdb
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // "More like this" on a film's or series' info card: TMDB's suggestions, and where you can watch each.
@@ -19,6 +21,11 @@ class LikePick(val part: Tmdb.Part, val series: Boolean, val film: VodItem?, val
 internal suspend fun TunerViewModel.moreLikeThis(info: Tmdb.Info, isSeries: Boolean): List<LikePick> {
     val key = tmdbKey ?: return emptyList()
     val parts = withContext(Dispatchers.IO) { runCatching { Tmdb.recommendations(key, info.id, isSeries) }.getOrDefault(emptyList()) }
+    return matchParts(parts, isSeries).sortedByDescending { if (it.film != null || it.show != null) 2 else if (it.onTv != null) 1 else 0 }
+}
+
+/** Each of [parts] with where you can watch it: your films or series, or on TV in the next week. */
+internal suspend fun TunerViewModel.matchParts(parts: List<Tmdb.Part>, isSeries: Boolean): List<LikePick> {
     if (parts.isEmpty()) return emptyList()
     if (hasVod) {
         if (!isSeries && movies == null) loadMovies()
@@ -52,7 +59,7 @@ internal suspend fun TunerViewModel.moreLikeThis(info: Tmdb.Info, isSeries: Bool
                 show = if (isSeries) showIndex[n]?.firstOrNull() else null,
                 onTv = tv[n],
             )
-        }.sortedByDescending { if (it.film != null || it.show != null) 2 else if (it.onTv != null) 1 else 0 }
+        }
     }
 }
 
@@ -68,6 +75,35 @@ fun TunerViewModel.chooseLikePick(p: LikePick) {
             openSeriesDetail(p.show)
         }
         p.onTv != null -> likeTvMenu = p
+        else -> openFilmInfo(p.part.title, p.series)
+    }
+}
+
+
+/** Loads the "Popular on Netflix / Apple TV+ / …" rows for films or series (TMDB, UK). */
+fun TunerViewModel.loadStreamingRows(isSeries: Boolean) {
+    val key = tmdbKey ?: return
+    if (activeProfile.kids) return
+    val tag = if (isSeries) "tv" else "film"
+    if ((if (isSeries) streamRowsSeries else streamRowsFilms).isNotEmpty()) return
+    if (streamRowsLoading.contains(tag)) return
+    streamRowsLoading = streamRowsLoading + tag
+    viewModelScope.launch {
+        val out = LinkedHashMap<Tmdb.Service, List<LikePick>>()
+        for (svc in Tmdb.SERVICES) {
+            val parts = withContext(Dispatchers.IO) { runCatching { Tmdb.popularOn(key, svc, isSeries) }.getOrDefault(emptyList()) }
+            if (parts.isNotEmpty()) out[svc] = matchParts(parts, isSeries)
+        }
+        if (isSeries) streamRowsSeries = out else streamRowsFilms = out
+        streamRowsLoading = streamRowsLoading - tag
+    }
+}
+
+/** Picked from a "Popular on…" row or the feature: play your copy, open the series, or show its info (🔎 Watch for). */
+fun TunerViewModel.chooseLikePickFromBrowse(p: LikePick) {
+    when {
+        p.film != null -> playMovie(p.film, fromStart = false)
+        p.show != null -> openSeriesDetail(p.show)
         else -> openFilmInfo(p.part.title, p.series)
     }
 }

@@ -1203,6 +1203,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     // Watch stats (seconds not yet saved, flushed every minute)
     var statsSummary by mutableStateOf<WatchStats.Summary?>(null); internal set
+    /** "Popular on Netflix / Apple TV+ / …" for Films and for Series (each title with where you have it). */
+    var streamRowsFilms by mutableStateOf<Map<com.titanejstudios.tuner.integrations.Tmdb.Service, List<LikePick>>>(emptyMap()); internal set
+    var streamRowsSeries by mutableStateOf<Map<com.titanejstudios.tuner.integrations.Tmdb.Service, List<LikePick>>>(emptyMap()); internal set
+    internal var streamRowsLoading = emptySet<String>()
     /** Open the Sports page straight on All fixtures (from a Premier League channel with no guide). */
     var sportsStartOnFixtures = false
     /** Where a kids' profile's watch time came from, when it's more than this device ("Living Room TV, as of 9:40pm"). */

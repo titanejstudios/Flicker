@@ -1,6 +1,9 @@
 package com.titanejstudios.tuner.ui
 
 import com.titanejstudios.tuner.clearMood
+import com.titanejstudios.tuner.chooseLikePickFromBrowse
+import com.titanejstudios.tuner.addWatchFor
+import com.titanejstudios.tuner.loadStreamingRows
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -176,6 +179,19 @@ private fun <T> CatalogueScreen(
         PhoneCatalogue(phone, title, items, status, categoryOf, nameOf, continueEntries, onReload, onSwitch, tile, onResume, myList, updating, onPlex, onEverything, onServer, serverLabel)
         return
     }
+    // TVs open on the Netflix-style rows; "☰ Categories" shows the list-and-grid (Back returns).
+    var browse by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+    if (!compact && phone != null && browse && items != null && status == null && items.isNotEmpty()) {
+        val hideAdult = phone.vm.hideAdult || phone.vm.activeProfile.kids
+        val all = remember(items, hideAdult) { items.filter { !hideAdult || !isAdultTitle(nameOf(it), categoryOf(it)) } }
+        TvBrowse(
+            phone, title, all, categoryOf, nameOf, continueEntries, tile, onResume, myList, updating,
+            onCategories = { browse = false }, switchLabel = switchLabel, onSwitch = onSwitch, onSurprise = onSurprise,
+            onPlex = onPlex, onServer = onServer, serverLabel = serverLabel, onEverything = onEverything,
+        )
+        return
+    }
+    androidx.activity.compose.BackHandler(enabled = !compact && phone != null && !browse) { browse = true }
     var focusedItem by remember { mutableStateOf<T?>(null) }
     // Saved with the screen, so Back from a film lands on the same category.
     var category by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (continueEntries.isNotEmpty()) CONTINUE else ALL_ITEMS) }
@@ -334,6 +350,7 @@ private fun <T> CatalogueScreen(
 @Composable
 fun MoviesScreen(vm: TunerViewModel) {
     LaunchedEffect(Unit) { vm.loadMovies() }
+    LaunchedEffect(vm.movies != null) { if (vm.movies != null) vm.loadStreamingRows(isSeries = false) }
     var resumeAsk by remember { mutableStateOf<com.titanejstudios.tuner.data.VodItem?>(null) }
     var menuFor by remember { mutableStateOf<com.titanejstudios.tuner.data.VodItem?>(null) }
     val continueEntries = remember(vm.resume, vm.started, vm.activeProfile.id) {
@@ -409,6 +426,7 @@ fun MoviesScreen(vm: TunerViewModel) {
 @Composable
 fun SeriesScreen(vm: TunerViewModel) {
     LaunchedEffect(Unit) { vm.loadSeries() }
+    LaunchedEffect(vm.series != null) { if (vm.series != null) vm.loadStreamingRows(isSeries = true) }
     var menuFor by remember { mutableStateOf<com.titanejstudios.tuner.data.SeriesItem?>(null) }
     val continueEntries = remember(vm.resume, vm.started, vm.activeProfile.id) {
         vm.myResume.values.filter { it.seriesId != null }.sortedByDescending { it.updatedAt }
@@ -786,7 +804,10 @@ private fun <T> PhoneCatalogue(
                 val known = vm.vodRatings.size
                 val top = remember(all, known) { byKey(all.filter { info.ratingValue(it) >= 7.0 }) { info.ratingValue(it) }.take(30) }
                 val byCategory = remember(all) { all.groupBy(categoryOf) }
+                val rowsMap = if (info.isSeries) vm.streamRowsSeries else vm.streamRowsFilms
+                val hero = remember(rowsMap) { heroPicks(rowsMap) }
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
+                    if (hero.isNotEmpty()) item(key = "hero") { StreamHero(vm, hero, compact = true) }
                     if (continueEntries.isNotEmpty()) {
                         item(key = "h-cont") { RowTitle("Carry on watching", null) }
                         item(key = "r-cont") {
@@ -816,6 +837,7 @@ private fun <T> PhoneCatalogue(
                     }
                     row("★ My list", myList, null)
                     row("Recently added", recent) { sort = "new"; category = ALL_ITEMS }
+                    streamRows(vm, rowsMap, 112.dp, 18.sp)
                     row("Top rated", top) { sort = "rating"; category = ALL_ITEMS }
                     for (c in categories.take(20)) {
                         row(c, byCategory[c].orEmpty().sortedByDescending { addedOrder(info.idOf(it)) }.take(20)) { category = c }
@@ -964,5 +986,219 @@ fun CollectionsScreen(vm: TunerViewModel) {
             ),
             onDismiss = { menuFor = null },
         )
+    }
+}
+
+
+// ---------------- Films & TV, Netflix-style: a feature at the top, then rows ----------------
+
+/** A title for the feature at the top: "Popular on Netflix", the pick, and whether it's yours. */
+internal class HeroPick(val service: String, val pick: com.titanejstudios.tuner.LikePick)
+
+/** The feature candidates: popular titles you have first (then any with a picture), one per title. */
+internal fun heroPicks(rows: Map<com.titanejstudios.tuner.integrations.Tmdb.Service, List<com.titanejstudios.tuner.LikePick>>): List<HeroPick> {
+    val all = rows.flatMap { (svc, l) -> l.map { HeroPick(svc.name, it) } }.filter { it.pick.part.backdrop != null }
+    val yours = all.filter { it.pick.film != null || it.pick.show != null }
+    return (yours.ifEmpty { all.take(6) }).distinctBy { it.pick.part.title.lowercase() }.take(8)
+}
+
+/** The big picture at the top: backdrop, title, a few words, ▶ Play (or Open) and More info. Changes every 10 seconds. */
+@Composable
+internal fun StreamHero(vm: TunerViewModel, picks: List<HeroPick>, compact: Boolean, playFocus: FocusRequester? = null) {
+    StreamHeroCard(
+        picks, compact, playFocus,
+        onPrimary = { p -> if (p.film != null || p.show != null) vm.chooseLikePickFromBrowse(p) else vm.addWatchFor(p.part.title) },
+        onInfo = { p -> vm.openFilmInfo(p.part.title, p.series) },
+    )
+}
+
+/** The feature itself (no view model, so it can be drawn in the layout tests). */
+@Composable
+internal fun StreamHeroCard(
+    picks: List<HeroPick>,
+    compact: Boolean,
+    playFocus: FocusRequester? = null,
+    onPrimary: (com.titanejstudios.tuner.LikePick) -> Unit,
+    onInfo: (com.titanejstudios.tuner.LikePick) -> Unit,
+) {
+    if (picks.isEmpty()) return
+    var index by remember(picks) { mutableStateOf(0) }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(picks) {
+        while (picks.size > 1) {
+            delay(10_000L)
+            if (!focused) index = (index + 1) % picks.size
+        }
+    }
+    val h = picks[index % picks.size]
+    val p = h.pick
+    val yours = p.film != null || p.show != null
+    Box(
+        Modifier.fillMaxWidth().height(if (compact) 210.dp else 300.dp).clip(RoundedCornerShape(16.dp)).background(TunerColors.Panel),
+    ) {
+        AsyncImage(model = p.part.backdrop, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Box(
+            Modifier.fillMaxSize().background(
+                androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xEE000000), Color(0x99000000), Color(0x00000000))),
+            ),
+        )
+        Column(
+            Modifier.fillMaxHeight().fillMaxWidth(if (compact) 0.85f else 0.55f).padding(if (compact) 14.dp else 28.dp),
+            verticalArrangement = Arrangement.Bottom,
+        ) {
+            Text("Popular on ${h.service}" + if (yours) "  ·  ▶ YOURS" else "", color = TunerColors.Accent, fontSize = if (compact) 12.sp else 15.sp, fontWeight = FontWeight.Bold)
+            Text(p.part.title, color = Color.White, fontSize = if (compact) 22.sp else 34.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull(p.part.year, p.part.rating?.let { "★ " + String.format(java.util.Locale.UK, "%.1f", it) }).joinToString("  ·  "),
+                color = Color(0xFFD5DCF2), fontSize = if (compact) 12.sp else 15.sp,
+            )
+            p.part.overview?.let {
+                Text(it, color = Color(0xFFD5DCF2), fontSize = if (compact) 12.sp else 15.sp, maxLines = if (compact) 2 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.onFocusChanged { focused = it.hasFocus },
+            ) {
+                PillButton(
+                    if (yours) (if (p.show != null) "▶ Open" else "▶ Play") else "🔎 Watch for",
+                    { onPrimary(p) },
+                    if (playFocus != null) Modifier.focusRequester(playFocus) else Modifier,
+                    compact = true, selected = true,
+                )
+                PillButton("ℹ More info", { onInfo(p) }, compact = true)
+            }
+        }
+    }
+}
+
+/** "Popular on Netflix", "Popular on Apple TV+"…: one row each, your copies marked ▶ YOURS. */
+internal fun androidx.compose.foundation.lazy.LazyListScope.streamRows(
+    vm: TunerViewModel,
+    rows: Map<com.titanejstudios.tuner.integrations.Tmdb.Service, List<com.titanejstudios.tuner.LikePick>>,
+    tileWidth: androidx.compose.ui.unit.Dp,
+    titleSize: androidx.compose.ui.unit.TextUnit,
+) {
+    for ((svc, picks) in rows) {
+        if (picks.isEmpty()) continue
+        item(key = "sh-" + svc.key) {
+            Text("Popular on ${svc.name}", color = Color.White, fontSize = titleSize, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+        }
+        item(key = "sr-" + svc.key) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(picks.size) { i -> LikeTile(picks[i], tileWidth) { vm.chooseLikePickFromBrowse(picks[i]) } }
+            }
+        }
+    }
+}
+
+/**
+ * TVs: Films or Series like Netflix – the feature at the top, then rows: Carry on watching, My list,
+ * Recently added, Popular on Netflix / Apple TV+ / …, Top rated and your provider's categories.
+ * "☰ Categories" opens the old list-and-grid view.
+ */
+@Composable
+private fun <T> TvBrowse(
+    info: PhoneCatalogueInfo<T>,
+    title: String,
+    all: List<T>,
+    categoryOf: (T) -> String,
+    nameOf: (T) -> String,
+    continueEntries: List<ResumeEntry>,
+    tile: @Composable (T, Modifier) -> Unit,
+    onResume: (ResumeEntry) -> Unit,
+    myList: List<T>,
+    updating: Boolean,
+    onCategories: () -> Unit,
+    switchLabel: String,
+    onSwitch: () -> Unit,
+    onSurprise: (() -> Unit)?,
+    onPlex: (() -> Unit)?,
+    onServer: (() -> Unit)?,
+    serverLabel: String,
+    onEverything: (() -> Unit)?,
+) {
+    val vm = info.vm
+    val rowsMap = if (info.isSeries) vm.streamRowsSeries else vm.streamRowsFilms
+    val hero = remember(rowsMap) { heroPicks(rowsMap) }
+    val recent = remember(all) { all.sortedByDescending { addedOrder(info.idOf(it)) }.take(30) }
+    LaunchedEffect(all) {
+        val candidates = runCatching { byKey(all) { ratingOf(info.providerRating(it)) }.take(120) }.getOrDefault(emptyList()) + recent
+        vm.requestRatings(candidates.map(nameOf), info.isSeries)
+    }
+    val known = vm.vodRatings.size
+    val top = remember(all, known) { byKey(all.filter { info.ratingValue(it) >= 7.0 }) { info.ratingValue(it) }.take(30) }
+    val byCategory = remember(all) { all.groupBy(categoryOf) }
+    val categories = remember(all) { all.map(categoryOf).distinct() }
+    val first = remember { FocusRequester() }
+    val heroFocus = remember { FocusRequester() }
+    LaunchedEffect(hero.isNotEmpty()) {
+        delay(80)
+        runCatching { if (hero.isNotEmpty()) heroFocus.requestFocus() else first.requestFocus() }
+    }
+    Column(
+        Modifier.fillMaxSize().background(TunerColors.BackgroundBottom).padding(horizontal = 40.dp, vertical = 20.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
+            Spacer(Modifier.width(16.dp))
+            if (updating) Text("Updating the list…", fontSize = 14.sp, color = TunerColors.TextSecondary)
+            Spacer(Modifier.weight(1f))
+            PillButton("☰ Categories", onCategories, Modifier.focusRequester(first), compact = true)
+            Spacer(Modifier.width(8.dp))
+            if (onSurprise != null) {
+                PillButton("🎲 Surprise me", onSurprise, compact = true)
+                Spacer(Modifier.width(8.dp))
+            }
+            if (onPlex != null) {
+                PillButton("Plex ›", onPlex, compact = true)
+                Spacer(Modifier.width(8.dp))
+            }
+            if (onServer != null) {
+                PillButton("$serverLabel ›", onServer, compact = true)
+                Spacer(Modifier.width(8.dp))
+            }
+            if (onEverything != null) {
+                PillButton("Plex + provider ›", onEverything, compact = true)
+                Spacer(Modifier.width(8.dp))
+            }
+            PillButton(switchLabel, onSwitch, compact = true)
+        }
+        Spacer(Modifier.height(12.dp))
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
+            if (hero.isNotEmpty()) item(key = "hero") { StreamHero(vm, hero, compact = false, playFocus = heroFocus) }
+            if (continueEntries.isNotEmpty()) {
+                item(key = "h-cont") { Text("Carry on watching", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+                item(key = "r-cont") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(continueEntries.size) { ci ->
+                            val e = continueEntries[ci]
+                            PosterCard(
+                                title = e.title, image = e.poster,
+                                caption = e.subtitle ?: "${clock(e.positionMs)} of ${clock(e.durationMs)}",
+                                progress = if (e.durationMs > 0) e.positionMs.toFloat() / e.durationMs else null,
+                                onClick = { onResume(e) }, modifier = Modifier.width(140.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            var rowNo = 0
+            fun row(name: String, list: List<T>) {
+                if (list.isEmpty()) return
+                val n = rowNo++
+                item(key = "h$n") { Text(name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+                item(key = "r$n") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(list.size) { i -> tile(list[i], Modifier.width(140.dp)) }
+                    }
+                }
+            }
+            row("★ My list", myList)
+            row("Recently added", recent)
+            streamRows(vm, rowsMap, 140.dp, 20.sp)
+            row("Top rated", top)
+            for (c in categories.take(20)) row(c, byCategory[c].orEmpty().sortedByDescending { addedOrder(info.idOf(it)) }.take(20))
+        }
     }
 }
