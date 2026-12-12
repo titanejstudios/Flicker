@@ -837,7 +837,7 @@ private fun <T> PhoneCatalogue(
                     }
                     row("★ My list", myList, null)
                     row("Recently added", recent) { sort = "new"; category = ALL_ITEMS }
-                    streamRows(vm, rowsMap, 112.dp, 18.sp)
+                    streamRows(vm, rowsMap, if (info.isSeries) vm.streamBusySeries else vm.streamBusyFilms, 112.dp, 18.sp)
                     row("Top rated", top) { sort = "rating"; category = ALL_ITEMS }
                     for (c in categories.take(20)) {
                         row(c, byCategory[c].orEmpty().sortedByDescending { addedOrder(info.idOf(it)) }.take(20)) { category = c }
@@ -996,8 +996,9 @@ fun CollectionsScreen(vm: TunerViewModel) {
 internal class HeroPick(val service: String, val pick: com.titanejstudios.tuner.LikePick)
 
 /** The feature candidates: popular titles you have first (then any with a picture), one per title. */
-internal fun heroPicks(rows: Map<com.titanejstudios.tuner.integrations.Tmdb.Service, List<com.titanejstudios.tuner.LikePick>>): List<HeroPick> {
-    val all = rows.flatMap { (svc, l) -> l.map { HeroPick(svc.name, it) } }.filter { it.pick.part.backdrop != null }
+internal fun heroPicks(rows: Map<com.titanejstudios.tuner.integrations.Tmdb.Service, com.titanejstudios.tuner.StreamRow>): List<HeroPick> {
+    val all = com.titanejstudios.tuner.integrations.Tmdb.SERVICES.mapNotNull { svc -> rows[svc]?.let { svc to it } }
+        .flatMap { (svc, r) -> (r.top + r.rest).map { HeroPick(svc.name, it) } }.filter { it.pick.part.backdrop != null }
     val yours = all.filter { it.pick.film != null || it.pick.show != null }
     return (yours.ifEmpty { all.take(6) }).distinctBy { it.pick.part.title.lowercase() }.take(8)
 }
@@ -1072,23 +1073,57 @@ internal fun StreamHeroCard(
     }
 }
 
-/** "Popular on Netflix", "Popular on Apple TV+"…: one row each, your copies marked ▶ YOURS. */
+/** Each service's Top 10 (big numbers, like Netflix) then the rest of what's popular on it; your copies marked ▶ YOURS. */
 internal fun androidx.compose.foundation.lazy.LazyListScope.streamRows(
     vm: TunerViewModel,
-    rows: Map<com.titanejstudios.tuner.integrations.Tmdb.Service, List<com.titanejstudios.tuner.LikePick>>,
+    rows: Map<com.titanejstudios.tuner.integrations.Tmdb.Service, com.titanejstudios.tuner.StreamRow>,
+    busy: Boolean,
     tileWidth: androidx.compose.ui.unit.Dp,
     titleSize: androidx.compose.ui.unit.TextUnit,
 ) {
-    for ((svc, picks) in rows) {
-        if (picks.isEmpty()) continue
-        item(key = "sh-" + svc.key) {
-            Text("Popular on ${svc.name}", color = Color.White, fontSize = titleSize, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
-        }
-        item(key = "sr-" + svc.key) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(picks.size) { i -> LikeTile(picks[i], tileWidth) { vm.chooseLikePickFromBrowse(picks[i]) } }
+    if (rows.isEmpty() && busy) {
+        item(key = "s-loading") { Text("Loading what's popular…", color = TunerColors.TextSecondary, fontSize = 15.sp, modifier = Modifier.padding(vertical = 10.dp)) }
+        return
+    }
+    for (svc in com.titanejstudios.tuner.integrations.Tmdb.SERVICES) {
+        val r = rows[svc] ?: continue
+        if (r.top.isNotEmpty()) {
+            item(key = "th-" + svc.key) {
+                Text(r.topLabel, color = Color.White, fontSize = titleSize, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+            }
+            item(key = "tr-" + svc.key) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(r.top.size) { i -> RankedTile(i + 1, r.top[i], tileWidth) { vm.chooseLikePickFromBrowse(r.top[i]) } }
+                }
             }
         }
+        if (r.rest.isNotEmpty()) {
+            item(key = "sh-" + svc.key) {
+                Text("Popular on ${svc.name}", color = Color.White, fontSize = titleSize, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+            }
+            item(key = "sr-" + svc.key) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(r.rest.size) { i -> LikeTile(r.rest[i], tileWidth) { vm.chooseLikePickFromBrowse(r.rest[i]) } }
+                }
+            }
+        }
+    }
+}
+
+/** A Top 10 tile: the big number behind, the poster in front (like Netflix's Top 10 rows). */
+@Composable
+internal fun RankedTile(rank: Int, pick: com.titanejstudios.tuner.LikePick, width: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+    Box(Modifier.width(width * 1.5f)) {
+        Text(
+            rank.toString(),
+            color = Color(0x55FFFFFF),
+            fontSize = (width.value * if (rank >= 10) 0.62f else 0.9f).sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 24.dp),
+        )
+        Box(Modifier.align(Alignment.TopEnd)) { LikeTile(pick, width, onClick) }
     }
 }
 
@@ -1196,7 +1231,7 @@ private fun <T> TvBrowse(
             }
             row("★ My list", myList)
             row("Recently added", recent)
-            streamRows(vm, rowsMap, 140.dp, 20.sp)
+            streamRows(vm, rowsMap, if (info.isSeries) vm.streamBusySeries else vm.streamBusyFilms, 140.dp, 20.sp)
             row("Top rated", top)
             for (c in categories.take(20)) row(c, byCategory[c].orEmpty().sortedByDescending { addedOrder(info.idOf(it)) }.take(20))
         }

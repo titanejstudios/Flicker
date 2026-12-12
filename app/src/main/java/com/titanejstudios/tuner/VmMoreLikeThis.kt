@@ -7,6 +7,9 @@ import com.titanejstudios.tuner.data.VodItem
 import com.titanejstudios.tuner.integrations.Tmdb
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -80,7 +83,27 @@ fun TunerViewModel.chooseLikePick(p: LikePick) {
 }
 
 
-/** Loads the "Popular on Netflix / Apple TV+ / …" rows for films or series (TMDB, UK). */
+/** One service's rows: its Top 10 (numbered) and the rest of what's popular on it. */
+class StreamRow(val topLabel: String, val top: List<LikePick>, val rest: List<LikePick>)
+
+/** Netflix's official UK Top 10 as TMDB titles (posters, pictures), or null if Netflix's chart can't be had. */
+private suspend fun TunerViewModel.netflixTop10Parts(key: String, isSeries: Boolean): List<Tmdb.Part>? = withContext(Dispatchers.IO) {
+    val chart = runCatching { com.titanejstudios.tuner.integrations.NetflixTop10.uk(getApplication<android.app.Application>().cacheDir) }.getOrNull()
+        ?: return@withContext null
+    val entries = if (isSeries) chart.tv else chart.films
+    if (entries.isEmpty()) return@withContext null
+    entries.map { e ->
+        async {
+            val i = runCatching { Tmdb.lookup(key, e.title, isSeries) }.getOrNull()
+            Tmdb.Part(i?.title ?: e.title, i?.year, i?.poster, i?.backdrop, i?.overview, i?.rating)
+        }
+    }.awaitAll()
+}
+
+/**
+ * Loads the Top 10 and "Popular on…" rows for films or series: every service at once, each row shown
+ * as soon as it's ready. Then the other kind is fetched quietly, so switching Films ⇄ Series is quick.
+ */
 fun TunerViewModel.loadStreamingRows(isSeries: Boolean) {
     val key = tmdbKey ?: return
     if (activeProfile.kids) return
@@ -88,14 +111,28 @@ fun TunerViewModel.loadStreamingRows(isSeries: Boolean) {
     if ((if (isSeries) streamRowsSeries else streamRowsFilms).isNotEmpty()) return
     if (streamRowsLoading.contains(tag)) return
     streamRowsLoading = streamRowsLoading + tag
+    if (isSeries) streamBusySeries = true else streamBusyFilms = true
     viewModelScope.launch {
-        val out = LinkedHashMap<Tmdb.Service, List<LikePick>>()
-        for (svc in Tmdb.SERVICES) {
-            val parts = withContext(Dispatchers.IO) { runCatching { Tmdb.popularOn(key, svc, isSeries) }.getOrDefault(emptyList()) }
-            if (parts.isNotEmpty()) out[svc] = matchParts(parts, isSeries)
-        }
-        if (isSeries) streamRowsSeries = out else streamRowsFilms = out
+        Tmdb.SERVICES.map { svc ->
+            launch {
+                val parts = withContext(Dispatchers.IO) { runCatching { Tmdb.popularOn(key, svc, isSeries) }.getOrDefault(emptyList()) }
+                val official = if (svc.key == "netflix") netflixTop10Parts(key, isSeries) else null
+                val top = official ?: parts.take(10)
+                if (top.isEmpty()) return@launch
+                val rest = parts.filter { p -> top.none { it.title.equals(p.title, ignoreCase = true) } }
+                val row = StreamRow(
+                    if (official != null) "Top 10 on Netflix in the UK this week" else "Top 10 popular on ${svc.name}",
+                    matchParts(top, isSeries), matchParts(rest, isSeries),
+                )
+                if (isSeries) streamRowsSeries = streamRowsSeries + (svc to row) else streamRowsFilms = streamRowsFilms + (svc to row)
+            }
+        }.joinAll()
+        if (isSeries) streamBusySeries = false else streamBusyFilms = false
         streamRowsLoading = streamRowsLoading - tag
+        // Get the other kind ready in the background (kept for 6 hours).
+        withContext(Dispatchers.IO) {
+            Tmdb.SERVICES.map { svc -> async { runCatching { Tmdb.popularOn(key, svc, !isSeries) } } }.awaitAll()
+        }
     }
 }
 

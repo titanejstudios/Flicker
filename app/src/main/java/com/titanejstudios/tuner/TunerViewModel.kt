@@ -1204,8 +1204,11 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     // Watch stats (seconds not yet saved, flushed every minute)
     var statsSummary by mutableStateOf<WatchStats.Summary?>(null); internal set
     /** "Popular on Netflix / Apple TV+ / …" for Films and for Series (each title with where you have it). */
-    var streamRowsFilms by mutableStateOf<Map<com.titanejstudios.tuner.integrations.Tmdb.Service, List<LikePick>>>(emptyMap()); internal set
-    var streamRowsSeries by mutableStateOf<Map<com.titanejstudios.tuner.integrations.Tmdb.Service, List<LikePick>>>(emptyMap()); internal set
+    var streamRowsFilms by mutableStateOf<Map<com.titanejstudios.tuner.integrations.Tmdb.Service, StreamRow>>(emptyMap()); internal set
+    var streamRowsSeries by mutableStateOf<Map<com.titanejstudios.tuner.integrations.Tmdb.Service, StreamRow>>(emptyMap()); internal set
+    /** Still fetching those rows ("Loading what's popular…"). */
+    var streamBusyFilms by mutableStateOf(false); internal set
+    var streamBusySeries by mutableStateOf(false); internal set
     internal var streamRowsLoading = emptySet<String>()
     /** Open the Sports page straight on All fixtures (from a Premier League channel with no guide). */
     var sportsStartOnFixtures = false
