@@ -558,7 +558,7 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         status = "Getting a code…"
         signInJob = scope.launch {
             val d = withContext(Dispatchers.IO) { runCatching { google.startSignIn("${YouTube.SCOPE} email") } }.getOrElse {
-                status = "Couldn't reach Google: ${it.message}"
+                status = "Couldn't reach Google – ${com.titanejstudios.tuner.data.NetError.brief(it)}"
                 return@launch
             }
             code = d

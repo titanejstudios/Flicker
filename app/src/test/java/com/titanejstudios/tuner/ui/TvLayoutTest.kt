@@ -115,6 +115,8 @@ class TvLayoutTest {
         shot("films-feature")
         landmarks = arrayOf("Popular on Netflix", "More info")
         fullyOnScreen("Popular on Netflix")
+        fullyOnScreen("Extraordinarily")
+        fullyOnScreen("2026")
         fullyOnScreen("Watch for")
         fullyOnScreen("More info")
     }

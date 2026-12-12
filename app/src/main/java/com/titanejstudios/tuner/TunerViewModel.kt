@@ -1293,7 +1293,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 showNotice("Plex: watching as ${user.title} ✓")
                 done(true)
             }.onFailure {
-                showNotice(if (user.protected) "Couldn't switch to ${user.title} – check the Plex PIN" else "Couldn't switch Plex user: ${it.message}")
+                showNotice(if (user.protected) "Couldn't switch to ${user.title} – check the Plex PIN" else "Couldn't switch Plex user – ${com.titanejstudios.tuner.data.NetError.brief(it)}")
                 done(false)
             }
         }
@@ -4012,7 +4012,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 }
             } catch (e: Exception) {
                 if (!complete) movies = emptyList()
-                showNotice("Couldn't load films: ${e.message}")
+                showNotice("Couldn't load films – ${com.titanejstudios.tuner.data.NetError.brief(e)}")
             }
             vodStatus = null
             vodUpdating = false
@@ -4036,7 +4036,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 }
             } catch (e: Exception) {
                 if (!complete) series = emptyList()
-                showNotice("Couldn't load series: ${e.message}")
+                showNotice("Couldn't load series – ${com.titanejstudios.tuner.data.NetError.brief(e)}")
             }
             vodStatus = null
             vodUpdating = false
@@ -4130,16 +4130,41 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     private fun openSeriesDetailChecked(s: SeriesItem) {
         openSeries = s
-        episodes = null
         navigate(Screen.SeriesDetail)
+        loadEpisodesFor(s)
+    }
+
+    /** Why the episodes couldn't be loaded ("Couldn't reach your provider… ↻ Try again"), or null. */
+    var episodesError by mutableStateOf<String?>(null); private set
+
+    /** ↻ Try again on a series whose episodes didn't load. */
+    fun retryEpisodes() {
+        openSeries?.let { loadEpisodesFor(it) }
+    }
+
+    private fun loadEpisodesFor(s: SeriesItem) {
+        episodes = null
+        episodesError = null
         val src = sources.firstOrNull { it.id == s.sourceId } as? Source.Xtream ?: return
         viewModelScope.launch {
-            episodes = try {
-                withContext(Dispatchers.IO) { XtreamClient.loadEpisodes(src, s.seriesId) }
-            } catch (e: Exception) {
-                showNotice("Couldn't load episodes: ${e.message}")
-                emptyList()
+            // Providers often have a moment: one quiet second try before saying so.
+            var problem: Throwable? = null
+            var got: List<com.titanejstudios.tuner.data.Episode>? = null
+            for (attempt in 0..1) {
+                try {
+                    got = withContext(Dispatchers.IO) { XtreamClient.loadEpisodes(src, s.seriesId) }
+                    break
+                } catch (e: Exception) {
+                    problem = e
+                    if (attempt == 0) delay(1_500)
+                }
             }
+            if (openSeries?.id != s.id) return@launch
+            if (got == null) {
+                AppLog.warn("Couldn't load episodes", problem)
+                episodesError = "Couldn't reach your provider for the episodes – " + com.titanejstudios.tuner.data.NetError.brief(problem)
+            }
+            episodes = got ?: emptyList()
             // Opening a series you follow counts as having seen what's new.
             val count = episodes?.size ?: 0
             val f = followedSeries.firstOrNull { it.series.id == s.id }
@@ -6679,7 +6704,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         traktStatus = "Getting a code from Trakt…"
         traktJob = viewModelScope.launch {
             val code = withContext(Dispatchers.IO) { runCatching { t.deviceCode() } }.getOrElse {
-                traktStatus = "Couldn't reach Trakt: ${it.message}"
+                traktStatus = "Couldn't reach Trakt – ${com.titanejstudios.tuner.data.NetError.brief(it)}"
                 return@launch
             }
             traktCode = code.userCode
