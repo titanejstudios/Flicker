@@ -11,6 +11,8 @@ import androidx.compose.ui.test.performScrollToNode
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.integrations.Tmdb
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -96,6 +98,25 @@ class TvLayoutTest {
         shot("whats_new")
         fullyOnScreen("What's new in Flicker 6.6.9")
         fullyOnScreen("Got it")
+    }
+
+    @Test
+    fun filmsFeatureFitsATv() {
+        val part = Tmdb.Part(
+            "The Extraordinarily Long-Titled Adventures of Someone Quite Important: Part Two", "2026", null,
+            backdrop = null, overview = longPlot, rating = 7.8,
+        )
+        val pick = com.titanejstudios.tuner.LikePick(part, false, null, null, null)
+        compose.setContent {
+            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(horizontal = 40.dp, vertical = 20.dp)) {
+                StreamHeroCard(listOf(HeroPick("Netflix", pick)), compact = false, onPrimary = {}, onInfo = {})
+            }
+        }
+        shot("films-feature")
+        landmarks = arrayOf("Popular on Netflix", "More info")
+        fullyOnScreen("Popular on Netflix")
+        fullyOnScreen("Watch for")
+        fullyOnScreen("More info")
     }
 
     @Test
