@@ -1210,6 +1210,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var streamBusyFilms by mutableStateOf(false); internal set
     var streamBusySeries by mutableStateOf(false); internal set
     internal var streamRowsLoading = emptySet<String>()
+    /** Plex films [0] and shows [1] by title, for marking picks ▶ YOURS (with when they were read). */
+    internal val plexIndexCache = arrayOfNulls<Pair<Long, Map<String, List<com.titanejstudios.tuner.integrations.Plex.Entry>>>>(2)
     /** Open the Sports page straight on All fixtures (from a Premier League channel with no guide). */
     var sportsStartOnFixtures = false
     /** Where a kids' profile's watch time came from, when it's more than this device ("Living Room TV, as of 9:40pm"). */

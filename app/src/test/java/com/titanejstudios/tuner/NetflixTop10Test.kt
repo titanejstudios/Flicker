@@ -31,3 +31,19 @@ class NetflixTop10Test {
         assertNull(NetflixTop10.parse(sequenceOf("something\telse")))
     }
 }
+
+class TmdbBestMatchTest {
+    private fun r(title: String, pop: Double) = org.json.JSONObject().put("id", title.length.toLong()).put("title", title).put("original_title", title).put("popularity", pop)
+
+    @Test
+    fun theGrinchIsTheFilmNotTheMusical() {
+        val results = org.json.JSONArray().put(r("Dr. Seuss' The Grinch Musical!", 4.0)).put(r("The Grinch", 90.0)).put(r("How the Grinch Stole Christmas", 40.0))
+        assertEquals("The Grinch", com.titanejstudios.tuner.integrations.Tmdb.bestMatch(results, "Dr. Seuss' The Grinch", false)?.optString("title"))
+    }
+
+    @Test
+    fun anExactNameWins() {
+        val results = org.json.JSONArray().put(r("In a Holidaze", 20.0)).put(r("Holidaze", 60.0))
+        assertEquals("In a Holidaze", com.titanejstudios.tuner.integrations.Tmdb.bestMatch(results, "In a Holidaze", false)?.optString("title"))
+    }
+}

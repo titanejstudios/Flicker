@@ -118,6 +118,7 @@ fun FilmInfoDialog(vm: TunerViewModel) {
 }
 
 /** The film info card itself (no view model, so the layout can be tested at TV size). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun FilmInfoCard(
     info: Tmdb.Info?,
@@ -171,7 +172,7 @@ fun FilmInfoCard(
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, TunerColors.Panel))))
                 Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 28.dp, vertical = 12.dp)) {
                     Text(
-                        info.title + (info.year?.let { "  ($it)" } ?: ""),
+                        info.title.trim() + (info.year?.let { " ($it)" } ?: ""),
                         color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -191,7 +192,8 @@ fun FilmInfoCard(
                     Text("With " + info.cast.joinToString(", "), color = TunerColors.TextSecondary, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Wraps onto a second line when there isn't room (phones), rather than running off the edge.
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val trailer = info.trailerKey
                     if (trailer != null) PillButton("▶ Trailer", { onTrailer(trailer, info.title) }, Modifier.focusRequester(first))
                     PillButton("Close", onClose, if (trailer == null) Modifier.focusRequester(first) else Modifier)
@@ -310,7 +312,7 @@ fun LikeTile(p: com.titanejstudios.tuner.LikePick, width: androidx.compose.ui.un
                 AsyncImage(model = p.part.poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 if (!p.available) Box(Modifier.fillMaxSize().background(Color(0x88000000)))
                 val tag = when {
-                    p.film != null || p.show != null -> "▶ YOURS"
+                    p.yours -> "▶ YOURS"
                     p.onTv != null -> "📺 " + hhmm(p.onTv.second.start).let { t -> dayLabel(p.onTv.second.start).take(3).uppercase() + " " + t }
                     else -> null
                 }
@@ -318,7 +320,7 @@ fun LikeTile(p: com.titanejstudios.tuner.LikePick, width: androidx.compose.ui.un
                     Text(
                         it, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                         modifier = Modifier.align(Alignment.BottomStart).padding(4.dp).clip(RoundedCornerShape(4.dp))
-                            .background(if (p.onTv != null && p.film == null && p.show == null) Color(0xCC6B3FA0) else TunerColors.Accent).padding(horizontal = 4.dp, vertical = 1.dp),
+                            .background(if (p.onTv != null && !p.yours) Color(0xCC6B3FA0) else TunerColors.Accent).padding(horizontal = 4.dp, vertical = 1.dp),
                     )
                 }
             }
