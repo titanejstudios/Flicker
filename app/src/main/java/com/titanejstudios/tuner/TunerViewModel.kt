@@ -3917,6 +3917,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         val mine = store.profileHomeRows(activeProfile.id)
         homeRowOrder = mine?.first ?: store.homeRowOrder
         homeRowsHidden = mine?.second ?: store.homeRowsHidden
+        // The Home revamp (v6.30): once per profile, the new standard order and fewer rows. Anything
+        // switched off comes back in Settings › Home rows.
+        val flag = "home_v2_" + activeProfile.id
+        if (!store.flagSet(flag)) {
+            store.setFlag(flag)
+            saveHomeRows(emptyList(), homeRowsHidden + com.titanejstudios.tuner.ui.HOME_V2_HIDDEN)
+        }
     }
 
     fun toggleHomeSmart() {

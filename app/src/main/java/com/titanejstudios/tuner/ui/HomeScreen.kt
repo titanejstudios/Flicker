@@ -79,6 +79,21 @@ import com.titanejstudios.tuner.data.RecStatus
 import com.titanejstudios.tuner.data.Recording
 import com.titanejstudios.tuner.data.ResumeEntry
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import com.titanejstudios.tuner.chooseLikePickFromBrowse
+import com.titanejstudios.tuner.loadStreamingRows
+
+/** A Top 10 title as a Home tile: yours plays (or opens), the rest open their info. */
+private fun likeCard(vm: TunerViewModel, p: com.titanejstudios.tuner.LikePick, tag: String): HomeCard {
+    val title = p.part.title + (p.part.year?.let { " ($it)" } ?: "")
+    return HomeCard(
+        key = "t10" + tag + p.part.title, tag = tag, tagBg = TunerColors.Accent, tagFg = Color.White,
+        title = p.part.title, line1 = if (p.yours) "▶ Yours" else "Netflix", line2 = p.part.year,
+        image = p.part.poster, poster = true, channel = null, progress = null, progressColor = TunerColors.Accent,
+        onClick = { vm.chooseLikePickFromBrowse(p) }, onLongClick = { vm.openFilmInfo(p.part.title, p.series) },
+        hero = HeroInfo(title, if (p.yours) "Yours – OK to watch" else "On Netflix – OK for info", p.part.overview, null, p.part.backdrop ?: p.part.poster, wide = p.part.backdrop != null, label = "TOP 10 IN THE UK"),
+    )
+}
 
 /** What the big area at the top describes – whatever tile is highlighted. */
 internal class HeroInfo(
@@ -100,6 +115,13 @@ enum class HomeRow(val title: String) {
     Continue("Carry on watching"),
     YourShows("Your shows tonight"),
     Sport("Sport on now"),
+    Top10("Top 10 in the UK this week"),
+    NewForYou("New for you"),
+    Because("Because you watched"),
+    YouTube("New on your YouTube"),
+    Favourites("Favourites"),
+    MyList("My list"),
+    Apps("Your apps"),
     MultiSets("Your multi-view sets"),
     YouTubeLive("Live on your YouTube"),
     Trending("Trending this week"),
@@ -108,21 +130,22 @@ enum class HomeRow(val title: String) {
     TopPicks("Top picks for you"),
     WatchFor("Coming up that you're watching for"),
     Missed("Missed it?"),
-    YouTube("New on your YouTube"),
     YouTubeForYou("Recommended on YouTube"),
-    Because("Because you watched"),
     Moods("In the mood for…"),
-    Favourites("Favourites"),
     Recordings("Recordings"),
     NewEpisodes("New episodes"),
     FamilyPicks("Family picks"),
     Collections("Your collections"),
     Bookmarks("Bookmarks"),
     ComingSoon("Coming soon"),
-    MyList("My list"),
-    Apps("Your apps"),
     All("All channels"),
 }
+
+/** Rows the 2026 Home revamp switches off (each can be switched back on in Settings › Home rows). */
+internal val HOME_V2_HIDDEN = setOf(
+    "Trending", "PlexNew", "ServerNew", "NewEpisodes", "TopPicks", "WatchFor", "Missed", "YouTubeLive", "YouTubeForYou",
+    "Moods", "Recordings", "FamilyPicks", "Collections", "Bookmarks", "ComingSoon", "All",
+)
 
 /**
  * Your saved row order, with any rows added since slotted in after the row they follow in the
@@ -614,6 +637,18 @@ fun HomeScreen(vm: TunerViewModel) {
     var plexMenu by remember { mutableStateOf<com.titanejstudios.tuner.integrations.Plex.Item?>(null) }
     var mediaMenu by remember { mutableStateOf<com.titanejstudios.tuner.integrations.MediaServer.Item?>(null) }
     var pickMenu by remember { mutableStateOf<HomeFeed.Pick?>(null) }
+    // The feature at the top (and the Top 10): what's popular on Netflix, Apple TV+… – yours first.
+    LaunchedEffect(vm.movies != null, vm.series != null, vm.activeProfile.id) {
+        if (!vm.hasVod || vm.movies != null) vm.loadStreamingRows(isSeries = false)
+        if (!vm.hasVod || vm.series != null) vm.loadStreamingRows(isSeries = true)
+    }
+    LaunchedEffect(vm.hasVod) { if (vm.hasVod) vm.loadSeries() }
+    val featurePicks = remember(vm.streamRowsFilms, vm.streamRowsSeries) {
+        val f = heroPicks(vm.streamRowsFilms)
+        val t = heroPicks(vm.streamRowsSeries)
+        (0 until maxOf(f.size, t.size)).flatMap { i -> listOfNotNull(f.getOrNull(i), t.getOrNull(i)) }
+            .sortedByDescending { it.pick.yours }.take(8)
+    }
     LaunchedEffect(vm.movies != null, vm.activeProfile.id) {
         vm.loadBecause()
         vm.loadTrending(force = vm.movies != null && vm.trending.none { it.film != null })
@@ -627,8 +662,27 @@ fun HomeScreen(vm: TunerViewModel) {
         vm.resume, vm.recordings, vm.followedSeries, vm.watchlist, vm.reminders,
         vm.missed, vm.unfinished, vm.youtube.feed, vm.youtube.history, vm.youtube.recommended, vm.youtube.live,
         vm.familyPicks, vm.comingSoon, vm.collections, vm.bookmarks, vm.media.resume, vm.media.latest,
+        vm.streamRowsFilms, vm.streamRowsSeries,
     ) {
         buildMap {
+            // Top 10: Netflix's UK chart, films and series taking turns, yours marked.
+            put(HomeRow.Top10, run {
+                fun netflix(m: Map<com.titanejstudios.tuner.integrations.Tmdb.Service, com.titanejstudios.tuner.StreamRow>) = m.entries.firstOrNull { it.key.key == "netflix" }?.value?.top.orEmpty()
+                val films = netflix(vm.streamRowsFilms)
+                val shows = netflix(vm.streamRowsSeries)
+                (0 until maxOf(films.size, shows.size)).flatMap { i ->
+                    listOfNotNull(films.getOrNull(i)?.let { likeCard(vm, it, "#${i + 1} FILM") }, shows.getOrNull(i)?.let { likeCard(vm, it, "#${i + 1} SERIES") })
+                }
+            })
+            // New for you: new on Plex, new episodes and new on Emby/Jellyfin, taking turns.
+            put(HomeRow.NewForYou, run {
+                val lists = listOf(
+                    vm.plexRecent.take(15).map { plexEntryCard(vm, it, "NEW ON PLEX") },
+                    if (vm.hasVod) vm.newEpisodeSeries.map { watchCard(vm, it.series, "${it.newEpisodes} new", removable = false) } else emptyList(),
+                    if (!vm.activeProfile.kids) vm.media.latest.take(15).map { item -> mediaCard(vm, item, "NEW") { mediaMenu = item } } else emptyList(),
+                )
+                (0 until (lists.maxOfOrNull { it.size } ?: 0)).flatMap { i -> lists.mapNotNull { it.getOrNull(i) } }.distinctBy { it.key }.take(30)
+            })
             // Everything you were watching, newest first – Plex, films, YouTube and channels mixed by
             // when you last watched them (each source still limited so one can't fill the row).
             put(HomeRow.Continue, buildList<Pair<Long, HomeCard>> {
@@ -763,20 +817,8 @@ fun HomeScreen(vm: TunerViewModel) {
             .coerceIn(118.dp, 232.dp)
         val roomy = heroHeight >= 190.dp
         if (compactLayout(vm)) {
-            PhoneHomeBody(vm, h, rows, cards, apps, allChannels, firstTile)
+            PhoneHomeBody(vm, h, rows, cards, apps, allChannels, firstTile, featurePicks)
             return@BoxWithConstraints
-        }
-        // The highlighted item's wide picture, behind the menu and fading into the background.
-        if (h?.image != null && h.wide) {
-            Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(0.68f).height(heroHeight + 150.dp)) {
-                // Fades from one picture to the next rather than jumping.
-                AsyncImage(
-                    model = coil.request.ImageRequest.Builder(context).data(h.image).crossfade(if (com.titanejstudios.tuner.data.Lite.on) 0 else 500).build(),
-                    contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                )
-                Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(bgTop, bgTop.copy(alpha = 0.75f), Color.Transparent))))
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to bgTop)))
-            }
         }
         Column(Modifier.fillMaxSize().padding(horizontal = 44.dp, vertical = 22.dp)) {
             TopNav(vm, Screen.Home)
@@ -790,57 +832,6 @@ fun HomeScreen(vm: TunerViewModel) {
                 Spacer(Modifier.height(8.dp))
             }
 
-            // The big area: what's highlighted, plus the live picture if something's playing.
-            Box(Modifier.fillMaxWidth().height(heroHeight)) {
-                Column(Modifier.fillMaxWidth(0.56f).fillMaxHeight()) {
-                    h?.label?.let { raw ->
-                        val it = Glyphs.split(raw).second.replace("✨", "").trim()
-                        Text(it, color = h.labelColor, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp, maxLines = 1)
-                        Spacer(Modifier.height(4.dp))
-                    }
-                    val heroTitle = h?.title ?: vm.playing?.name ?: if (vm.status != null || !vm.initialLoadDone) "Getting things ready…" else "Welcome"
-                    // Long titles (YouTube's) get two lines and a slightly smaller size instead of being cut off.
-                    val long = heroTitle.length > 34
-                    Text(
-                        heroTitle,
-                        color = Color.White, fontSize = if (roomy) 36.sp else if (long) 25.sp else 30.sp, fontWeight = FontWeight.ExtraBold,
-                        maxLines = if (roomy || long) 2 else 1, overflow = TextOverflow.Ellipsis, lineHeight = if (roomy) 40.sp else if (long) 29.sp else 34.sp,
-                    )
-                    h?.score?.let {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            it, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x66000000)).padding(horizontal = 14.dp, vertical = 3.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    // An update in the background no longer takes over this line: everything works meanwhile,
-                    // so it's a quiet note underneath (it only takes the line when there are no channels yet).
-                    val updating = vm.status
-                    Text(
-                        if (updating != null && allChannels.isEmpty()) "⟳ $updating" else h?.subtitle ?: "${allChannels.size} channels",
-                        color = Color(0xFFD4DDF5), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    if (updating != null && allChannels.isNotEmpty()) {
-                        Text("⟳ $updating", color = TunerColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    AutoScrollText(h?.description ?: "", Modifier.weight(1f).fillMaxWidth(), fontSize = 15.sp)
-                }
-                when {
-                    vm.mode != null -> MiniPreview(
-                        vm, Modifier.align(Alignment.TopEnd).height(heroHeight.coerceAtMost(144.dp)).aspectRatio(16f / 9f),
-                    )
-                    h?.image != null && !h.wide -> AsyncImage(
-                        model = h.image, contentDescription = null, contentScale = ContentScale.Fit,
-                        modifier = Modifier.align(Alignment.TopEnd).fillMaxHeight().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)),
-                    )
-                    h?.image == null && h?.channel != null -> ChannelLogo(
-                        h.channel.logo, h.channel.name, Modifier.align(Alignment.TopEnd).padding(top = 12.dp).size(width = 200.dp, height = 100.dp),
-                    )
-                }
-            }
-
             // A linked phone playing something: offer to carry it on here (looked for every 30 seconds).
             LaunchedEffect(Unit) {
                 while (true) {
@@ -848,26 +839,6 @@ fun HomeScreen(vm: TunerViewModel) {
                     kotlinx.coroutines.delay(30_000L)
                 }
             }
-            // Quick buttons (they scroll sideways when there are a lot).
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                vm.phonePlaying?.let { (p, st) ->
-                    item { PillButton("📺  Watch on here: " + st.optString("title") + " (" + p.name + ")", { vm.watchHereFrom(p, st) }, compact = true, selected = true) }
-                }
-                // The channel you normally watch at this time (the news at 6, say).
-                vm.usualOffer?.let { u -> item { PillButton("★  Your usual: ${u.name}", { vm.playUsual() }, compact = true, selected = true) } }
-                // Your team: match day (watch it), or the next fixture.
-                val md = vm.matchDay
-                if (md != null) item { PillButton(fixturePill(md, matchDay = true, emoji = vm.football.sportOf(md.match.team).emoji), { vm.openMatchDay(md) }, compact = true, selected = true) }
-                else vm.nextTeamFixture?.let { f -> item { PillButton(fixturePill(f, emoji = vm.football.sportOf(f.match.team).emoji), { vm.navigate(Screen.Teams) }, compact = true) } }
-                vm.lastChannel?.takeIf { it.id != vm.usualOffer?.id }?.let { last -> item { PillButton("▶  ${last.name}", { vm.play(last, allChannels) }, compact = true) } }
-                item { PillButton("TV Guide", { vm.navigate(Screen.Channels) }, compact = true) }
-                item { PillButton("Sport", { vm.navigate(Screen.Sports) }, compact = true) }
-                if (vm.christmasSeason) item { PillButton("🎄 Christmas TV", { vm.navigate(Screen.Christmas) }, compact = true) }
-                item { PillButton("▶ YouTube", { vm.navigate(Screen.YouTube) }, compact = true) }
-                item { PillButton("Search", { vm.navigate(Screen.Search) }, compact = true) }
-                item { PillButton("🎤  Say it", { vm.startVoiceSearch() }, compact = true) }
-            }
-            Spacer(Modifier.height(10.dp))
 
             if (rows.isEmpty()) {
                 val status = vm.status
@@ -897,11 +868,56 @@ fun HomeScreen(vm: TunerViewModel) {
                 val outerSpec = LocalBringIntoViewSpec.current
                 val headroom = with(LocalDensity.current) { 40.dp.toPx() }
                 val rowsSpec = remember(outerSpec, headroom) { rowTitleSpec(outerSpec, headroom) }
+                val homeList = androidx.compose.foundation.lazy.rememberLazyListState()
+                val listScope = androidx.compose.runtime.rememberCoroutineScope()
                 CompositionLocalProvider(LocalBringIntoViewSpec provides rowsSpec) {
                     LazyColumn(
+                        state = homeList,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         contentPadding = PaddingValues(bottom = 40.dp),
                     ) {
+                        // The feature: popular on Netflix, Apple TV+…, yours first, its trailer playing silently.
+                        if (featurePicks.isNotEmpty()) item(key = "feature") {
+                            CompositionLocalProvider(LocalBringIntoViewSpec provides outerSpec) {
+                                Box(Modifier.padding(top = 4.dp, bottom = 6.dp)) {
+                                    StreamHero(vm, featurePicks, compact = false, playFocus = firstTile, onButtonsFocused = { listScope.launch { homeList.animateScrollToItem(0) } })
+                                }
+                            }
+                        }
+                        // Something playing in the background: its live picture.
+                        if (vm.mode != null) item(key = "playing") {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+                                MiniPreview(vm, Modifier.height(110.dp).aspectRatio(16f / 9f))
+                                Spacer(Modifier.width(14.dp))
+                                Text(vm.playing?.name?.let { "Playing: $it" } ?: "Playing", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        item(key = "quick") {
+                            CompositionLocalProvider(LocalBringIntoViewSpec provides outerSpec) {
+                                Column {
+            // Quick buttons (they scroll sideways when there are a lot).
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        vm.phonePlaying?.let { (p, st) ->
+                            item { PillButton("📺  Watch on here: " + st.optString("title") + " (" + p.name + ")", { vm.watchHereFrom(p, st) }, compact = true, selected = true) }
+                        }
+                        // The channel you normally watch at this time (the news at 6, say).
+                        vm.usualOffer?.let { u -> item { PillButton("★  Your usual: ${u.name}", { vm.playUsual() }, compact = true, selected = true) } }
+                        // Your team: match day (watch it), or the next fixture.
+                        val md = vm.matchDay
+                        if (md != null) item { PillButton(fixturePill(md, matchDay = true, emoji = vm.football.sportOf(md.match.team).emoji), { vm.openMatchDay(md) }, compact = true, selected = true) }
+                        else vm.nextTeamFixture?.let { f -> item { PillButton(fixturePill(f, emoji = vm.football.sportOf(f.match.team).emoji), { vm.navigate(Screen.Teams) }, compact = true) } }
+                        vm.lastChannel?.takeIf { it.id != vm.usualOffer?.id }?.let { last -> item { PillButton("▶  ${last.name}", { vm.play(last, allChannels) }, compact = true) } }
+                        item { PillButton("TV Guide", { vm.navigate(Screen.Channels) }, compact = true) }
+                        item { PillButton("Sport", { vm.navigate(Screen.Sports) }, compact = true) }
+                        if (vm.christmasSeason) item { PillButton("🎄 Christmas TV", { vm.navigate(Screen.Christmas) }, compact = true) }
+                        item { PillButton("▶ YouTube", { vm.navigate(Screen.YouTube) }, compact = true) }
+                        item { PillButton("Search", { vm.navigate(Screen.Search) }, compact = true) }
+                        item { PillButton("🎤  Say it", { vm.startVoiceSearch() }, compact = true) }
+                    }
+                                    Spacer(Modifier.height(4.dp))
+                                }
+                            }
+                        }
                         rows.forEachIndexed { i, row ->
                             item(key = row.name) {
                                 CompositionLocalProvider(LocalBringIntoViewSpec provides outerSpec) {
@@ -912,7 +928,7 @@ fun HomeScreen(vm: TunerViewModel) {
                                             // Plex answers after YouTube and your own films: say more are on the way.
                                             if (row == HomeRow.Continue && vm.plexLinked && vm.plexFeature.firstLoad) LoadingMore("Loading Plex…")
                                         }
-                                        val m = if (i == 0) Modifier.focusRequester(firstTile) else Modifier
+                                        val m = if (i == 0 && featurePicks.isEmpty()) Modifier.focusRequester(firstTile) else Modifier
                                         if (row == HomeRow.Apps) {
                                             AppRail(vm, apps, m) { a ->
                                                 hero = HeroInfo(a.label, "Open ${a.label}  ·  hold OK to hide it from Home", null, null, null, label = "YOUR APPS")
@@ -1068,6 +1084,7 @@ private fun PhoneHomeBody(
     apps: List<TvApp>,
     allChannels: List<Channel>,
     firstTile: FocusRequester,
+    featurePicks: List<HeroPick> = emptyList(),
 ) {
     val featured = rows.firstOrNull()?.let { cards[it]?.firstOrNull() }
     LaunchedEffect(vm.link.linked, vm.activeProfile.id) { vm.followTvNow() }
@@ -1087,8 +1104,9 @@ private fun PhoneHomeBody(
         // What the TVs in the house are playing, with the details.
         vm.tvNowList.forEach { t -> item(key = "tvnow-" + t.tvId) { Box(Modifier.padding(horizontal = 12.dp)) { TvNowCard(vm, t) } } }
         if (vm.sourceProblems.isNotEmpty()) item(key = "playlist-problems") { Box(Modifier.padding(horizontal = 12.dp)) { PlaylistProblems(vm) } }
-        // The featured item: the first tile of the first row, big.
-        val hero = featured?.hero ?: h
+        // The feature: popular on Netflix, Apple TV+…, yours first (else the first tile of the first row, big).
+        if (featurePicks.isNotEmpty()) item(key = "feature") { Box(Modifier.padding(horizontal = 12.dp)) { StreamHero(vm, featurePicks, compact = true) } }
+        val hero = (featured?.hero ?: h).takeIf { featurePicks.isEmpty() }
         if (hero != null) item(key = "hero") {
             Box(
                 Modifier.padding(horizontal = 12.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp))
