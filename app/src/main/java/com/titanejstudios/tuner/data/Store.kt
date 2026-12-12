@@ -974,6 +974,10 @@ class Store(context: Context) {
         get() = prefs.getString("home_row_order", "")!!.split(',').filter { it.isNotBlank() }
         set(value) = prefs.edit().putString("home_row_order", value.joinToString(",")).apply()
 
+    /** One-off changes that have been made ("home_v2_<profile>"). */
+    fun flagSet(name: String): Boolean = prefs.getBoolean("flag_$name", false)
+    fun setFlag(name: String) = prefs.edit().putBoolean("flag_$name", true).apply()
+
     /** Home rows switched off. */
     var homeRowsHidden: Set<String>
         // "New on Plex" is replaced by "Trending this week" unless you switch it back on.
