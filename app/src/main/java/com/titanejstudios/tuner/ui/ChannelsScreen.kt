@@ -384,6 +384,11 @@ fun ChannelsScreen(vm: TunerViewModel) {
                     PillButton("Grid guide", { vm.navigate(Screen.Guide) }, compact = true)
                     Spacer(Modifier.width(8.dp))
                     PillButton("Sports", { vm.navigate(Screen.Sports) }, compact = true)
+                    // A Premier League channel with no listings: the week's matches instead.
+                    if (ch != null && looksLikeEpl(ch) && vm.nowNext(ch.id, vm.now).first == null) {
+                        Spacer(Modifier.width(8.dp))
+                        PillButton("📅 All fixtures", { vm.sportsStartOnFixtures = true; vm.navigate(Screen.Sports) }, compact = true)
+                    }
                 }
             }
         }
@@ -535,7 +540,7 @@ fun ChannelRow(
                         color = if (focused) Color.White else TunerColors.Accent,
                     )
                 } else {
-                    Text("No guide information", color = secondary, fontSize = 14.sp)
+                    Text(if (looksLikeEpl(channel)) "Premier League – see what's on in All fixtures" else "No guide information", color = secondary, fontSize = 14.sp)
                 }
             }
             if (next != null && !compact) {
@@ -552,3 +557,9 @@ fun ChannelRow(
         }
     }
 }
+
+
+private val eplWords = Regex("(^|[^a-z])(epl|premier league|hub premier)([^a-z]|$)", RegexOption.IGNORE_CASE)
+
+/** A Premier League channel ("Hub Premier 1 FHD", group "EPL Star Hub"): shown a pointer to All fixtures when it has no listings. */
+internal fun looksLikeEpl(c: com.titanejstudios.tuner.data.Channel): Boolean = eplWords.containsMatchIn(c.name) || eplWords.containsMatchIn(c.group)

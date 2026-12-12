@@ -56,6 +56,8 @@ object BackupGuideCore {
         Source("epgpw_de", "epg.pw Germany", "more German channels", listOf("https://epg.pw/xmltv/epg_DE.xml.gz", "https://epg.pw/xmltv/epg_DE.xml"), "DE"),
         Source("epgpw_au", "epg.pw Australia", "Australian channels", listOf("https://epg.pw/xmltv/epg_AU.xml.gz", "https://epg.pw/xmltv/epg_AU.xml"), "AU"),
         Source("epgpw_hk", "epg.pw Hong Kong", "Hong Kong channels, including Now Sports", listOf("https://epg.pw/xmltv/epg_HK.xml.gz", "https://epg.pw/xmltv/epg_HK.xml"), "HK"),
+        Source("epgpw_sg", "epg.pw Singapore", "Singapore channels, including StarHub", listOf("https://epg.pw/xmltv/epg_SG.xml.gz", "https://epg.pw/xmltv/epg_SG.xml"), "SG"),
+        Source("epgshare_sg", "epgshare01 Singapore", "more Singapore channels", listOf("https://epgshare01.online/epgshare01/epg_ripper_SG1.xml.gz"), "SG"),
     )
 
     /** A channel of yours: its id, the guide id from the playlist (tvg-id), and its name. */
@@ -91,6 +93,8 @@ object BackupGuideCore {
         "BR" to listOf("br", "brazil", "brasil"), "BA" to listOf("ba", "bosnia"), "BE" to listOf("be", "belgium"),
         "AE" to listOf("ar", "arabic", "ae"), "DE" to listOf("de", "germany", "deutschland"), "AU" to listOf("au", "australia"),
         "HK" to listOf("hk", "now hk", "hong kong"),
+        // StarHub's channels ("EPL Star Hub (BU)", "Hub Premier 1") are Singapore's.
+        "SG" to listOf("sg", "singapore", "star hub", "starhub", "hub premier", "hub sports"),
     )
 
     /** "CH: 7+" → CH, "UK | Sports*" → UK, "Bulgaria Locals" → BG, "[Hulu Arizona] KNXV" (group "US | Locals") → US. */

@@ -93,7 +93,8 @@ fun SportsScreen(vm: TunerViewModel) {
     }
 
     // "guide": sport in your TV guide today and tomorrow; "fixtures": every match this week (ESPN).
-    var view by rememberSaveable { mutableStateOf("guide") }
+    var view by rememberSaveable { mutableStateOf(if (vm.sportsStartOnFixtures) "fixtures" else "guide") }
+    LaunchedEffect(Unit) { vm.sportsStartOnFixtures = false }
     if (view == "fixtures") {
         AllFixtures(vm, onBack = { view = "guide" })
         return
