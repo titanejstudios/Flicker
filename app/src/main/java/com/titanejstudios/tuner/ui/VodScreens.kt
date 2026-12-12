@@ -754,6 +754,8 @@ private fun <T> PhoneCatalogue(
                 if (onServer != null) PillButton(serverLabel, onServer, compact = true)
                 if (onEverything != null) PillButton("Plex + provider", onEverything, compact = true)
             }
+            // A gap, so a half-scrolled button doesn't butt up against 🎲.
+            Spacer(Modifier.width(8.dp))
             if (!info.isSeries) {
                 PillButton("🎲", { vm.surpriseMe() }, compact = true)
                 Spacer(Modifier.width(6.dp))
@@ -999,7 +1001,7 @@ internal class HeroPick(val service: String, val pick: com.titanejstudios.tuner.
 internal fun heroPicks(rows: Map<com.titanejstudios.tuner.integrations.Tmdb.Service, com.titanejstudios.tuner.StreamRow>): List<HeroPick> {
     val all = com.titanejstudios.tuner.integrations.Tmdb.SERVICES.mapNotNull { svc -> rows[svc]?.let { svc to it } }
         .flatMap { (svc, r) -> (r.top + r.rest).map { HeroPick(svc.name, it) } }.filter { it.pick.part.backdrop != null }
-    val yours = all.filter { it.pick.film != null || it.pick.show != null }
+    val yours = all.filter { it.pick.yours }
     return (yours.ifEmpty { all.take(6) }).distinctBy { it.pick.part.title.lowercase() }.take(8)
 }
 
@@ -1008,7 +1010,7 @@ internal fun heroPicks(rows: Map<com.titanejstudios.tuner.integrations.Tmdb.Serv
 internal fun StreamHero(vm: TunerViewModel, picks: List<HeroPick>, compact: Boolean, playFocus: FocusRequester? = null) {
     StreamHeroCard(
         picks, compact, playFocus,
-        onPrimary = { p -> if (p.film != null || p.show != null) vm.chooseLikePickFromBrowse(p) else vm.addWatchFor(p.part.title) },
+        onPrimary = { p -> if (p.yours) vm.chooseLikePickFromBrowse(p) else vm.addWatchFor(p.part.title) },
         onInfo = { p -> vm.openFilmInfo(p.part.title, p.series) },
     )
 }
@@ -1033,7 +1035,7 @@ internal fun StreamHeroCard(
     }
     val h = picks[index % picks.size]
     val p = h.pick
-    val yours = p.film != null || p.show != null
+    val yours = p.yours
     Box(
         Modifier.fillMaxWidth().height(if (compact) 210.dp else 300.dp).clip(RoundedCornerShape(16.dp)).background(TunerColors.Panel),
     ) {
@@ -1062,7 +1064,7 @@ internal fun StreamHeroCard(
                 modifier = Modifier.onFocusChanged { focused = it.hasFocus },
             ) {
                 PillButton(
-                    if (yours) (if (p.show != null) "▶ Open" else "▶ Play") else "🔎 Watch for",
+                    if (yours) (if (p.show != null || p.plex?.isShow == true) "▶ Open" else "▶ Play") else "🔎 Watch for",
                     { onPrimary(p) },
                     if (playFocus != null) Modifier.focusRequester(playFocus) else Modifier,
                     compact = true, selected = true,

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -105,13 +106,14 @@ fun SearchScreen(vm: TunerViewModel) {
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Search", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
-            Spacer(Modifier.weight(1f))
+            Text("Search", fontSize = if (vm.isPhone) 26.sp else 30.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary, maxLines = 1)
+            Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
             if (vm.searchQuery.trim().length >= 2) {
-                PillButton("📍 Where can I watch it?", { vm.whereToWatch(vm.searchQuery) }, compact = true)
+                // Shorter on phones, so the 🎤 button keeps its label.
+                PillButton(if (vm.isPhone) "📍 Where to watch" else "📍 Where can I watch it?", { vm.whereToWatch(vm.searchQuery) }, compact = true)
                 Spacer(Modifier.width(10.dp))
             }
-            PillButton("🎤 Say it", { startVoice() }, compact = true)
+            PillButton(if (vm.isPhone && vm.searchQuery.trim().length >= 2) "🎤" else "🎤 Say it", { startVoice() }, compact = true)
         }
         Text(
             "Try saying: \"record EastEnders\", \"next episode\", \"what's on BBC One later\", \"where can I watch Dune\", \"something funny\"",

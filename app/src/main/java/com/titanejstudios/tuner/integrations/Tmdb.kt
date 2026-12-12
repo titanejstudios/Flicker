@@ -239,10 +239,27 @@ object Tmdb {
         if ((results == null || results.length() == 0) && year != null) {
             results = get(apiKey, "$API/search/$kind?query=$q&language=en-GB").optJSONArray("results")
         }
-        val id = results?.optJSONObject(0)?.optLong("id")?.takeIf { it > 0 }
+        val id = results?.let { bestMatch(it, title, isSeries) }?.optLong("id")?.takeIf { it > 0 }
         val info = id?.let { details(apiKey, kind, it) }
         synchronized(cache) { cache[cacheKey] = info }
         return info
+    }
+
+    /**
+     * The search result that is really [title]: one with exactly that name (the most popular if
+     * several), else the most popular of the top few whose name contains it or is contained in it
+     * ("Dr. Seuss' The Grinch" is the 2018 film, not "The Grinch Musical!"), else TMDB's first.
+     */
+    internal fun bestMatch(results: org.json.JSONArray, title: String, isSeries: Boolean): JSONObject? {
+        fun n(s: String) = s.lowercase().replace("&", "and").replace(Regex("[^a-z0-9]"), "")
+        val want = n(title)
+        val top = (0 until minOf(6, results.length())).mapNotNull { results.optJSONObject(it) }
+        if (top.isEmpty() || want.isEmpty()) return top.firstOrNull()
+        fun names(o: JSONObject) = listOf(o.optString(if (isSeries) "name" else "title"), o.optString(if (isSeries) "original_name" else "original_title")).map { n(it) }.filter { it.isNotEmpty() }
+        val exact = top.filter { o -> names(o).any { it == want } }
+        if (exact.isNotEmpty()) return exact.maxByOrNull { it.optDouble("popularity", 0.0) }
+        val close = top.filter { o -> names(o).any { it.contains(want) || want.contains(it) } }
+        return close.maxByOrNull { it.optDouble("popularity", 0.0) } ?: top.first()
     }
 
     private fun details(apiKey: String, kind: String, id: Long): Info {

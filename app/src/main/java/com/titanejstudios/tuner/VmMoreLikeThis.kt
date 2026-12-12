@@ -16,15 +16,25 @@ import kotlinx.coroutines.withContext
 // "More like this" on a film's or series' info card: TMDB's suggestions, and where you can watch each.
 
 /** A suggestion and where it is: your films, your series, or on TV this week (or none of them). */
-class LikePick(val part: Tmdb.Part, val series: Boolean, val film: VodItem?, val show: SeriesItem?, val onTv: Pair<Channel, Programme>?) {
-    val available: Boolean get() = film != null || show != null || onTv != null
+class LikePick(
+    val part: Tmdb.Part,
+    val series: Boolean,
+    val film: VodItem?,
+    val show: SeriesItem?,
+    val onTv: Pair<Channel, Programme>?,
+    /** Your Plex copy (film or show), when your provider hasn't got it. */
+    val plex: com.titanejstudios.tuner.integrations.Plex.Entry? = null,
+) {
+    /** You have it: your provider's film or series, or on your Plex. */
+    val yours: Boolean get() = film != null || show != null || plex != null
+    val available: Boolean get() = yours || onTv != null
 }
 
 /** The suggestions for [info], the ones you can watch first. */
 internal suspend fun TunerViewModel.moreLikeThis(info: Tmdb.Info, isSeries: Boolean): List<LikePick> {
     val key = tmdbKey ?: return emptyList()
     val parts = withContext(Dispatchers.IO) { runCatching { Tmdb.recommendations(key, info.id, isSeries) }.getOrDefault(emptyList()) }
-    return matchParts(parts, isSeries).sortedByDescending { if (it.film != null || it.show != null) 2 else if (it.onTv != null) 1 else 0 }
+    return matchParts(parts, isSeries).sortedByDescending { if (it.yours) 2 else if (it.onTv != null) 1 else 0 }
 }
 
 /** Each of [parts] with where you can watch it: your films or series, or on TV in the next week. */
@@ -35,6 +45,7 @@ internal suspend fun TunerViewModel.matchParts(parts: List<Tmdb.Part>, isSeries:
         if (isSeries && series == null) loadSeries()
     }
     val shows = series.orEmpty()
+    val plexIndex = plexIndex(isSeries)
     val guide = epg
     val chans = allChannels.filter { isAllowed(it) }.associateBy { it.id }
     val now = System.currentTimeMillis()
@@ -61,6 +72,7 @@ internal suspend fun TunerViewModel.matchParts(parts: List<Tmdb.Part>, isSeries:
                 film = if (isSeries) null else findFilmFor(part.title, part.year),
                 show = if (isSeries) showIndex[n]?.firstOrNull() else null,
                 onTv = tv[n],
+                plex = plexIndex[n]?.let { c -> c.firstOrNull { it.year == part.year } ?: c.first() },
             )
         }
     }
@@ -76,6 +88,10 @@ fun TunerViewModel.chooseLikePick(p: LikePick) {
         p.show != null -> {
             closeFilmInfo()
             openSeriesDetail(p.show)
+        }
+        p.plex != null -> {
+            closeFilmInfo()
+            openPlexPick(p.plex)
         }
         p.onTv != null -> likeTvMenu = p
         else -> openFilmInfo(p.part.title, p.series)
@@ -141,6 +157,26 @@ fun TunerViewModel.chooseLikePickFromBrowse(p: LikePick) {
     when {
         p.film != null -> playMovie(p.film, fromStart = false)
         p.show != null -> openSeriesDetail(p.show)
+        p.plex != null -> openPlexPick(p.plex)
         else -> openFilmInfo(p.part.title, p.series)
     }
+}
+
+/** A Plex film plays; a Plex show opens its seasons. */
+private fun TunerViewModel.openPlexPick(e: com.titanejstudios.tuner.integrations.Plex.Entry) {
+    if (e.isShow) openPlexShow(e) else playPlexEntry(e)
+}
+
+/** Your Plex films (or shows) by tidied-up title, kept for an hour (empty without Plex). */
+private suspend fun TunerViewModel.plexIndex(shows: Boolean): Map<String, List<com.titanejstudios.tuner.integrations.Plex.Entry>> {
+    if (!plexLinked || activeProfile.kids) return emptyMap()
+    val k = if (shows) 1 else 0
+    plexIndexCache[k]?.let { (at, m) -> if (System.currentTimeMillis() - at < 3_600_000L) return m }
+    val list = runCatching { plexFeature.allOf(shows) }.getOrDefault(emptyList())
+    val m = withContext(Dispatchers.Default) {
+        list.filter { if (shows) it.isShow else it.type == "movie" }
+            .groupBy { norm(com.titanejstudios.tuner.data.FilmName.parse(it.title).first) }
+    }
+    if (list.isNotEmpty()) plexIndexCache[k] = System.currentTimeMillis() to m
+    return m
 }
