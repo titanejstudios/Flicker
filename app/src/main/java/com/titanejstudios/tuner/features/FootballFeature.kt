@@ -30,6 +30,8 @@ class FootballFeature(
     var loadingFixtures by mutableStateOf(false); private set
     /** Set when ESPN couldn't be reached (the guide is used instead). */
     var fixturesStatus by mutableStateOf<String?>(null); private set
+    /** The last look-up came back with nothing (failed or empty): worth one more try shortly. */
+    var emptyAnswer = false; private set
     var teamList by mutableStateOf(readTeamList()); private set
     /** Followed name → sport key (Espn.SPORTS); teams from before default to football. */
     var teamSports by mutableStateOf(readTeamSports()); private set
@@ -187,9 +189,12 @@ class FootballFeature(
             val list = got.filter { it.kickoff > now - 3 * 3_600_000L && !it.finished }.distinctBy { it.id }.sortedBy { it.kickoff }
             if (list.isEmpty() && failed) {
                 fixturesStatus = "Couldn't reach ESPN for fixtures – showing games from the TV guide"
+                emptyAnswer = true
                 return
             }
-            fixturesStatus = null
+            // ESPN answered but with nothing at all for any of your teams: that's usually ESPN having a moment.
+            emptyAnswer = list.isEmpty()
+            fixturesStatus = if (emptyAnswer) "ESPN didn't send any fixtures – showing games from All fixtures and the TV guide" else null
             fixtures = list
             store.espnFixtures = JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()
         } finally {

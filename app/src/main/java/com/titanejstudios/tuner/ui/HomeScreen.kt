@@ -841,8 +841,18 @@ fun HomeScreen(vm: TunerViewModel) {
                 }
             }
 
+            // A linked phone playing something: offer to carry it on here (looked for every 30 seconds).
+            LaunchedEffect(Unit) {
+                while (true) {
+                    vm.checkPhonesPlaying()
+                    kotlinx.coroutines.delay(30_000L)
+                }
+            }
             // Quick buttons (they scroll sideways when there are a lot).
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                vm.phonePlaying?.let { (p, st) ->
+                    item { PillButton("📺  Watch on here: " + st.optString("title") + " (" + p.name + ")", { vm.watchHereFrom(p, st) }, compact = true, selected = true) }
+                }
                 // The channel you normally watch at this time (the news at 6, say).
                 vm.usualOffer?.let { u -> item { PillButton("★  Your usual: ${u.name}", { vm.playUsual() }, compact = true, selected = true) } }
                 // Your team: match day (watch it), or the next fixture.
