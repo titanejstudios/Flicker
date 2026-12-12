@@ -153,7 +153,7 @@ class CloudSyncFeature(
         status = "Getting a code…"
         signInJob = scope.launch {
             val d = withContext(Dispatchers.IO) { runCatching { drive.startSignIn() } }.getOrElse {
-                status = "Couldn't reach Google: ${it.message}"
+                status = "Couldn't reach Google – ${com.titanejstudios.tuner.data.NetError.brief(it)}"
                 return@launch
             }
             code = d

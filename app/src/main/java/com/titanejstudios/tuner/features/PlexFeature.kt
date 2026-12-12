@@ -82,7 +82,7 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
         job = scope.launch {
             val plex = client()
             val pin = withContext(Dispatchers.IO) { runCatching { plex.createPin() } }.getOrElse {
-                status = "Couldn't reach Plex: ${it.message}"
+                status = "Couldn't reach Plex – ${com.titanejstudios.tuner.data.NetError.brief(it)}"
                 return@launch
             }
             code = pin.code
@@ -186,7 +186,7 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
                 libraryStatus = if (list.isEmpty()) {
                     if (servers.isEmpty()) "No Plex server answered on this network" else "No film or TV libraries found"
                 } else null
-            }.onFailure { libraryStatus = "Couldn't reach Plex: ${it.message}" }
+            }.onFailure { libraryStatus = "Couldn't reach Plex – ${com.titanejstudios.tuner.data.NetError.brief(it)}" }
         }
     }
 
@@ -393,7 +393,7 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
                 libraryStatus = null
             }.onFailure {
                 AppLog.warn("Plex: couldn't load ${section.title}", it)
-                libraryStatus = "Couldn't load ${section.title}: ${it.message}"
+                libraryStatus = "Couldn't load ${section.title} – ${com.titanejstudios.tuner.data.NetError.brief(it)}"
             }
         }
     }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +54,7 @@ import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.data.Episode
 import com.titanejstudios.tuner.data.ResumeEntry
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** "★ 6.5" from a provider's rating ("6.5", "3.497", "0" → none). */
 internal fun ratingLabel(raw: String?): String? {
@@ -540,7 +542,13 @@ val paneA: @Composable (Modifier) -> Unit = { pane ->
                 return@Column
             }
             if (eps.isEmpty()) {
-                CenterMessage("No episodes found")
+                val problem = vm.episodesError
+                if (problem == null) CenterMessage("No episodes found")
+                else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(problem, color = TunerColors.TextPrimary, fontSize = 18.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
+                    Spacer(Modifier.height(14.dp))
+                    PillButton("↻ Try again", { vm.retryEpisodes() }, selected = true)
+                }
                 return@Column
             }
             // How far through the whole series, and a way back to the very first episode.
@@ -1004,9 +1012,10 @@ internal fun heroPicks(rows: Map<com.titanejstudios.tuner.integrations.Tmdb.Serv
 
 /** The big picture at the top: backdrop, title, a few words, ▶ Play (or Open) and More info. Changes every 10 seconds. */
 @Composable
-internal fun StreamHero(vm: TunerViewModel, picks: List<HeroPick>, compact: Boolean, playFocus: FocusRequester? = null) {
+internal fun StreamHero(vm: TunerViewModel, picks: List<HeroPick>, compact: Boolean, playFocus: FocusRequester? = null, onButtonsFocused: () -> Unit = {}) {
     StreamHeroCard(
         picks, compact, playFocus,
+        onButtonsFocused = onButtonsFocused,
         onPrimary = { p -> if (p.yours) vm.chooseLikePickFromBrowse(p) else vm.addWatchFor(p.part.title) },
         onInfo = { p -> vm.openFilmInfo(p.part.title, p.series) },
         // Its trailer, silently behind it (the "Trailers play silently" setting; never in Lite mode).
@@ -1024,6 +1033,8 @@ internal fun StreamHeroCard(
     onInfo: (com.titanejstudios.tuner.LikePick) -> Unit,
     /** Looks up a title's trailer (YouTube id), or null for no trailers. */
     trailerFor: (suspend (com.titanejstudios.tuner.LikePick) -> String?)? = null,
+    /** Its buttons got the focus (TVs scroll right to the top, so the whole feature shows). */
+    onButtonsFocused: () -> Unit = {},
 ) {
     if (picks.isEmpty()) return
     var index by remember(picks) { mutableStateOf(0) }
@@ -1052,42 +1063,47 @@ internal fun StreamHeroCard(
         trailer = key
     }
     val yours = p.yours
+    // At least this tall, and taller when a long title needs it (it used to clip the top off).
     Box(
-        Modifier.fillMaxWidth().height(if (compact) 210.dp else 300.dp).clip(RoundedCornerShape(16.dp)).background(TunerColors.Panel),
+        Modifier.fillMaxWidth().heightIn(min = if (compact) 210.dp else 300.dp).clip(RoundedCornerShape(16.dp)).background(TunerColors.Panel),
     ) {
-        AsyncImage(model = p.part.backdrop, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        AsyncImage(model = p.part.backdrop, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
         // The trailer over the picture: the whole card on a phone, the right-hand 16:9 on a TV (the words stay on the left).
         trailer?.let { id ->
             androidx.compose.runtime.key(id) {
-                MutedTrailer(
-                    id,
-                    if (compact) Modifier.fillMaxSize()
-                    else Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f),
-                )
+                Box(Modifier.matchParentSize()) {
+                    MutedTrailer(
+                        id,
+                        if (compact) Modifier.fillMaxSize()
+                        else Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f),
+                    )
+                }
             }
         }
         Box(
-            Modifier.fillMaxSize().background(
+            Modifier.matchParentSize().background(
                 androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xEE000000), Color(0x99000000), Color(0x00000000))),
             ),
         )
         Column(
-            Modifier.fillMaxHeight().fillMaxWidth(if (compact) 0.85f else 0.55f).padding(if (compact) 14.dp else 28.dp),
-            verticalArrangement = Arrangement.Bottom,
+            Modifier.align(Alignment.BottomStart).fillMaxWidth(if (compact) 0.85f else 0.55f).padding(if (compact) 14.dp else 24.dp),
         ) {
             Text("Popular on ${h.service}" + if (yours) "  ·  ▶ YOURS" else "", color = TunerColors.Accent, fontSize = if (compact) 12.sp else 15.sp, fontWeight = FontWeight.Bold)
-            Text(p.part.title, color = Color.White, fontSize = if (compact) 22.sp else 34.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(p.part.title, color = Color.White, fontSize = if (compact) 22.sp else 30.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = if (compact) 26.sp else 34.sp)
             Text(
                 listOfNotNull(p.part.year, p.part.rating?.let { "★ " + String.format(java.util.Locale.UK, "%.1f", it) }).joinToString("  ·  "),
                 color = Color(0xFFD5DCF2), fontSize = if (compact) 12.sp else 15.sp,
             )
             p.part.overview?.let {
-                Text(it, color = Color(0xFFD5DCF2), fontSize = if (compact) 12.sp else 15.sp, maxLines = if (compact) 2 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                Text(it, color = Color(0xFFD5DCF2), fontSize = if (compact) 12.sp else 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
             }
             Spacer(Modifier.height(10.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.onFocusChanged { focused = it.hasFocus },
+                modifier = Modifier.onFocusChanged {
+                    focused = it.hasFocus
+                    if (it.hasFocus) onButtonsFocused()
+                },
             ) {
                 PillButton(
                     if (yours) (if (p.show != null || p.plex?.isShow == true) "▶ Open" else "▶ Play") else "🔎 Watch for",
@@ -1228,8 +1244,12 @@ private fun <T> TvBrowse(
             PillButton(switchLabel, onSwitch, compact = true)
         }
         Spacer(Modifier.height(12.dp))
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
-            if (hero.isNotEmpty()) item(key = "hero") { StreamHero(vm, hero, compact = false, playFocus = heroFocus) }
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
+            if (hero.isNotEmpty()) item(key = "hero") {
+                StreamHero(vm, hero, compact = false, playFocus = heroFocus, onButtonsFocused = { scope.launch { listState.animateScrollToItem(0) } })
+            }
             if (continueEntries.isNotEmpty()) {
                 item(key = "h-cont") { Text("Carry on watching", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
                 item(key = "r-cont") {

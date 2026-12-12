@@ -106,7 +106,7 @@ class UpdateFeature(private val context: Context, private val store: Store, priv
                     available != null -> "Version ${rel.version} is available – press Install"
                     else -> "You're up to date ($installedVersion)"
                 }
-            }.onFailure { status = "Couldn't check: ${it.message}" }
+            }.onFailure { status = "Couldn't check – ${com.titanejstudios.tuner.data.NetError.brief(it)}" }
         }
     }
 
