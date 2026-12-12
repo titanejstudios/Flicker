@@ -9,8 +9,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 // "More like this" on a film's or series' info card: TMDB's suggestions, and where you can watch each.
@@ -38,14 +38,14 @@ internal suspend fun TunerViewModel.moreLikeThis(info: Tmdb.Info, isSeries: Bool
 }
 
 /** Each of [parts] with where you can watch it: your films or series, or on TV in the next week. */
-internal suspend fun TunerViewModel.matchParts(parts: List<Tmdb.Part>, isSeries: Boolean): List<LikePick> {
+internal suspend fun TunerViewModel.matchParts(parts: List<Tmdb.Part>, isSeries: Boolean, loadPlex: Boolean = true): List<LikePick> {
     if (parts.isEmpty()) return emptyList()
     if (hasVod) {
         if (!isSeries && movies == null) loadMovies()
         if (isSeries && series == null) loadSeries()
     }
     val shows = series.orEmpty()
-    val plexIndex = plexIndex(isSeries)
+    val plexIndex = plexIndex(isSeries, load = loadPlex)
     val guide = epg
     val chans = allChannels.filter { isAllowed(it) }.associateBy { it.id }
     val now = System.currentTimeMillis()
@@ -117,8 +117,9 @@ private suspend fun TunerViewModel.netflixTop10Parts(key: String, isSeries: Bool
 }
 
 /**
- * Loads the Top 10 and "Popular on…" rows for films or series: every service at once, each row shown
- * as soon as it's ready. Then the other kind is fetched quietly, so switching Films ⇄ Series is quick.
+ * Loads the Top 10 and "Popular on…" rows for films or series. They show as soon as TMDB's lists are in
+ * (matched against your provider's films and series, all in one go); then your Plex copies (▶ YOURS) and
+ * Netflix's official UK chart are filled in when they're ready. Then the other kind is fetched quietly.
  */
 fun TunerViewModel.loadStreamingRows(isSeries: Boolean) {
     val key = tmdbKey ?: return
@@ -128,24 +129,38 @@ fun TunerViewModel.loadStreamingRows(isSeries: Boolean) {
     if (streamRowsLoading.contains(tag)) return
     streamRowsLoading = streamRowsLoading + tag
     if (isSeries) streamBusySeries = true else streamBusyFilms = true
+    fun publish(rows: Map<Tmdb.Service, StreamRow>) {
+        if (rows.isEmpty()) return
+        if (isSeries) streamRowsSeries = rows else streamRowsFilms = rows
+    }
     viewModelScope.launch {
-        Tmdb.SERVICES.map { svc ->
-            launch {
-                val parts = withContext(Dispatchers.IO) { runCatching { Tmdb.popularOn(key, svc, isSeries) }.getOrDefault(emptyList()) }
-                val official = if (svc.key == "netflix") netflixTop10Parts(key, isSeries) else null
-                val top = official ?: parts.take(10)
-                if (top.isEmpty()) return@launch
-                val rest = parts.filter { p -> top.none { it.title.equals(p.title, ignoreCase = true) } }
-                val row = StreamRow(
-                    if (official != null) "Top 10 on Netflix in the UK this week" else "Top 10 popular on ${svc.name}",
-                    matchParts(top, isSeries), matchParts(rest, isSeries),
+        // Every service's list at once (each is kept for 6 hours).
+        val lists = withContext(Dispatchers.IO) {
+            Tmdb.SERVICES.map { svc -> async { svc to runCatching { Tmdb.popularOn(key, svc, isSeries) }.getOrDefault(emptyList()) } }.awaitAll()
+        }.filter { it.second.isNotEmpty() }
+        suspend fun build(netflix: List<Tmdb.Part>?, loadPlex: Boolean): Map<Tmdb.Service, StreamRow> {
+            val tops = lists.associate { (svc, parts) -> svc to (if (svc.key == "netflix" && netflix != null) netflix else parts.take(10)) }
+            val rests = lists.associate { (svc, parts) -> svc to parts.filter { p -> tops[svc].orEmpty().none { it.title.equals(p.title, ignoreCase = true) } } }
+            fun id(p: Tmdb.Part) = p.title.lowercase() + "|" + p.year
+            val all = (tops.values.flatten() + rests.values.flatten()).distinctBy(::id)
+            // One look through your films, series, Plex and the guide for all of them.
+            val picks = matchParts(all, isSeries, loadPlex).associateBy { id(it.part) }
+            return lists.associate { (svc, _) ->
+                svc to StreamRow(
+                    if (svc.key == "netflix" && netflix != null) "Top 10 on Netflix in the UK this week" else "Top 10 popular on ${svc.name}",
+                    tops[svc].orEmpty().mapNotNull { picks[id(it)] },
+                    rests[svc].orEmpty().mapNotNull { picks[id(it)] },
                 )
-                if (isSeries) streamRowsSeries = streamRowsSeries + (svc to row) else streamRowsFilms = streamRowsFilms + (svc to row)
             }
-        }.joinAll()
+        }
+        // Straight away: with whatever Plex copies are already known.
+        publish(build(null, loadPlex = false))
         if (isSeries) streamBusySeries = false else streamBusyFilms = false
+        // Then Netflix's official chart and your Plex library, filled in when they're ready.
+        val netflix = if (lists.any { it.first.key == "netflix" }) netflixTop10Parts(key, isSeries) else null
+        publish(build(netflix, loadPlex = true))
         streamRowsLoading = streamRowsLoading - tag
-        // Get the other kind ready in the background (kept for 6 hours).
+        // Get the other kind ready in the background.
         withContext(Dispatchers.IO) {
             Tmdb.SERVICES.map { svc -> async { runCatching { Tmdb.popularOn(key, svc, !isSeries) } } }.awaitAll()
         }
@@ -167,18 +182,28 @@ private fun TunerViewModel.openPlexPick(e: com.titanejstudios.tuner.integrations
     if (e.isShow) openPlexShow(e) else playPlexEntry(e)
 }
 
-/** Your Plex films (or shows) by tidied-up title, kept for an hour (empty without Plex). */
-private suspend fun TunerViewModel.plexIndex(shows: Boolean): Map<String, List<com.titanejstudios.tuner.integrations.Plex.Entry>> {
+/**
+ * Your Plex films (or shows) by tidied-up title, kept for an hour (empty without Plex). Read once at a
+ * time (the rows all asking at once read the whole library over and over); with [load] false, only
+ * what's already been read.
+ */
+private suspend fun TunerViewModel.plexIndex(shows: Boolean, load: Boolean = true): Map<String, List<com.titanejstudios.tuner.integrations.Plex.Entry>> {
     if (!plexLinked || activeProfile.kids) return emptyMap()
     val k = if (shows) 1 else 0
-    plexIndexCache[k]?.let { (at, m) -> if (System.currentTimeMillis() - at < 3_600_000L) return m }
-    val list = runCatching { plexFeature.allOf(shows) }.getOrDefault(emptyList())
-    val m = withContext(Dispatchers.Default) {
-        list.filter { if (shows) it.isShow else it.type == "movie" }
-            .groupBy { norm(com.titanejstudios.tuner.data.FilmName.parse(it.title).first) }
+    fun fresh() = plexIndexCache[k]?.takeIf { (at, _) -> System.currentTimeMillis() - at < 3_600_000L }?.second
+    fresh()?.let { return it }
+    if (!load) return plexIndexCache[k]?.second.orEmpty()
+    return plexIndexLock.withLock {
+        fresh() ?: run {
+            val list = runCatching { plexFeature.allOf(shows) }.getOrDefault(emptyList())
+            val m = withContext(Dispatchers.Default) {
+                list.filter { if (shows) it.isShow else it.type == "movie" }
+                    .groupBy { norm(com.titanejstudios.tuner.data.FilmName.parse(it.title).first) }
+            }
+            if (list.isNotEmpty()) plexIndexCache[k] = System.currentTimeMillis() to m
+            m
+        }
     }
-    if (list.isNotEmpty()) plexIndexCache[k] = System.currentTimeMillis() to m
-    return m
 }
 
 /** A title's trailer on YouTube (from TMDB; looked-up titles are remembered), or null. */
