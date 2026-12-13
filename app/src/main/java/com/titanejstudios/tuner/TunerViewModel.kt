@@ -6674,7 +6674,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     fun playSeriesPart(p: SeriesPart) {
         val f = p.film
         if (f == null) {
-            showNotice("${p.part.title} isn't in your films")
+            // Not your provider's: your Plex copy (info card with ▶ Play), else its info.
+            openInfoLookingOnPlex(p.part.title, p.part.year, series = false)
             return
         }
         closeFilmInfo()

@@ -53,7 +53,7 @@ fun TunerViewModel.haChooseList(entity: String) {
     store.haAt = System.currentTimeMillis()
     cloud.syncNow()
     refreshHaWatchlist(force = true)
-    showNotice("Watchlist linked – it shows in My list on Home" + if (cloud.signedIn) ", and on your other devices shortly" else "")
+    showNotice("Watchlist linked – it shows in My list on Home, Films and Series" + if (cloud.signedIn) ", and on your other devices shortly" else "")
 }
 
 /**

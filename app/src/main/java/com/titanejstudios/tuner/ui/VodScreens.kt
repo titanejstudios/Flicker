@@ -8,6 +8,8 @@ import com.titanejstudios.tuner.chooseLikePickFromBrowse
 import com.titanejstudios.tuner.addWatchFor
 import com.titanejstudios.tuner.trailerKeyFor
 import com.titanejstudios.tuner.loadStreamingRows
+import com.titanejstudios.tuner.haTickOff
+import com.titanejstudios.tuner.refreshHaWatchlist
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -730,6 +732,8 @@ private fun <T> PhoneCatalogue(
     serverLabel: String = "",
 ) {
     val vm = info.vm
+    var haHold by remember { mutableStateOf<com.titanejstudios.tuner.LikePick?>(null) }
+    LaunchedEffect(Unit) { vm.refreshHaWatchlist() }
     var category by remember { mutableStateOf(BROWSE) }
     var sort by remember { mutableStateOf("new") }
     var query by remember { mutableStateOf("") }
@@ -854,7 +858,7 @@ private fun <T> PhoneCatalogue(
                             }
                         }
                     }
-                    row("★ My list", myList, null)
+                    myListRow(vm, info.isSeries, myList, tile, 112.dp, 18.sp) { haHold = it }
                     streamRows(vm, rowsMap, if (info.isSeries) vm.streamBusySeries else vm.streamBusyFilms, 112.dp, 18.sp)
                     row("Recently added", recent) { sort = "new"; category = ALL_ITEMS }
                     row("Top rated", top) { sort = "rating"; category = ALL_ITEMS }
@@ -881,6 +885,7 @@ private fun <T> PhoneCatalogue(
             onDismiss = { menu = false },
         )
     }
+    haHold?.let { HaHoldMenu(vm, it) { haHold = null } }
 }
 
 @Composable
@@ -1179,7 +1184,7 @@ internal fun RankedTile(rank: Int, pick: com.titanejstudios.tuner.LikePick, widt
             softWrap = false,
             modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 24.dp),
         )
-        Box(Modifier.align(Alignment.TopEnd)) { LikeTile(pick, width, onClick) }
+        Box(Modifier.align(Alignment.TopEnd)) { LikeTile(pick, width, onClick = onClick) }
     }
 }
 
@@ -1210,6 +1215,8 @@ private fun <T> TvBrowse(
     onEverything: (() -> Unit)?,
 ) {
     val vm = info.vm
+    var haHold by remember { mutableStateOf<com.titanejstudios.tuner.LikePick?>(null) }
+    LaunchedEffect(Unit) { vm.refreshHaWatchlist() }
     val rowsMap = if (info.isSeries) vm.streamRowsSeries else vm.streamRowsFilms
     val hero = remember(rowsMap) { heroPicks(rowsMap) }
     val recent = remember(all) { all.sortedByDescending { addedOrder(info.idOf(it)) }.take(30) }
@@ -1300,11 +1307,56 @@ private fun <T> TvBrowse(
                     }
                 }
             }
-            row("★ My list", myList)
+            myListRow(vm, info.isSeries, myList, tile, 140.dp, 20.sp) { haHold = it }
             streamRows(vm, rowsMap, if (info.isSeries) vm.streamBusySeries else vm.streamBusyFilms, 140.dp, 20.sp)
             row("Recently added", recent)
             row("Top rated", top)
             for (c in categories.take(20)) row(c, byCategory[c].orEmpty().sortedByDescending { addedOrder(info.idOf(it)) }.take(20))
         }
     }
+    haHold?.let { HaHoldMenu(vm, it) { haHold = null } }
+}
+
+/** Your Home Assistant watchlist titles for this page: films on Films, series on Series (unknown ones on both). */
+internal fun haPicksFor(vm: TunerViewModel, series: Boolean): List<com.titanejstudios.tuner.LikePick> =
+    if (vm.activeProfile.kids) emptyList() else vm.haPicks.map { it.second }.filter { p ->
+        p.series == series || (!p.yours && p.part.year == null && p.part.poster == null)
+    }
+
+/**
+ * ★ My list: your Home Assistant watchlist first (OK for info, hold for ✓ Done), then the titles
+ * you've saved in Flicker.
+ */
+internal fun <T> androidx.compose.foundation.lazy.LazyListScope.myListRow(
+    vm: TunerViewModel,
+    series: Boolean,
+    myList: List<T>,
+    tile: @Composable (T, Modifier) -> Unit,
+    tileWidth: androidx.compose.ui.unit.Dp,
+    titleSize: androidx.compose.ui.unit.TextUnit,
+    onHold: (com.titanejstudios.tuner.LikePick) -> Unit,
+) {
+    val ha = haPicksFor(vm, series)
+    if (ha.isEmpty() && myList.isEmpty()) return
+    item(key = "h-mylist") { Text("★ My list", color = Color.White, fontSize = titleSize, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+    item(key = "r-mylist") {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(ha.size) { i -> LikeTile(ha[i], tileWidth, onLongClick = { onHold(ha[i]) }) { vm.openLikePickInfo(ha[i]) } }
+            items(myList.size) { i -> tile(myList[i], Modifier.width(tileWidth)) }
+        }
+    }
+}
+
+/** Hold on a Home Assistant watchlist title: tick it off, or its info. */
+@Composable
+private fun HaHoldMenu(vm: TunerViewModel, p: com.titanejstudios.tuner.LikePick, onDismiss: () -> Unit) {
+    MenuDialog(
+        title = p.part.title,
+        subtitle = "On your Home Assistant watchlist",
+        items = listOf(
+            MenuItem("✓ Done – tick it off") { vm.haTickOff(p.part.title) },
+            MenuItem("ℹ More info") { vm.openLikePickInfo(p) },
+        ),
+        onDismiss = onDismiss,
+    )
 }
