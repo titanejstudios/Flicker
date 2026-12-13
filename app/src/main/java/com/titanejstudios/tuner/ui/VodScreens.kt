@@ -1,5 +1,8 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.openPlexItemInfo
+import com.titanejstudios.tuner.openMovieInfo
+import com.titanejstudios.tuner.openLikePickInfo
 import com.titanejstudios.tuner.clearMood
 import com.titanejstudios.tuner.chooseLikePickFromBrowse
 import com.titanejstudios.tuner.addWatchFor
@@ -382,7 +385,7 @@ fun MoviesScreen(vm: TunerViewModel) {
                 caption = listOfNotNull(vm.ratingLabelFor(m.name, false, m.rating), if (vm.inWatchlist(m.id)) "✓ My list" else null)
                     .joinToString("  ·  ").ifEmpty { null },
                 progress = r?.let { if (it.durationMs > 0) it.positionMs.toFloat() / it.durationMs else null },
-                onClick = { if (r != null) resumeAsk = m else vm.playMovie(m, fromStart = true) },
+                onClick = { vm.openMovieInfo(m) },
                 onLongClick = { menuFor = m },
                 modifier = mod,
             )
@@ -815,10 +818,19 @@ private fun <T> PhoneCatalogue(
                 val hero = remember(rowsMap) { heroPicks(rowsMap) }
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
                     if (hero.isNotEmpty()) item(key = "hero") { StreamHero(vm, hero, compact = true) }
-                    if (continueEntries.isNotEmpty()) {
+                    val plexGoing = vm.myPlexItems.filter { (it.subtitle?.let { t -> Regex("^S\\d+ E\\d+").containsMatchIn(t) } == true) == info.isSeries }
+                    if (continueEntries.isNotEmpty() || plexGoing.isNotEmpty()) {
                         item(key = "h-cont") { RowTitle("Carry on watching", null) }
                         item(key = "r-cont") {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(plexGoing.size) { pi -> val it = plexGoing[pi]
+                                    PosterCard(
+                                        title = it.title, image = it.image,
+                                        caption = listOfNotNull(it.subtitle?.substringBefore("  "), "Plex").joinToString(" · "),
+                                        progress = if (it.durationMs > 0) it.viewOffsetMs.toFloat() / it.durationMs else null,
+                                        onClick = { vm.openPlexItemInfo(it) }, modifier = Modifier.width(112.dp),
+                                    )
+                                }
                                 items(continueEntries.size) { ci -> val e = continueEntries[ci]
                                     PosterCard(
                                         title = e.title, image = e.poster,
@@ -843,8 +855,8 @@ private fun <T> PhoneCatalogue(
                         }
                     }
                     row("★ My list", myList, null)
-                    row("Recently added", recent) { sort = "new"; category = ALL_ITEMS }
                     streamRows(vm, rowsMap, if (info.isSeries) vm.streamBusySeries else vm.streamBusyFilms, 112.dp, 18.sp)
+                    row("Recently added", recent) { sort = "new"; category = ALL_ITEMS }
                     row("Top rated", top) { sort = "rating"; category = ALL_ITEMS }
                     for (c in categories.take(20)) {
                         row(c, byCategory[c].orEmpty().sortedByDescending { addedOrder(info.idOf(it)) }.take(20)) { category = c }
@@ -1137,7 +1149,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.streamRows(
             }
             item(key = "tr-" + svc.key) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(r.top.size) { i -> RankedTile(i + 1, r.top[i], tileWidth) { vm.chooseLikePickFromBrowse(r.top[i]) } }
+                    items(r.top.size) { i -> RankedTile(i + 1, r.top[i], tileWidth) { vm.openLikePickInfo(r.top[i]) } }
                 }
             }
         }
@@ -1147,7 +1159,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.streamRows(
             }
             item(key = "sr-" + svc.key) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(r.rest.size) { i -> LikeTile(r.rest[i], tileWidth) { vm.chooseLikePickFromBrowse(r.rest[i]) } }
+                    items(r.rest.size) { i -> LikeTile(r.rest[i], tileWidth) { vm.openLikePickInfo(r.rest[i]) } }
                 }
             }
         }
@@ -1250,10 +1262,21 @@ private fun <T> TvBrowse(
             if (hero.isNotEmpty()) item(key = "hero") {
                 StreamHero(vm, hero, compact = false, playFocus = heroFocus, onButtonsFocused = { scope.launch { listState.animateScrollToItem(0) } })
             }
-            if (continueEntries.isNotEmpty()) {
+            // Carry on watching: your provider's and your Plex's, part-watched.
+            val plexGoing = vm.myPlexItems.filter { (it.subtitle?.let { s -> Regex("^S\\d+ E\\d+").containsMatchIn(s) } == true) == info.isSeries }
+            if (continueEntries.isNotEmpty() || plexGoing.isNotEmpty()) {
                 item(key = "h-cont") { Text("Carry on watching", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
                 item(key = "r-cont") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(plexGoing.size) { pi ->
+                            val it = plexGoing[pi]
+                            PosterCard(
+                                title = it.title, image = it.image,
+                                caption = listOfNotNull(it.subtitle?.substringBefore("  "), "Plex").joinToString(" · "),
+                                progress = if (it.durationMs > 0) it.viewOffsetMs.toFloat() / it.durationMs else null,
+                                onClick = { vm.openPlexItemInfo(it) }, modifier = Modifier.width(140.dp),
+                            )
+                        }
                         items(continueEntries.size) { ci ->
                             val e = continueEntries[ci]
                             PosterCard(
@@ -1278,8 +1301,8 @@ private fun <T> TvBrowse(
                 }
             }
             row("★ My list", myList)
-            row("Recently added", recent)
             streamRows(vm, rowsMap, if (info.isSeries) vm.streamBusySeries else vm.streamBusyFilms, 140.dp, 20.sp)
+            row("Recently added", recent)
             row("Top rated", top)
             for (c in categories.take(20)) row(c, byCategory[c].orEmpty().sortedByDescending { addedOrder(info.idOf(it)) }.take(20))
         }

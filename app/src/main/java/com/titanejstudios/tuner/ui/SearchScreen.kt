@@ -1,5 +1,7 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.openPlexEntryInfo
+import com.titanejstudios.tuner.openMovieInfo
 import com.titanejstudios.tuner.clearRecentSearches
 import com.titanejstudios.tuner.forgetSearch
 import com.titanejstudios.tuner.loadRecentSearches
@@ -255,7 +257,7 @@ fun SearchScreen(vm: TunerViewModel) {
                                 image = e.image,
                                 caption = listOfNotNull(e.year, e.library).joinToString("  ·  ").ifEmpty { null },
                                 progress = null,
-                                onClick = { vm.rememberSearch(vm.searchQuery); if (e.isShow) vm.openPlexShow(e) else vm.playPlexEntry(e) },
+                                onClick = { vm.rememberSearch(vm.searchQuery); vm.openPlexEntryInfo(e) },
                                 modifier = Modifier.width(118.dp),
                             )
                         }
@@ -289,7 +291,7 @@ fun SearchScreen(vm: TunerViewModel) {
                             val m = results.films[i]
                             PosterCard(
                                 title = m.name, image = m.poster, caption = m.category, progress = null,
-                                onClick = { vm.rememberSearch(vm.searchQuery); vm.playMovie(m, fromStart = false) },
+                                onClick = { vm.rememberSearch(vm.searchQuery); vm.openMovieInfo(m) },
                                 modifier = Modifier.width(118.dp),
                             )
                         }

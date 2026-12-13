@@ -211,3 +211,47 @@ internal suspend fun TunerViewModel.trailerKeyFor(title: String, isSeries: Boole
     val key = tmdbKey ?: return null
     return withContext(Dispatchers.IO) { runCatching { Tmdb.lookup(key, title, isSeries)?.trailerKey }.getOrNull() }
 }
+
+
+/** The info card's buttons for something you have: ▶ Play or Resume, and Play from the start. */
+class InfoPlay(val label: String, val play: () -> Unit, val fromStart: (() -> Unit)? = null)
+
+/** A Plex film or show: its info first (▶ Play / Resume, or ▶ Episodes for a show). */
+fun TunerViewModel.openPlexEntryInfo(e: com.titanejstudios.tuner.integrations.Plex.Entry) {
+    val name = e.title + (e.year?.let { " ($it)" } ?: "")
+    if (e.isShow) {
+        openFilmInfo(name, true, InfoPlay("▶ Episodes", { openPlexShow(e) }))
+        return
+    }
+    val partWay = e.viewOffsetMs > 0
+    openFilmInfo(
+        name, false,
+        InfoPlay(if (partWay) "▶ Resume" else "▶ Play", { playPlexEntry(e) }, if (partWay) ({ playPlexEntry(e, fromStart = true) }) else null),
+    )
+}
+
+/** Carry on watching on Plex: its info first, with ▶ Resume (an episode shows its show's info). */
+fun TunerViewModel.openPlexItemInfo(item: com.titanejstudios.tuner.integrations.Plex.Item) {
+    val episode = item.subtitle?.let { Regex("^S\\d+ E\\d+").containsMatchIn(it) } == true
+    val label = if (episode) "▶ Resume " + item.subtitle.orEmpty().substringBefore("  ") else "▶ Resume"
+    openFilmInfo(item.title, episode, InfoPlay(label, { playPlex(item) }, { playPlex(item, fromStart = true) }))
+}
+
+/** One of your provider's films: its info first, with ▶ Play or Resume. */
+fun TunerViewModel.openMovieInfo(m: VodItem) {
+    val partWay = (resume[m.id]?.positionMs ?: 0L) > 0
+    openFilmInfo(
+        m.name, false,
+        InfoPlay(if (partWay) "▶ Resume" else "▶ Play", { playMovie(m, fromStart = false) }, if (partWay) ({ playMovie(m, fromStart = true) }) else null),
+    )
+}
+
+/** A tile in Top 10 / Popular on… / More like this: your copy's info first (its ▶ Play is there). */
+fun TunerViewModel.openLikePickInfo(p: LikePick) {
+    when {
+        p.film != null -> openMovieInfo(p.film)
+        p.plex != null -> openPlexEntryInfo(p.plex)
+        p.show != null -> openSeriesDetail(p.show)
+        else -> openFilmInfo(p.part.title, p.series)
+    }
+}

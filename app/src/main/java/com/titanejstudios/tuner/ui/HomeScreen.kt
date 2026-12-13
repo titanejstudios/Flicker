@@ -2,6 +2,10 @@
 
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.openPlexItemInfo
+import com.titanejstudios.tuner.openPlexEntryInfo
+import com.titanejstudios.tuner.openMovieInfo
+import com.titanejstudios.tuner.openLikePickInfo
 import com.titanejstudios.tuner.loadKidsPicks
 import com.titanejstudios.tuner.followTvNow
 import com.titanejstudios.tuner.spoilerSafe
@@ -90,7 +94,7 @@ private fun likeCard(vm: TunerViewModel, p: com.titanejstudios.tuner.LikePick, t
         key = "t10" + tag + p.part.title, tag = tag, tagBg = TunerColors.Accent, tagFg = Color.White,
         title = p.part.title, line1 = if (p.yours) "▶ Yours" else "Netflix", line2 = p.part.year,
         image = p.part.poster, poster = true, channel = null, progress = null, progressColor = TunerColors.Accent,
-        onClick = { vm.chooseLikePickFromBrowse(p) }, onLongClick = { vm.openFilmInfo(p.part.title, p.series) },
+        onClick = { vm.openLikePickInfo(p) }, onLongClick = { vm.chooseLikePickFromBrowse(p) },
         hero = HeroInfo(title, if (p.yours) "Yours – OK to watch" else "On Netflix – OK for info", p.part.overview, null, p.part.backdrop ?: p.part.poster, wide = p.part.backdrop != null, label = "TOP 10 IN THE UK"),
     )
 }
@@ -289,7 +293,7 @@ private fun plexItemCard(vm: TunerViewModel, item: com.titanejstudios.tuner.inte
         channel = null,
         progress = if (item.durationMs > 0) item.viewOffsetMs.toFloat() / item.durationMs else null,
         progressColor = PlexGold,
-        onClick = { vm.playPlex(item) },
+        onClick = { vm.openPlexItemInfo(item) },
         onLongClick = onMenu,
         hero = HeroInfo(item.title, listOfNotNull(item.subtitle, left, "on Plex").joinToString("  ·  "), null, null, item.image,
             label = "CONTINUE ON PLEX"),
@@ -357,7 +361,7 @@ private fun plexEntryCard(vm: TunerViewModel, e: com.titanejstudios.tuner.integr
         channel = null,
         progress = null,
         progressColor = PlexGold,
-        onClick = { if (e.isShow) vm.openPlexShow(e) else vm.playPlexEntry(e) },
+        onClick = { vm.openPlexEntryInfo(e) },
         onLongClick = null,
         hero = HeroInfo(
             e.title,
@@ -413,7 +417,7 @@ private fun filmCard(vm: TunerViewModel, m: com.titanejstudios.tuner.data.VodIte
     channel = null,
     progress = null,
     progressColor = TunerColors.Accent,
-    onClick = { vm.playMovie(m, fromStart = false) },
+    onClick = { vm.openMovieInfo(m) },
     onLongClick = null,
     hero = HeroInfo(m.name, m.category, null, null, m.poster, wide = false, label = "LIKE THE LAST FILM YOU WATCHED"),
 )
@@ -797,6 +801,8 @@ fun HomeScreen(vm: TunerViewModel) {
     }
 
     var hero by remember { mutableStateOf<HeroInfo?>(null) }
+    // How many tiles you've been on (the first is where Home put you).
+    var tileMoves by remember { mutableStateOf(0) }
     val firstCardHero = rows.firstOrNull()?.let { cards[it]?.firstOrNull()?.hero }
     val h = hero ?: firstCardHero
 
@@ -870,6 +876,14 @@ fun HomeScreen(vm: TunerViewModel) {
                 val rowsSpec = remember(outerSpec, headroom) { rowTitleSpec(outerSpec, headroom) }
                 val homeList = androidx.compose.foundation.lazy.rememberLazyListState()
                 val listScope = androidx.compose.runtime.rememberCoroutineScope()
+                // The feature arrives a moment after the rows: if you haven't moved yet, the highlight
+                // goes up to its ▶ Play (it had already landed on Carry on watching).
+                LaunchedEffect(featurePicks.isNotEmpty()) {
+                    if (featurePicks.isEmpty() || tileMoves > 1) return@LaunchedEffect
+                    delay(120)
+                    runCatching { homeList.scrollToItem(0) }
+                    runCatching { firstTile.requestFocus() }
+                }
                 CompositionLocalProvider(LocalBringIntoViewSpec provides rowsSpec) {
                     LazyColumn(
                         state = homeList,
@@ -934,7 +948,7 @@ fun HomeScreen(vm: TunerViewModel) {
                                                 hero = HeroInfo(a.label, "Open ${a.label}  ·  hold OK to hide it from Home", null, null, null, label = "YOUR APPS")
                                             }
                                         } else {
-                                            HomeCardRail(cards[row].orEmpty(), m) { hero = it }
+                                            HomeCardRail(cards[row].orEmpty(), m) { hero = it; tileMoves++ }
                                         }
                                     }
                                 }
