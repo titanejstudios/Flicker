@@ -361,6 +361,21 @@ class CloudSyncFeature(
                 snap.optJSONObject("sections")?.remove(LinkSync.LAYOUT)
             }
             changed += LinkSync.apply(store, snap)
+            // The Home Assistant watchlist set up (or turned off) on another device more recently than here.
+            d.optJSONObject("ha")?.let { h ->
+                val hAt = h.optLong("at")
+                if (hAt > store.haAt) {
+                    val plain = h.optString("data").takeIf { it.isNotBlank() }?.let { com.titanejstudios.tuner.data.SyncCrypto.decrypt(it, store.gdriveEmail) }
+                    val o = plain?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    if (h.optString("data").isBlank() || o != null) {
+                        store.haUrl = o?.optString("url")?.ifBlank { null }
+                        store.haToken = o?.optString("token")?.ifBlank { null }
+                        store.haList = o?.optString("list")?.ifBlank { null }
+                        store.haAt = hAt
+                        changed += "ha"
+                    }
+                }
+            }
             // A PIN set or removed on another device (a PC) more recently than here.
             val theirPinAt = d.optLong("pin_at")
             if (theirPinAt > store.pinAt) {
@@ -452,7 +467,18 @@ class CloudSyncFeature(
                 // The linked-devices key, so Flicker on a PC joins the house (phone remote, Watch on…).
                 .put("link_key", store.linkKey ?: "")
                 // The parental PIN, so kids' limits work the same on a PC.
-                .put("pin", store.pin ?: "").put("pin_at", store.pinAt),
+                .put("pin", store.pin ?: "").put("pin_at", store.pinAt)
+                // The Home Assistant watchlist set-up (token encrypted with your Google account), so it's set up once.
+                .apply {
+                    if (store.haAt > 0L) {
+                        val url = store.haUrl
+                        val token = store.haToken
+                        val data = if (url != null && token != null) com.titanejstudios.tuner.data.SyncCrypto.encrypt(
+                            JSONObject().put("url", url).put("token", token).put("list", store.haList ?: "").toString(), email,
+                        ) else ""
+                        put("ha", JSONObject().put("at", store.haAt).put("data", data))
+                    }
+                },
         )
         root.put("app", "Flicker").put("v", 1).put("devices", all)
         val id = drive.write(accessToken(), fileId ?: store.gdriveFileId, root.toString())

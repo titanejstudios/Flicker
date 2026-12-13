@@ -7600,6 +7600,11 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     private fun applyLinkChanges(changed: Set<String>) {
         if ("pin" in changed) pin = store.pin
+        // The Home Assistant watchlist was set up on another of your devices.
+        if ("ha" in changed) {
+            haReadAt = 0L
+            if (store.haUrl == null) haPicks = emptyList() else refreshHaWatchlist(force = true)
+        }
         // Playlists from your Google account (a new device just signed in): load their channels.
         if (com.titanejstudios.tuner.data.Store.PLAYLISTS in changed) {
             sources = store.sources

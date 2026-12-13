@@ -25,6 +25,9 @@ fun TunerViewModel.haConnect(address: String, token: String) {
     if (a.isEmpty() || t.isEmpty()) {
         store.haUrl = null; store.haToken = null; store.haList = null
         haPicks = emptyList(); haLists = emptyList(); haStatus = null
+        // Off on every device signed in with your Google account.
+        store.haAt = System.currentTimeMillis()
+        cloud.syncNow()
         showNotice("Home Assistant watchlist turned off")
         return
     }
@@ -46,8 +49,11 @@ fun TunerViewModel.haConnect(address: String, token: String) {
 fun TunerViewModel.haChooseList(entity: String) {
     store.haList = entity
     haReadAt = 0L
+    // Set up once: every device signed in with your Google account gets it on its next sync.
+    store.haAt = System.currentTimeMillis()
+    cloud.syncNow()
     refreshHaWatchlist(force = true)
-    showNotice("Watchlist linked – it shows in My list on Home")
+    showNotice("Watchlist linked – it shows in My list on Home" + if (cloud.signedIn) ", and on your other devices shortly" else "")
 }
 
 /**

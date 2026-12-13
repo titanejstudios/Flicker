@@ -981,6 +981,10 @@ class Store(context: Context) {
     var haToken: String?
         get() = prefs.getString("ha_token", null)?.takeIf { it.isNotBlank() }
         set(value) = prefs.edit().putString("ha_token", value).apply()
+    /** When the Home Assistant watchlist was last set up or turned off (shared between your devices). */
+    var haAt: Long
+        get() = prefs.getLong("ha_at", 0L)
+        set(value) = prefs.edit().putLong("ha_at", value).apply()
     /** The to-do list used as the watchlist ("todo.movies"). */
     var haList: String?
         get() = prefs.getString("ha_list", null)?.takeIf { it.isNotBlank() }
