@@ -8461,10 +8461,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     val updateOffer: com.titanejstudios.tuner.apps.Updater.Release?
         get() = if (screen == Screen.Player || screen == Screen.MultiView || inPip) null else updates.offered
 
-    fun installUpdateNow() {
-        showNotice("Downloading the update…")
-        updates.installOffered()
-    }
+    fun installUpdateNow() = updates.installOffered()
+
+    /** Hides the update pop-up while it downloads (it still installs). */
+    fun hideUpdate() = updates.hideOffer()
 
     fun updateLater() = updates.later()
 

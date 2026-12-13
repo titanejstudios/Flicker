@@ -100,7 +100,11 @@ object Updater {
         }
         .joinToString("\n")
 
-    fun download(url: String, to: File) {
+    /**
+     * Downloads [url] to [to] (via a ".part" file, so [to] only exists once it's whole), reporting
+     * bytes so far and the size (-1 when unknown) to [onProgress].
+     */
+    fun download(url: String, to: File, onProgress: (Long, Long) -> Unit = { _, _ -> }) {
         var u = URL(url)
         repeat(5) {
             val conn = (u.openConnection() as HttpURLConnection).apply {
@@ -115,7 +119,33 @@ object Updater {
                     return@repeat
                 }
                 if (code != 200) throw IllegalStateException("Download failed ($code)")
-                conn.inputStream.use { input -> to.outputStream().use { input.copyTo(it, 1 shl 16) } }
+                val total = conn.contentLengthLong
+                val part = File(to.path + ".part")
+                conn.inputStream.use { input ->
+                    part.outputStream().use { out ->
+                        val buf = ByteArray(1 shl 16)
+                        var got = 0L
+                        var shown = -1L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            got += n
+                            // About every 1%, not every 64 KB.
+                            val step = if (total > 0) got * 100 / total else got shr 20
+                            if (step != shown) {
+                                shown = step
+                                onProgress(got, total)
+                            }
+                        }
+                    }
+                }
+                if (total > 0 && part.length() != total) {
+                    part.delete()
+                    throw IllegalStateException("The download stopped part-way – try again")
+                }
+                to.delete()
+                if (!part.renameTo(to)) throw IllegalStateException("Couldn't save the update")
                 return
             } finally {
                 conn.disconnect()

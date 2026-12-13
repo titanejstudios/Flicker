@@ -288,11 +288,12 @@ fun WhatsNewCard(version: String, notes: String, onClose: () -> Unit) {
 @Composable
 fun UpdateDialog(vm: TunerViewModel, release: com.titanejstudios.tuner.apps.Updater.Release) {
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
+    val installing = vm.updates.installing
+    LaunchedEffect(installing) {
         delay(40)
         runCatching { first.requestFocus() }
     }
-    ModalLayer(onDismiss = { vm.updateLater() }) {
+    ModalLayer(onDismiss = { if (installing) vm.hideUpdate() else vm.updateLater() }) {
         Column(
             Modifier.fillMaxWidth(0.94f).widthIn(max = 680.dp).clip(RoundedCornerShape(16.dp)).background(TunerColors.Panel).padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -305,7 +306,26 @@ fun UpdateDialog(vm: TunerViewModel, release: com.titanejstudios.tuner.apps.Upda
                 Text(it.take(400), color = Color(0xFFD5DCF2), fontSize = 14.sp, maxLines = 6, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(22.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (installing) {
+                // Downloading (if it wasn't already, in the background), then Android takes over.
+                val p = vm.updates.progress
+                Text(
+                    when {
+                        p == null -> "Getting ready to install…"
+                        p < 0f -> "Downloading the update…"
+                        else -> "Downloading the update… ${(p * 100).toInt()}%"
+                    },
+                    color = Color.White, fontSize = 16.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                if (p != null && p >= 0f) {
+                    androidx.compose.material3.LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth(0.8f), color = TunerColors.Accent)
+                } else {
+                    androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth(0.8f), color = TunerColors.Accent)
+                }
+                Spacer(Modifier.height(16.dp))
+                PillButton("Hide", { vm.hideUpdate() }, Modifier.focusRequester(first))
+            } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 // "Later" is picked first, so a stray OK press doesn't install (and close Flicker).
                 PillButton("Later", { vm.updateLater() }, Modifier.focusRequester(first))
                 PillButton("Install now", { vm.installUpdateNow() })

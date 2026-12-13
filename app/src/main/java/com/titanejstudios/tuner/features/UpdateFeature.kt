@@ -7,7 +7,9 @@ import androidx.compose.runtime.setValue
 import com.titanejstudios.tuner.apps.Updater
 import com.titanejstudios.tuner.data.Store
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -19,6 +21,45 @@ class UpdateFeature(private val context: Context, private val store: Store, priv
     private var available: Updater.Release? = null
     /** A newer version found by the daily check – shown as a pop-up until you choose. */
     var offered by mutableStateOf<Updater.Release?>(null); private set
+
+    /** While the update downloads: 0–1, or -1 when its size isn't known. Null otherwise. */
+    var progress by mutableStateOf<Float?>(null); private set
+
+    /** Install pressed: downloading (if it isn't already here) and handing it to Android. */
+    var installing by mutableStateOf(false); private set
+
+    /** The update being (or already) downloaded in the background, so Install is quick. */
+    private var fetch: Pair<String, Deferred<Result<File>>>? = null
+
+    private fun apkFile(version: String) = File(context.cacheDir, "update-" + version.replace(Regex("[^0-9A-Za-z.]"), "") + ".apk")
+
+    /** Starts downloading [rel] (once; a failed try starts again). */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun prefetch(rel: Updater.Release): Deferred<Result<File>> {
+        fetch?.let { (v, d) ->
+            if (v == rel.version && !(d.isCompleted && d.getCompleted().isFailure)) return d
+        }
+        val f = apkFile(rel.version)
+        val d = scope.async(Dispatchers.IO) {
+            runCatching {
+                // Older downloads (and the old single "update.apk") aren't needed.
+                context.cacheDir.listFiles()?.filter { it.name.startsWith("update") && it.name != f.name && it.name != f.name + ".part" }?.forEach { it.delete() }
+                if (!f.exists() || f.length() == 0L) {
+                    Updater.download(rel.apkUrl, f) { got, total -> progress = if (total > 0) got.toFloat() / total else -1f }
+                }
+                f
+            }.also { progress = null }
+        }
+        fetch = rel.version to d
+        return d
+    }
+
+    /** Fetches [rel] ahead of time – not over mobile data (it's around 30 MB). */
+    private fun prefetchQuietly(rel: Updater.Release) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        if (cm?.isActiveNetworkMetered == true) return
+        prefetch(rel)
+    }
 
     /** After an update: the new version and its release notes, shown once. */
     var whatsNew by mutableStateOf<Pair<String, String>?>(null); private set
@@ -64,6 +105,7 @@ class UpdateFeature(private val context: Context, private val store: Store, priv
             available = rel
             status = "Version ${rel.version} is available – press Install"
             offered = rel
+            prefetchQuietly(rel)
         }
     }
 
@@ -73,12 +115,16 @@ class UpdateFeature(private val context: Context, private val store: Store, priv
         offered = null
     }
 
-    /** "Install now" on the pop-up. */
+    /** "Install now" on the pop-up (it stays up, showing the download, until Android takes over). */
     fun installOffered() {
         val rel = offered ?: return
-        offered = null
         available = rel
         install()
+    }
+
+    /** "Hide" while it downloads: carries on, and Android asks when it's ready. */
+    fun hideOffer() {
+        offered = null
     }
 
     val installedVersion: String get() = Updater.installedVersion(context)
@@ -106,6 +152,7 @@ class UpdateFeature(private val context: Context, private val store: Store, priv
                     available != null -> "Version ${rel.version} is available – press Install"
                     else -> "You're up to date ($installedVersion)"
                 }
+                available?.let { prefetchQuietly(it) }
             }.onFailure { status = "Couldn't check – ${com.titanejstudios.tuner.data.NetError.brief(it)}" }
         }
     }
@@ -116,15 +163,21 @@ class UpdateFeature(private val context: Context, private val store: Store, priv
             check()
             return
         }
+        if (installing) return
+        installing = true
         status = "Downloading ${rel.version}…"
         scope.launch {
-            val err = withContext(Dispatchers.IO) {
-                runCatching {
-                    val f = File(context.cacheDir, "update.apk")
-                    Updater.download(rel.apkUrl, f)
-                    Updater.install(context, f)
-                }.exceptionOrNull()
+            val got = prefetch(rel).await()
+            val err = got.exceptionOrNull() ?: withContext(Dispatchers.IO) {
+                runCatching { Updater.install(context, got.getOrThrow()) }.exceptionOrNull()
             }
+            if (err != null) {
+                // Start afresh next time (a bad file is thrown away).
+                fetch = null
+                withContext(Dispatchers.IO) { apkFile(rel.version).delete() }
+            }
+            installing = false
+            offered = null
             status = if (err == null) "Confirm the update on screen" else "Update failed: ${err.message}"
         }
     }

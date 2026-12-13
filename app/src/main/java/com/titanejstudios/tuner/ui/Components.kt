@@ -974,13 +974,14 @@ fun TopNav(vm: TunerViewModel, current: Screen, modifier: Modifier = Modifier) {
     val items = buildList {
         add("Home" to Screen.Home)
         add("TV Guide" to Screen.Channels)
+        // Films & TV third, straight after the guide.
+        if (vm.hasVod) add("Films & TV" to Screen.Movies)
+        else if (vm.plexLinked && (!vm.activeProfile.kids || vm.kidsHavePlex)) add("Plex" to Screen.PlexLibrary)
+        else if (vm.media.linked && !vm.activeProfile.kids) add(vm.media.label to Screen.MediaLibrary)
         add("What's On" to Screen.WhatsOn)
         if (vm.hasCatchupChannels) add("Catch-up" to Screen.Catchup)
         add("Sports" to Screen.Sports)
         if (!vm.activeProfile.kids) add("Recordings" to Screen.Recordings)
-        if (vm.hasVod) add("Films & TV" to Screen.Movies)
-        else if (vm.plexLinked && (!vm.activeProfile.kids || vm.kidsHavePlex)) add("Plex" to Screen.PlexLibrary)
-        else if (vm.media.linked && !vm.activeProfile.kids) add(vm.media.label to Screen.MediaLibrary)
         if (!vm.activeProfile.kids) add("Apps" to Screen.Apps)
         add("Search" to Screen.Search)
         add("Settings" to Screen.Settings)
