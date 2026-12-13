@@ -81,20 +81,30 @@ internal suspend fun TunerViewModel.matchParts(parts: List<Tmdb.Part>, isSeries:
 /** Picked from "More like this": play it, open the series, show the TV listing, or look it up. */
 fun TunerViewModel.chooseLikePick(p: LikePick) {
     when {
-        p.film != null -> {
-            closeFilmInfo()
-            playMovie(p.film, fromStart = false)
-        }
+        // Yours: its own info card (with ▶ Play) takes this one's place.
+        p.film != null -> openMovieInfo(p.film)
         p.show != null -> {
             closeFilmInfo()
             openSeriesDetail(p.show)
         }
-        p.plex != null -> {
-            closeFilmInfo()
-            openPlexPick(p.plex)
-        }
+        p.plex != null -> openPlexEntryInfo(p.plex)
         p.onTv != null -> likeTvMenu = p
-        else -> openFilmInfo(p.part.title, p.series)
+        else -> openInfoLookingOnPlex(p)
+    }
+}
+
+/**
+ * Not matched to anything you have: ask Plex itself first (the copy of your library used for matching
+ * may not be read yet, or the title is spelled a little differently there), else just its info.
+ */
+private fun TunerViewModel.openInfoLookingOnPlex(p: LikePick) {
+    if (!plexLinked) {
+        openFilmInfo(p.part.title, p.series)
+        return
+    }
+    viewModelScope.launch {
+        val e = plexFeature.findTitle(p.part.title, p.part.year, p.series, kidsOnly = activeProfile.kids)
+        if (e != null) openPlexEntryInfo(e) else openFilmInfo(p.part.title, p.series)
     }
 }
 
@@ -252,6 +262,6 @@ fun TunerViewModel.openLikePickInfo(p: LikePick) {
         p.film != null -> openMovieInfo(p.film)
         p.plex != null -> openPlexEntryInfo(p.plex)
         p.show != null -> openSeriesDetail(p.show)
-        else -> openFilmInfo(p.part.title, p.series)
+        else -> openInfoLookingOnPlex(p)
     }
 }
