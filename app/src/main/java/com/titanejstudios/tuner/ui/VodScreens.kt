@@ -1184,7 +1184,7 @@ internal fun RankedTile(rank: Int, pick: com.titanejstudios.tuner.LikePick, widt
             softWrap = false,
             modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 24.dp),
         )
-        Box(Modifier.align(Alignment.TopEnd)) { LikeTile(pick, width, onClick) }
+        Box(Modifier.align(Alignment.TopEnd)) { LikeTile(pick, width, onClick = onClick) }
     }
 }
 
