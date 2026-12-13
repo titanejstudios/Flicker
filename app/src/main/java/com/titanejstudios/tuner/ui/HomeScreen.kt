@@ -2,6 +2,8 @@
 
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.haTickOff
+import com.titanejstudios.tuner.refreshHaWatchlist
 import com.titanejstudios.tuner.openPlexItemInfo
 import com.titanejstudios.tuner.openPlexEntryInfo
 import com.titanejstudios.tuner.openMovieInfo
@@ -641,6 +643,15 @@ fun HomeScreen(vm: TunerViewModel) {
     var plexMenu by remember { mutableStateOf<com.titanejstudios.tuner.integrations.Plex.Item?>(null) }
     var mediaMenu by remember { mutableStateOf<com.titanejstudios.tuner.integrations.MediaServer.Item?>(null) }
     var pickMenu by remember { mutableStateOf<HomeFeed.Pick?>(null) }
+    // A Home Assistant watchlist title held down: ✓ Done ticks it off there.
+    var haDone by remember { mutableStateOf<String?>(null) }
+    // Keep the Home Assistant watchlist up to date while Home is open.
+    LaunchedEffect(vm.activeProfile.id) {
+        while (true) {
+            vm.refreshHaWatchlist()
+            delay(60_000L)
+        }
+    }
     // The feature at the top (and the Top 10): what's popular on Netflix, Apple TV+… – yours first.
     LaunchedEffect(vm.movies != null, vm.series != null, vm.activeProfile.id) {
         if (!vm.hasVod || vm.movies != null) vm.loadStreamingRows(isSeries = false)
@@ -666,9 +677,21 @@ fun HomeScreen(vm: TunerViewModel) {
         vm.resume, vm.recordings, vm.followedSeries, vm.watchlist, vm.reminders,
         vm.missed, vm.unfinished, vm.youtube.feed, vm.youtube.history, vm.youtube.recommended, vm.youtube.live,
         vm.familyPicks, vm.comingSoon, vm.collections, vm.bookmarks, vm.media.resume, vm.media.latest,
-        vm.streamRowsFilms, vm.streamRowsSeries,
+        vm.streamRowsFilms, vm.streamRowsSeries, vm.haPicks,
     ) {
+        // Your Home Assistant watchlist, at the front of My list.
+        val haCards = vm.haPicks.map { (item, p) ->
+            likeCard(vm, p, if (p.yours) "▶ YOURS" else if (p.onTv != null) "ON TV" else "WATCHLIST").let { c ->
+                HomeCard(
+                    key = "ha" + item.uid, tag = c.tag, tagBg = c.tagBg, tagFg = c.tagFg, title = c.title,
+                    line1 = p.onTv?.let { (ch, pr) -> ch.name + " · " + hhmm(pr.start) } ?: c.line1, line2 = "Hold OK: ✓ Done",
+                    image = c.image, poster = true, channel = null, progress = null, progressColor = c.progressColor,
+                    onClick = c.onClick, onLongClick = { haDone = item.summary }, hero = c.hero,
+                )
+            }
+        }
         buildMap {
+            put(HomeRow.MyList, haCards)
             // Top 10: Netflix's UK chart, films and series taking turns, yours marked.
             put(HomeRow.Top10, run {
                 fun netflix(m: Map<com.titanejstudios.tuner.integrations.Tmdb.Service, com.titanejstudios.tuner.StreamRow>) = m.entries.firstOrNull { it.key.key == "netflix" }?.value?.top.orEmpty()
@@ -722,7 +745,7 @@ fun HomeScreen(vm: TunerViewModel) {
                 .sortedByDescending { it.start }.take(15).map { recordingCard(vm, it) })
             if (vm.hasVod) {
                 put(HomeRow.NewEpisodes, vm.newEpisodeSeries.map { watchCard(vm, it.series, "${it.newEpisodes} new", removable = false) })
-                put(HomeRow.MyList, vm.watchlist.take(30).map { watchCard(vm, it, if (it.isSeries) "Series" else "Film", removable = true) })
+                put(HomeRow.MyList, haCards + vm.watchlist.take(30).map { watchCard(vm, it, if (it.isSeries) "Series" else "Film", removable = true) })
                 put(HomeRow.FamilyPicks, vm.familyPicksForMe.map { pickedCard(vm, it) })
                 put(HomeRow.Collections, vm.collections.map { (name, list) ->
                     HomeCard(
@@ -991,6 +1014,17 @@ fun HomeScreen(vm: TunerViewModel) {
         )
     }
     mediaMenu?.let { MediaItemMenu(vm, it) { mediaMenu = null } }
+    haDone?.let { title ->
+        MenuDialog(
+            title = title,
+            subtitle = "On your Home Assistant watchlist",
+            items = listOf(
+                MenuItem("✓ Done – tick it off") { vm.haTickOff(title) },
+                MenuItem("ℹ More info") { vm.openFilmInfo(title, false) },
+            ),
+            onDismiss = { haDone = null },
+        )
+    }
 }
 
 /** A small "Loading Plex…" with a spinner beside a row's title. */

@@ -974,6 +974,22 @@ class Store(context: Context) {
         get() = prefs.getString("home_row_order", "")!!.split(',').filter { it.isNotBlank() }
         set(value) = prefs.edit().putString("home_row_order", value.joinToString(",")).apply()
 
+    // ---- Home Assistant watchlist (kept on each device, never in backups) ----
+    var haUrl: String?
+        get() = prefs.getString("ha_url", null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit().putString("ha_url", value).apply()
+    var haToken: String?
+        get() = prefs.getString("ha_token", null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit().putString("ha_token", value).apply()
+    /** When the Home Assistant watchlist was last set up or turned off (shared between your devices). */
+    var haAt: Long
+        get() = prefs.getLong("ha_at", 0L)
+        set(value) = prefs.edit().putLong("ha_at", value).apply()
+    /** The to-do list used as the watchlist ("todo.movies"). */
+    var haList: String?
+        get() = prefs.getString("ha_list", null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit().putString("ha_list", value).apply()
+
     /** One-off changes that have been made ("home_v2_<profile>"). */
     fun flagSet(name: String): Boolean = prefs.getBoolean("flag_$name", false)
     fun setFlag(name: String) = prefs.edit().putBoolean("flag_$name", true).apply()
@@ -1248,7 +1264,7 @@ class Store(context: Context) {
 
     // ---------------- Backup & restore ----------------
 
-    private val notBackedUp = listOf("preview_channel_id", "watch_next_ids", "last_refresh_", "usage_", "bonus_", "schema", "dead_channels", "health_checked_at", "recordings", "watch_stats", "live_tab_rows", "plex_client_id", "flaky_streams", "db_tidy_at", "new_eps_checked_at", "crash_reported_at", "sport_auto_done", "sync_stamp_", "synced_at", "nas_backup_at", "update_checked_at", "update_dismissed", "vpn_", "device_mode", "link_device_id", "link_name", "downloads", "habits_", "widget_now", "football_team_list", "football_fixtures", "team_announced", "text_scale", "gdrive_", "cloud_", "yt_", "plex_user_", "watching_slots", "blocked_log_", "trakt_", "ms_token_", "ms_device_id")
+    private val notBackedUp = listOf("preview_channel_id", "watch_next_ids", "last_refresh_", "usage_", "bonus_", "schema", "dead_channels", "health_checked_at", "recordings", "watch_stats", "live_tab_rows", "plex_client_id", "flaky_streams", "db_tidy_at", "new_eps_checked_at", "crash_reported_at", "sport_auto_done", "sync_stamp_", "synced_at", "nas_backup_at", "update_checked_at", "update_dismissed", "vpn_", "device_mode", "link_device_id", "link_name", "downloads", "habits_", "widget_now", "football_team_list", "football_fixtures", "team_announced", "text_scale", "gdrive_", "cloud_", "yt_", "plex_user_", "watching_slots", "blocked_log_", "trakt_", "ms_token_", "ms_device_id", "ha_")
 
     /** Every setting as JSON (playlists, profiles, favourites, PIN, reminders, guide fixes…). */
     fun exportBackup(): String {

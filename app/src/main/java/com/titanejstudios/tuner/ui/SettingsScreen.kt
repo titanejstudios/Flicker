@@ -1,5 +1,8 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.haConnected
+import com.titanejstudios.tuner.haChooseList
+import com.titanejstudios.tuner.haConnect
 import com.titanejstudios.tuner.toggleSpoilerShield
 import com.titanejstudios.tuner.addWatchFor
 import com.titanejstudios.tuner.removeWatchFor
@@ -83,6 +86,8 @@ fun SettingsScreen(vm: TunerViewModel) {
     var profileMenu by remember { mutableStateOf<Profile?>(null) }
     /** Network drive set-up: 1 = address, 2 = user name, 3 = password. */
     var nasStep by remember { mutableStateOf(0) }
+    /** The Home Assistant address typed, while its token is asked for. */
+    var haAddress by remember { mutableStateOf("") }
     /** Typing a key: "tmdb" or "subs". */
     var askKey by remember { mutableStateOf<String?>(null) }
 
@@ -561,6 +566,14 @@ fun SettingsScreen(vm: TunerViewModel) {
             }
 
             section("Films & series")
+            item {
+                SettingRow(
+                    "Home Assistant watchlist",
+                    subtitle = vm.haStatus ?: "A to-do list in Home Assistant (like \"Movies\") shown in My list on Home – added to from Flicker, ticked off when you've watched it",
+                    detail = if (vm.haConnected) "On" else "Off",
+                    onClick = { askKey = "ha-url" },
+                )
+            }
             item {
                 SettingRow(
                     "Film info (TMDB key)",
@@ -1048,6 +1061,36 @@ fun SettingsScreen(vm: TunerViewModel) {
             askKey = null
             vm.saveTmdbKey(it)
         }
+        "ha-url" -> TextInputDialog(
+            title = "Home Assistant address",
+            initial = haAddress.ifEmpty { vm.store.haUrl.orEmpty() },
+            hint = "Like 192.168.1.20:8123 or https://yours.ui.nabu.casa – leave empty to turn the watchlist off",
+            label = "Address",
+            keyboard = androidx.compose.ui.text.input.KeyboardType.Uri,
+            onDismiss = { askKey = null },
+        ) {
+            haAddress = it
+            if (it.isBlank()) {
+                askKey = null
+                vm.haConnect("", "")
+            } else askKey = "ha-token"
+        }
+        "ha-token" -> TextInputDialog(
+            title = "Home Assistant access token",
+            hint = "In Home Assistant: your profile › Security › Long-lived access tokens › Create token. It stays on this device.",
+            label = "Token",
+            password = true,
+            onDismiss = { askKey = null },
+        ) {
+            askKey = "ha-list"
+            vm.haConnect(haAddress, it)
+        }
+        "ha-list" -> MenuDialog(
+            title = "Which list is your watchlist?",
+            subtitle = vm.haStatus ?: if (vm.haLists.isEmpty()) "Looking for your lists…" else null,
+            items = vm.haLists.map { (id, name) -> MenuItem(name, id) { askKey = null; vm.haChooseList(id) } },
+            onDismiss = { askKey = null },
+        )
         "subs" -> TextInputDialog(
             title = "OpenSubtitles key",
             initial = vm.openSubtitlesKey.orEmpty(),
