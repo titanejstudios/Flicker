@@ -1448,6 +1448,12 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var filmInfoOpen by mutableStateOf(false); private set
     /** The info card's ▶ Play / Resume (and Play from the start) for something you have; null for just info. */
     var filmInfoPlay by mutableStateOf<InfoPlay?>(null); private set
+    /** Home Assistant watchlist: its items as picks (yours, on TV, or neither), in the list's order. */
+    var haPicks by mutableStateOf<List<Pair<com.titanejstudios.tuner.integrations.HomeAssistant.Item, LikePick>>>(emptyList()); internal set
+    var haStatus by mutableStateOf<String?>(null); internal set
+    /** The to-do lists found in Home Assistant, to pick one in Settings. */
+    var haLists by mutableStateOf<List<Pair<String, String>>>(emptyList()); internal set
+    internal var haReadAt = 0L
     var filmInfo by mutableStateOf<Tmdb.Info?>(null); private set
     /** IMDb's score for the film info card (shown instead of TMDB's when known). */
     var filmInfoImdb by mutableStateOf<Double?>(null); private set
@@ -4070,6 +4076,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         store.watchlistJson = Watchlist.encode(watchlist)
         markChanged(TvSync.WATCHLIST)
         showNotice(if (adding) "Added ${item.name} to My list" else "Removed ${item.name} from My list")
+        // Two-way with the Home Assistant watchlist: added here, added there too.
+        if (adding) haAdd(item.name)
     }
 
     /** Plays a film or opens a series from My list / New episodes. */
@@ -4284,6 +4292,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             val item = plexPlaying ?: return
             if (reportsToPlex()) plexFeature.reportProgress(item, stopped = syncHome, positionMs = playback.positionMs, durationMs = playback.durationMs)
             else savePlexPrivate(item, playback.positionMs, playback.durationMs, tellOthers = syncHome)
+            if (syncHome && playback.durationMs > 0 && playback.positionMs > playback.durationMs * 95 / 100) haTickOff(m.title)
             return
         }
         val pos = playback.positionMs
@@ -4294,6 +4303,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             updated.remove(m.contentId)
             com.titanejstudios.tuner.integrations.LinkSync.markDone(store, m.contentId)
             logToTrakt(m)
+            // Watched to the end: tick it off the Home Assistant watchlist.
+            haTickOff(m.title)
         }
         else if (pos > 30_000) {
             updated[m.contentId] = ResumeEntry(

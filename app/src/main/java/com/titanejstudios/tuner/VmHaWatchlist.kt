@@ -1,0 +1,123 @@
+package com.titanejstudios.tuner
+
+import androidx.lifecycle.viewModelScope
+import com.titanejstudios.tuner.data.AppLog
+import com.titanejstudios.tuner.data.NetError
+import com.titanejstudios.tuner.data.WatchFor
+import com.titanejstudios.tuner.integrations.HomeAssistant
+import com.titanejstudios.tuner.integrations.Tmdb
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+// Part of TunerViewModel, split out by subject (functions only; its state stays in the view model).
+// Your Home Assistant to-do list as a watchlist: shown in My list, added to from Flicker, ticked off
+// when you've watched something to the end (or choose ✓ Done).
+
+val TunerViewModel.haConnected: Boolean get() = store.haUrl != null && store.haToken != null && store.haList != null
+
+/** Connects to Home Assistant and lists its to-do lists (to pick one). */
+fun TunerViewModel.haConnect(address: String, token: String) {
+    val a = address.trim()
+    val t = token.trim()
+    if (a.isEmpty() || t.isEmpty()) {
+        store.haUrl = null; store.haToken = null; store.haList = null
+        haPicks = emptyList(); haLists = emptyList(); haStatus = null
+        showNotice("Home Assistant watchlist turned off")
+        return
+    }
+    haStatus = "Connecting to Home Assistant…"
+    viewModelScope.launch {
+        val r = withContext(Dispatchers.IO) { runCatching { HomeAssistant.lists(a, t) } }
+        r.onSuccess { lists ->
+            store.haUrl = HomeAssistant.normalise(a)
+            store.haToken = t
+            haLists = lists
+            haStatus = if (lists.isEmpty()) "Connected, but Home Assistant has no to-do lists" else null
+        }.onFailure {
+            haStatus = "Couldn't connect to Home Assistant – " + (it.message?.takeIf { m -> m.startsWith("Home Assistant said") } ?: NetError.brief(it))
+        }
+    }
+}
+
+/** Uses [entity] ("todo.movies") as the watchlist. */
+fun TunerViewModel.haChooseList(entity: String) {
+    store.haList = entity
+    haReadAt = 0L
+    refreshHaWatchlist(force = true)
+    showNotice("Watchlist linked – it shows in My list on Home")
+}
+
+/**
+ * Reads the list (at most every 4 minutes unless [force]d) and matches each title: your films, series
+ * and Plex (▶ YOURS), the TV guide, or neither – those get a 🔎 Watch for, quietly.
+ */
+fun TunerViewModel.refreshHaWatchlist(force: Boolean = false) {
+    val url = store.haUrl ?: return
+    val token = store.haToken ?: return
+    val list = store.haList ?: return
+    if (activeProfile.kids) return
+    val now = System.currentTimeMillis()
+    if (!force && now - haReadAt < 4 * 60_000L) return
+    haReadAt = now
+    viewModelScope.launch {
+        val items = withContext(Dispatchers.IO) { runCatching { HomeAssistant.items(url, token, list) } }
+            .onFailure { AppLog.warn("Home Assistant watchlist", it); haStatus = "Couldn't read the Home Assistant watchlist – " + NetError.brief(it) }
+            .getOrNull() ?: return@launch
+        haStatus = null
+        val key = tmdbKey
+        // Each title as TMDB knows it (a film, else a series), so it can be matched and given a poster.
+        val looked = withContext(Dispatchers.IO) {
+            items.map { item ->
+                async {
+                    val film = key?.let { runCatching { Tmdb.lookup(it, item.summary, false) }.getOrNull() }
+                    val show = if (film == null && key != null) runCatching { Tmdb.lookup(key, item.summary, true) }.getOrNull() else null
+                    val i = film ?: show
+                    Triple(item, show != null, Tmdb.Part(i?.title ?: item.summary, i?.year, i?.poster, i?.backdrop, i?.overview, i?.rating))
+                }
+            }.awaitAll()
+        }
+        val films = matchParts(looked.filter { !it.second }.map { it.third }, false)
+        val shows = matchParts(looked.filter { it.second }.map { it.third }, true)
+        var fi = 0
+        var si = 0
+        haPicks = looked.mapNotNull { (item, series, _) -> (if (series) shows.getOrNull(si++) else films.getOrNull(fi++))?.let { item to it } }
+        // Not to be had anywhere yet: watch for it (quietly; once).
+        val have = watchForItems().map { it.words.lowercase() }.toSet()
+        val missing = haPicks.map { it.second }.filter { !it.available }.map { it.part.title }.filter { it.lowercase() !in have }
+        if (missing.isNotEmpty()) setWatchFor(watchFor + missing.map { WatchFor.Item(it, false).encode() })
+    }
+}
+
+/** Adds [title] to the Home Assistant watchlist (from "Add to My list"), unless it's already there. */
+fun TunerViewModel.haAdd(title: String) {
+    val url = store.haUrl ?: return
+    val token = store.haToken ?: return
+    val list = store.haList ?: return
+    if (haPicks.any { it.first.summary.equals(title, ignoreCase = true) || it.second.part.title.equals(title, ignoreCase = true) }) return
+    viewModelScope.launch {
+        withContext(Dispatchers.IO) { runCatching { HomeAssistant.add(url, token, list, title) } }
+            .onFailure { showNotice("Couldn't add it to Home Assistant – " + NetError.brief(it)) }
+            .onSuccess { refreshHaWatchlist(force = true) }
+    }
+}
+
+/** Watched [title] to the end (or ✓ Done): ticks it off the Home Assistant watchlist. */
+fun TunerViewModel.haTickOff(title: String) {
+    val url = store.haUrl ?: return
+    val token = store.haToken ?: return
+    val list = store.haList ?: return
+    fun n(s: String) = com.titanejstudios.tuner.data.FilmName.parse(s).first.lowercase().replace(Regex("[^a-z0-9]"), "")
+    val want = n(title)
+    val hit = haPicks.firstOrNull { (item, p) -> n(item.summary) == want || n(p.part.title) == want } ?: return
+    viewModelScope.launch {
+        withContext(Dispatchers.IO) { runCatching { HomeAssistant.complete(url, token, list, hit.first) } }
+            .onSuccess {
+                haPicks = haPicks.filterNot { it.first.uid == hit.first.uid }
+                showNotice("✓ Ticked ${hit.first.summary} off your watchlist")
+            }
+            .onFailure { showNotice("Couldn't tick it off in Home Assistant – " + NetError.brief(it)) }
+    }
+}
