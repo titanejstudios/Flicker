@@ -1,5 +1,7 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.openPlexEntryInfo
+import com.titanejstudios.tuner.openPlexItemInfo
 import com.titanejstudios.tuner.mine
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -211,7 +213,7 @@ fun PlexLibraryScreen(vm: TunerViewModel) {
                                     image = e.image,
                                     caption = listOfNotNull(e.year, e.library).joinToString("  ·  ").ifEmpty { null },
                                     progress = if (!e.isShow && e.durationMs > 0 && e.viewOffsetMs > 0) e.viewOffsetMs.toFloat() / e.durationMs else null,
-                                    onClick = { if (e.isShow) vm.openPlexShow(e) else vm.playPlexEntry(e) },
+                                    onClick = { vm.openPlexEntryInfo(e) },
                                     onLongClick = { menuFor = e },
                                     modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedEntry = e },
                                 )
@@ -234,7 +236,7 @@ fun PlexLibraryScreen(vm: TunerViewModel) {
                                 image = p.image,
                                 caption = p.subtitle,
                                 progress = if (p.durationMs > 0) p.viewOffsetMs.toFloat() / p.durationMs else null,
-                                onClick = { vm.playPlex(p) },
+                                onClick = { vm.openPlexItemInfo(p) },
                             )
                         }
                     }
@@ -259,7 +261,7 @@ fun PlexLibraryScreen(vm: TunerViewModel) {
                                     image = e.image,
                                     caption = plexCaption(e),
                                     progress = if (!e.isShow && e.durationMs > 0 && e.viewOffsetMs > 0) e.viewOffsetMs.toFloat() / e.durationMs else null,
-                                    onClick = { if (e.isShow) vm.openPlexShow(e) else vm.playPlexEntry(e) },
+                                    onClick = { vm.openPlexEntryInfo(e) },
                                     onLongClick = { menuFor = e },
                                     modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedEntry = e },
                                 )
@@ -354,7 +356,7 @@ internal fun PlexEntryRail(vm: TunerViewModel, entries: List<Plex.Entry>, firstM
                 image = e.image,
                 caption = listOfNotNull(e.year, if (e.isShow) "TV" else null).joinToString("  ·  ").ifEmpty { null },
                 progress = null,
-                onClick = { if (e.isShow) vm.openPlexShow(e) else vm.playPlexEntry(e) },
+                onClick = { vm.openPlexEntryInfo(e) },
                 modifier = (if (i == 0) firstModifier else Modifier).width(118.dp)
                     .onFocusChanged { if (it.hasFocus) onFocus(e) },
             )

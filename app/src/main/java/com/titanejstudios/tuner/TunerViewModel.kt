@@ -1446,6 +1446,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var openSubtitlesKey by mutableStateOf<String?>(null); private set
     /** The film/series info card: shown while [filmInfoOpen]; null info while loading or not found. */
     var filmInfoOpen by mutableStateOf(false); private set
+    /** The info card's ▶ Play / Resume (and Play from the start) for something you have; null for just info. */
+    var filmInfoPlay by mutableStateOf<InfoPlay?>(null); private set
     var filmInfo by mutableStateOf<Tmdb.Info?>(null); private set
     /** IMDb's score for the film info card (shown instead of TMDB's when known). */
     var filmInfoImdb by mutableStateOf<Double?>(null); private set
@@ -6556,12 +6558,15 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     /** Opens the info card for a film or series (looked up on TMDB by name). */
-    fun openFilmInfo(name: String, isSeries: Boolean) {
+    fun openFilmInfo(name: String, isSeries: Boolean, play: InfoPlay? = null) {
         val key = tmdbKey
         if (key == null) {
+            // No TMDB key: something you have just plays, as it used to.
+            if (play != null) { play.play(); return }
             showNotice("Add your free TMDB key in Settings › Films & series first")
             return
         }
+        filmInfoPlay = play
         filmInfo = null
         filmLike = null
         filmInfoSeries = isSeries
@@ -6580,7 +6585,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 if (info != null) launch { filmLike = moreLikeThis(info, isSeries) }
                 if (info != null && !isSeries) filmCollection = loadCollection(info)
                 filmInfoStatus = if (info == null) "Couldn't find \"${Tmdb.cleanTitle(name).first}\" on TMDB" else null
-            }.onFailure { filmInfoStatus = it.message ?: "Couldn't reach TMDB" }
+            }.onFailure { filmInfoStatus = "Couldn't reach TMDB – " + com.titanejstudios.tuner.data.NetError.brief(it) }
         }
     }
 

@@ -98,7 +98,10 @@ fun FilmInfoDialog(vm: TunerViewModel) {
         onPart = { vm.playSeriesPart(it) },
         like = vm.filmLike,
         onLike = { vm.chooseLikePick(it) },
-        onWatchFor = { info?.let { vm.addWatchFor(it.title) } },
+        // Something you have doesn't need "Watch for".
+        onWatchFor = if (vm.filmInfoPlay == null) ({ info?.let { vm.addWatchFor(it.title) } ?: Unit }) else null,
+        play = vm.filmInfoPlay,
+        onPlay = { go -> vm.closeFilmInfo(); go() },
     )
     vm.likeTvMenu?.let { p ->
         val (ch, prog) = p.onTv ?: return@let
@@ -135,6 +138,9 @@ fun FilmInfoCard(
     like: List<com.titanejstudios.tuner.LikePick>? = null,
     onLike: (com.titanejstudios.tuner.LikePick) -> Unit = {},
     onWatchFor: (() -> Unit)? = null,
+    /** Something you have: ▶ Play / Resume (and from the start) first, highlighted. */
+    play: com.titanejstudios.tuner.InfoPlay? = null,
+    onPlay: (() -> Unit) -> Unit = { it() },
 ) {
     val first = remember { FocusRequester() }
     LaunchedEffect(info != null) {
@@ -152,7 +158,12 @@ fun FilmInfoCard(
                 Column(Modifier.fillMaxWidth().padding(32.dp)) {
                     Text(status ?: "Looking it up…", color = Color.White, fontSize = 20.sp)
                     Spacer(Modifier.height(18.dp))
-                    PillButton("Close", onClose, Modifier.focusRequester(first))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        // Playable even when TMDB has nothing on it.
+                        if (play != null) PillButton(play.label, { onPlay(play.play) }, Modifier.focusRequester(first), selected = true)
+                        play?.fromStart?.let { f -> PillButton("Play from the start", { onPlay(f) }) }
+                        PillButton("Close", onClose, if (play == null) Modifier.focusRequester(first) else Modifier)
+                    }
                 }
                 return@Column
             }
@@ -195,8 +206,10 @@ fun FilmInfoCard(
                 // Wraps onto a second line when there isn't room (phones), rather than running off the edge.
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val trailer = info.trailerKey
-                    if (trailer != null) PillButton("▶ Trailer", { onTrailer(trailer, info.title) }, Modifier.focusRequester(first))
-                    PillButton("Close", onClose, if (trailer == null) Modifier.focusRequester(first) else Modifier)
+                    if (play != null) PillButton(play.label, { onPlay(play.play) }, Modifier.focusRequester(first), selected = true)
+                    play?.fromStart?.let { f -> PillButton("Play from the start", { onPlay(f) }) }
+                    if (trailer != null) PillButton(if (play != null) "Trailer" else "▶ Trailer", { onTrailer(trailer, info.title) }, if (play == null) Modifier.focusRequester(first) else Modifier)
+                    PillButton("Close", onClose, if (trailer == null && play == null) Modifier.focusRequester(first) else Modifier)
                     // 👍 / 👎: more or fewer like it in recommendations and Surprise me.
                     PillButton("👍", { onThumb(true) }, selected = thumb == 1)
                     PillButton("👎", { onThumb(false) }, selected = thumb == -1)

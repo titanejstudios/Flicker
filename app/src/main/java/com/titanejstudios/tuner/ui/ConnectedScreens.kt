@@ -1,5 +1,6 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.openPlexItemInfo
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -95,7 +96,7 @@ fun PlexRail(vm: TunerViewModel, items: List<Plex.Item>, firstModifier: Modifier
         items(items.size, key = { "plex" + items[it].server.machineId + items[it].ratingKey }) { i ->
             val item = items[i]
             FocusSurface(
-                onClick = { vm.playPlex(item) },
+                onClick = { vm.openPlexItemInfo(item) },
                 onLongClick = { menuFor = item },
                 onFocused = { onFocus(item) },
                 baseColor = TunerColors.Panel,
