@@ -3,6 +3,7 @@ package com.titanejstudios.tuner.ui
 import com.titanejstudios.tuner.openPlexItemInfo
 import com.titanejstudios.tuner.openMovieInfo
 import com.titanejstudios.tuner.openLikePickInfo
+import com.titanejstudios.tuner.openPlexEntryInfo
 import com.titanejstudios.tuner.clearMood
 import com.titanejstudios.tuner.chooseLikePickFromBrowse
 import com.titanejstudios.tuner.addWatchFor
@@ -33,6 +34,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -749,9 +751,10 @@ private fun <T> PhoneCatalogue(
         "az" -> list.sortedBy { com.titanejstudios.tuner.integrations.Tmdb.cleanTitle(nameOf(it)).first.lowercase() }
         else -> list.sortedByDescending { addedOrder(info.idOf(it)) }
     }
+    val plexFound = rememberPlexMatches(vm, query, info.isSeries)
     val grid: List<T>? = remember(all, category, sort, query) {
         when {
-            query.isNotBlank() -> sorted(all.filter { nameOf(it).contains(query.trim(), ignoreCase = true) })
+            query.isNotBlank() -> searchRank(all.filter { nameOf(it).contains(query.trim(), ignoreCase = true) }, query, nameOf)
             category == BROWSE -> null
             category == ALL_ITEMS -> sorted(all)
             else -> sorted(all.filter { categoryOf(it) == category })
@@ -798,7 +801,8 @@ private fun <T> PhoneCatalogue(
                     CategoryChips(listOf(ALL_ITEMS) + categories, category) { category = it }
                 }
                 Spacer(Modifier.height(8.dp))
-                if (grid.isEmpty()) CenterMessage("Nothing found")
+                val plexExtra = if (query.isBlank()) emptyList() else plexOnly(plexFound.orEmpty(), grid.map(nameOf))
+                if (grid.isEmpty() && plexExtra.isEmpty()) CenterMessage(if (query.isNotBlank() && plexFound == null) "Searching…" else "Nothing found")
                 else LazyVerticalGrid(
                     columns = GridCells.Adaptive(104.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -806,6 +810,10 @@ private fun <T> PhoneCatalogue(
                     modifier = Modifier.weight(1f),
                 ) {
                     items(grid.size) { i -> tile(grid[i], Modifier) }
+                    if (plexExtra.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) { Text("On your Plex", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
+                        items(plexExtra.size) { i -> PlexResultTile(vm, plexExtra[i], Modifier) }
+                    }
                 }
             }
             else -> {
@@ -1233,6 +1241,12 @@ private fun <T> TvBrowse(
     val categories = remember(all) { all.map(categoryOf).distinct() }
     val first = remember { FocusRequester() }
     val heroFocus = remember { FocusRequester() }
+    // 🔍 Search: your provider's and your Plex's, in place of the rows (Back clears it).
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var typing by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = query.isNotBlank()) { query = "" }
+    val plexFound = rememberPlexMatches(vm, query, info.isSeries)
+    val found = remember(all, query) { if (query.isBlank()) emptyList() else searchRank(all.filter { nameOf(it).contains(query.trim(), ignoreCase = true) }, query, nameOf) }
     LaunchedEffect(hero.isNotEmpty()) {
         delay(80)
         runCatching { if (hero.isNotEmpty()) heroFocus.requestFocus() else first.requestFocus() }
@@ -1245,6 +1259,12 @@ private fun <T> TvBrowse(
             Spacer(Modifier.width(16.dp))
             if (updating) Text("Updating the list…", fontSize = 14.sp, color = TunerColors.TextSecondary)
             Spacer(Modifier.weight(1f))
+            PillButton(if (query.isBlank()) "🔍 Search" else "🔍 \"$query\"", { typing = true }, selected = query.isNotBlank(), compact = true)
+            Spacer(Modifier.width(8.dp))
+            if (query.isNotBlank()) {
+                PillButton("✕ Clear", { query = "" }, compact = true)
+                Spacer(Modifier.width(8.dp))
+            }
             PillButton("☰ Categories", onCategories, Modifier.focusRequester(first), compact = true)
             Spacer(Modifier.width(8.dp))
             if (onSurprise != null) {
@@ -1266,6 +1286,24 @@ private fun <T> TvBrowse(
             PillButton(switchLabel, onSwitch, compact = true)
         }
         Spacer(Modifier.height(12.dp))
+        if (query.isNotBlank()) {
+            val plexExtra = plexOnly(plexFound.orEmpty(), found.map(nameOf))
+            if (found.isEmpty() && plexExtra.isEmpty()) {
+                CenterMessage(if (plexFound == null) "Searching…" else "Nothing found for \"$query\"")
+            } else LazyVerticalGrid(
+                columns = GridCells.Adaptive(140.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                items(found.size) { i -> tile(found[i], Modifier) }
+                if (plexExtra.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { Text("On your Plex", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
+                    items(plexExtra.size) { i -> PlexResultTile(vm, plexExtra[i], Modifier) }
+                }
+                if (plexFound == null) item(span = { GridItemSpan(maxLineSpan) }) { Text("Looking on your Plex…", color = TunerColors.TextSecondary, fontSize = 14.sp) }
+            }
+        } else {
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         val scope = androidx.compose.runtime.rememberCoroutineScope()
         LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
@@ -1317,8 +1355,59 @@ private fun <T> TvBrowse(
             row("Top rated", top)
             for (c in categories.take(20)) row(c, byCategory[c].orEmpty().sortedByDescending { addedOrder(info.idOf(it)) }.take(20))
         }
+        }
     }
     haHold?.let { HaHoldMenu(vm, it) { haHold = null } }
+    if (typing) {
+        TextInputDialog(title = "Search $title", initial = query, label = "Title", onDismiss = { typing = false }) {
+            typing = false
+            query = it.trim()
+        }
+    }
+}
+
+/** A title tidied for matching ("The Batman (2022)" → "batman"). */
+private fun searchKey(name: String): String =
+    com.titanejstudios.tuner.integrations.Tmdb.cleanTitle(name).first.lowercase().removePrefix("the ").replace(Regex("[^a-z0-9]"), "")
+
+/** Best matches first: the title itself, then starting with it, then the rest (each A–Z). */
+internal fun <T> searchRank(list: List<T>, q: String, nameOf: (T) -> String): List<T> {
+    val want = searchKey(q)
+    return list.sortedWith(compareBy<T>({ val k = searchKey(nameOf(it)); if (k == want) 0 else if (k.startsWith(want)) 1 else 2 }, { nameOf(it).lowercase() }))
+}
+
+/** Your Plex's films (or shows) for [query] – null while it looks, empty when Plex isn't linked. */
+@Composable
+internal fun rememberPlexMatches(vm: TunerViewModel, query: String, series: Boolean): List<com.titanejstudios.tuner.integrations.Plex.Entry>? {
+    var found by remember { mutableStateOf<List<com.titanejstudios.tuner.integrations.Plex.Entry>?>(emptyList()) }
+    LaunchedEffect(query, series) {
+        val q = query.trim()
+        if (q.isEmpty() || !vm.plexLinked || (vm.activeProfile.kids && !vm.kidsHavePlex)) {
+            found = emptyList()
+            return@LaunchedEffect
+        }
+        found = null
+        delay(250)
+        found = vm.plexFeature.searchTitles(q, series, kidsOnly = vm.activeProfile.kids)
+    }
+    return found
+}
+
+/** Plex results that aren't already among your provider's ([haveNames]). */
+internal fun plexOnly(plex: List<com.titanejstudios.tuner.integrations.Plex.Entry>, haveNames: List<String>): List<com.titanejstudios.tuner.integrations.Plex.Entry> {
+    val have = haveNames.map(::searchKey).toSet()
+    return plex.filter { searchKey(it.title) !in have }.distinctBy { searchKey(it.title) + "|" + it.year }
+}
+
+@Composable
+private fun PlexResultTile(vm: TunerViewModel, e: com.titanejstudios.tuner.integrations.Plex.Entry, modifier: Modifier) {
+    PosterCard(
+        title = e.title, image = e.image,
+        caption = listOfNotNull(e.year, "Plex").joinToString(" · "),
+        progress = null,
+        onClick = { vm.openPlexEntryInfo(e) },
+        modifier = modifier,
+    )
 }
 
 /** This week's trending films (or series), as tiles: ▶ YOURS when you have it, OK for its info card. */

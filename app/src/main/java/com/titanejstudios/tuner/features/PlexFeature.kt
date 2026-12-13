@@ -243,6 +243,17 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
         }
     }
 
+    /** Films (or [shows]) on your Plex matching [q], for the Films & TV search – kids' libraries only if [kidsOnly]. */
+    suspend fun searchTitles(q: String, shows: Boolean, kidsOnly: Boolean): List<Plex.Entry> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (servers.isEmpty()) activeToken()?.let { servers = client().servers(it) }
+            client().search(servers, q).filter { it.type == (if (shows) "show" else "movie") && (!kidsOnly || isKidsEntry(it)) }
+        }.getOrElse {
+            AppLog.warn("Plex search failed", it)
+            emptyList()
+        }
+    }
+
     // ---------------- Because you watched ----------------
 
     /** Plex films/shows like the last one you watched, and its title. */
