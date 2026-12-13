@@ -97,14 +97,17 @@ fun TunerViewModel.chooseLikePick(p: LikePick) {
  * Not matched to anything you have: ask Plex itself first (the copy of your library used for matching
  * may not be read yet, or the title is spelled a little differently there), else just its info.
  */
-private fun TunerViewModel.openInfoLookingOnPlex(p: LikePick) {
+private fun TunerViewModel.openInfoLookingOnPlex(p: LikePick) = openInfoLookingOnPlex(p.part.title, p.part.year, p.series)
+
+/** [title] isn't one of your provider's: its Plex copy's info card (with ▶ Play), else just its info. */
+internal fun TunerViewModel.openInfoLookingOnPlex(title: String, year: String?, series: Boolean) {
     if (!plexLinked) {
-        openFilmInfo(p.part.title, p.series)
+        openFilmInfo(title, series)
         return
     }
     viewModelScope.launch {
-        val e = plexFeature.findTitle(p.part.title, p.part.year, p.series, kidsOnly = activeProfile.kids)
-        if (e != null) openPlexEntryInfo(e) else openFilmInfo(p.part.title, p.series)
+        val e = plexFeature.findTitle(title, year, series, kidsOnly = activeProfile.kids)
+        if (e != null) openPlexEntryInfo(e) else openFilmInfo(title, series)
     }
 }
 
