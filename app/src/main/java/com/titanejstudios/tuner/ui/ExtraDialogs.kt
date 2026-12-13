@@ -318,8 +318,8 @@ fun UpdateDialog(vm: TunerViewModel, release: com.titanejstudios.tuner.apps.Upda
 
 /** A "More like this" poster: where it is (yours, on TV) or dimmed when it's nowhere yet. */
 @Composable
-fun LikeTile(p: com.titanejstudios.tuner.LikePick, width: androidx.compose.ui.unit.Dp = 96.dp, onClick: () -> Unit) {
-    FocusSurface(onClick = onClick, baseColor = TunerColors.PanelLight, modifier = Modifier.width(width)) { _ ->
+fun LikeTile(p: com.titanejstudios.tuner.LikePick, width: androidx.compose.ui.unit.Dp = 96.dp, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    FocusSurface(onClick = onClick, onLongClick = onLongClick, baseColor = TunerColors.PanelLight, modifier = Modifier.width(width)) { _ ->
         Column {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
                 AsyncImage(model = p.part.poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
