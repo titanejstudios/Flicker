@@ -734,6 +734,7 @@ private fun <T> PhoneCatalogue(
     val vm = info.vm
     var haHold by remember { mutableStateOf<com.titanejstudios.tuner.LikePick?>(null) }
     LaunchedEffect(Unit) { vm.refreshHaWatchlist() }
+    LaunchedEffect(Unit) { vm.loadTrending() }
     var category by remember { mutableStateOf(BROWSE) }
     var sort by remember { mutableStateOf("new") }
     var query by remember { mutableStateOf("") }
@@ -858,6 +859,7 @@ private fun <T> PhoneCatalogue(
                             }
                         }
                     }
+                    trendingRow(vm, info.isSeries, 112.dp, 18.sp)
                     myListRow(vm, info.isSeries, myList, tile, 112.dp, 18.sp) { haHold = it }
                     streamRows(vm, rowsMap, if (info.isSeries) vm.streamBusySeries else vm.streamBusyFilms, 112.dp, 18.sp)
                     row("Recently added", recent) { sort = "new"; category = ALL_ITEMS }
@@ -1217,6 +1219,7 @@ private fun <T> TvBrowse(
     val vm = info.vm
     var haHold by remember { mutableStateOf<com.titanejstudios.tuner.LikePick?>(null) }
     LaunchedEffect(Unit) { vm.refreshHaWatchlist() }
+    LaunchedEffect(Unit) { vm.loadTrending() }
     val rowsMap = if (info.isSeries) vm.streamRowsSeries else vm.streamRowsFilms
     val hero = remember(rowsMap) { heroPicks(rowsMap) }
     val recent = remember(all) { all.sortedByDescending { addedOrder(info.idOf(it)) }.take(30) }
@@ -1307,6 +1310,7 @@ private fun <T> TvBrowse(
                     }
                 }
             }
+            trendingRow(vm, info.isSeries, 140.dp, 20.sp)
             myListRow(vm, info.isSeries, myList, tile, 140.dp, 20.sp) { haHold = it }
             streamRows(vm, rowsMap, if (info.isSeries) vm.streamBusySeries else vm.streamBusyFilms, 140.dp, 20.sp)
             row("Recently added", recent)
@@ -1315,6 +1319,33 @@ private fun <T> TvBrowse(
         }
     }
     haHold?.let { HaHoldMenu(vm, it) { haHold = null } }
+}
+
+/** This week's trending films (or series), as tiles: ▶ YOURS when you have it, OK for its info card. */
+internal fun trendingPicks(vm: TunerViewModel, series: Boolean): List<com.titanejstudios.tuner.LikePick> =
+    if (vm.activeProfile.kids) emptyList() else vm.trending.filter { it.trend.isTv == series }.map { t ->
+        val tr = t.trend
+        com.titanejstudios.tuner.LikePick(
+            part = com.titanejstudios.tuner.integrations.Tmdb.Part(tr.title, tr.year, tr.poster, tr.backdrop, tr.overview, tr.rating),
+            series = series, film = t.film, show = t.series, onTv = null, plex = t.plex,
+        )
+    }
+
+/** 🔥 Trending now: near the top of Films and Series. */
+internal fun androidx.compose.foundation.lazy.LazyListScope.trendingRow(
+    vm: TunerViewModel,
+    series: Boolean,
+    tileWidth: androidx.compose.ui.unit.Dp,
+    titleSize: androidx.compose.ui.unit.TextUnit,
+) {
+    val picks = trendingPicks(vm, series)
+    if (picks.isEmpty()) return
+    item(key = "h-trending") { Text("🔥 Trending now", color = Color.White, fontSize = titleSize, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+    item(key = "r-trending") {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(picks.size) { i -> LikeTile(picks[i], tileWidth) { vm.openLikePickInfo(picks[i]) } }
+        }
+    }
 }
 
 /** Your Home Assistant watchlist titles for this page: films on Films, series on Series (unknown ones on both). */
