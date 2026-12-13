@@ -1067,7 +1067,8 @@ fun SettingsScreen(vm: TunerViewModel) {
             hint = "Like 192.168.1.20:8123 or https://yours.ui.nabu.casa – leave empty to turn the watchlist off",
             label = "Address",
             keyboard = androidx.compose.ui.text.input.KeyboardType.Uri,
-            onDismiss = { askKey = null },
+            // Save closes the box right after moving on to the token: only Cancel closes it here.
+            onDismiss = { if (askKey == "ha-url") askKey = null },
         ) {
             haAddress = it
             if (it.isBlank()) {
@@ -1080,7 +1081,7 @@ fun SettingsScreen(vm: TunerViewModel) {
             hint = "In Home Assistant: your profile › Security › Long-lived access tokens › Create token. It stays on this device.",
             label = "Token",
             password = true,
-            onDismiss = { askKey = null },
+            onDismiss = { if (askKey == "ha-token") askKey = null },
         ) {
             askKey = "ha-list"
             vm.haConnect(haAddress, it)

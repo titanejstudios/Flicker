@@ -320,6 +320,18 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
         }.getOrDefault(emptyList())
     }
 
+    /** Your Plex copy of a film or show called [title] (its year preferred), found by searching Plex. */
+    suspend fun findTitle(title: String, year: String?, shows: Boolean, kidsOnly: Boolean = false): Plex.Entry? = withContext(Dispatchers.IO) {
+        fun n(s: String) = com.titanejstudios.tuner.data.FilmName.parse(s).first.lowercase().replace("&", "and").replace(Regex("[^a-z0-9]"), "")
+        runCatching {
+            if (servers.isEmpty()) activeToken()?.let { servers = client().servers(it) }
+            val want = n(title)
+            val hits = client().search(servers, title).filter { (if (shows) it.isShow else it.type == "movie") && n(it.title) == want }
+                .filter { !kidsOnly || isKidsEntry(it) }
+            hits.firstOrNull { it.year == year } ?: hits.firstOrNull()
+        }.getOrNull()
+    }
+
     suspend fun entryFor(server: Plex.Server, ratingKey: String): Plex.Entry? = withContext(Dispatchers.IO) { client().entryFor(server, ratingKey) }
 
     /** The season to open a show at ("Go to Season 29"), used once. */
