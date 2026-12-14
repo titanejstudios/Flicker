@@ -126,7 +126,7 @@ class TitleFactsFeature(dir: File, private val scope: CoroutineScope) {
     private fun rewrite() {
         val sb = StringBuilder()
         for ((k, f) in facts) sb.append(line(k, f))
-        for (k in none) if (k !in facts) sb.append(line(k, null))
+        for (k in none) if (!facts.containsKey(k)) sb.append(line(k, null))
         file.writeText(sb.toString())
     }
 
@@ -162,7 +162,7 @@ class TitleFactsFeature(dir: File, private val scope: CoroutineScope) {
             val tab = l.indexOf('\t')
             if (tab <= 0) continue
             val k = l.substring(0, tab)
-            if (k in facts || k in none) continue
+            if (facts.containsKey(k) || k in none) continue
             parse(l)
             add.append(l).append('\n')
             synchronized(queue) { queue.remove(k) }
