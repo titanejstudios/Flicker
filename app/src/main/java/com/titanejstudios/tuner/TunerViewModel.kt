@@ -596,6 +596,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** A looked-up rating: [value] out of 10, from "IMDb" or "TMDB". */
     class VodRating(val value: Double, val source: String, val certificate: String? = null)
 
+    /** When each rating was looked up (so the newest wins between your devices). */
+    private val ratingAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     /** "f:<name>" / "s:<name>" → its rating (or null: looked up, none found). */
     val vodRatings = androidx.compose.runtime.mutableStateMapOf<String, VodRating?>()
     private val ratingQueue = java.util.concurrent.LinkedBlockingDeque<Pair<String, Boolean>>()
@@ -603,6 +606,18 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     private var ratingJob: Job? = null
     private var ratingsSaveJob: Job? = null
     private val ratingsLoaded = run {
+        // Once (6.35.1): saved ratings may belong to the wrong film (a remake given the original's),
+        // so they're all looked up again with the year-aware search.
+        if (!store.flagSet("ratings_v2")) {
+            store.vodRatings = null
+            store.setFlag("ratings_v2")
+        }
+        readRatings()
+        true
+    }
+
+    /** Takes the saved ratings (this device's, and those merged in from your others) into [vodRatings]. */
+    private fun readRatings() {
         runCatching {
             val o = JSONObject(store.vodRatings ?: "{}")
             val monthAgo = System.currentTimeMillis() - 30L * 86_400_000L
@@ -610,11 +625,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 val a = o.optJSONArray(k) ?: continue
                 if (a.optLong(2) < monthAgo) continue
                 val cert = a.optString(3).takeIf { it.isNotBlank() }
+                val at = a.optLong(2)
+                if (k in vodRatings && (ratingAt[k] ?: 0L) >= at) continue
                 vodRatings[k] = if (a.optDouble(0, 0.0) > 0.0 || cert != null) VodRating(a.optDouble(0, 0.0), a.optString(1), cert) else null
+                ratingAt[k] = at
                 ratingAsked += k
             }
         }
-        true
     }
 
     private fun ratingKey(name: String, isSeries: Boolean) = (if (isSeries) "s:" else "f:") + name.trim()
@@ -664,6 +681,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 }
                 withContext(Dispatchers.Main) {
                     vodRatings[ratingKey(name, series)] = r
+                    ratingAt[ratingKey(name, series)] = System.currentTimeMillis()
                     ratingsLeft = ratingQueue.size
                     saveRatingsSoon()
                 }
@@ -676,10 +694,17 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         if (ratingsSaveJob?.isActive == true) return
         ratingsSaveJob = viewModelScope.launch {
             delay(5_000)
-            val o = JSONObject()
-            val t = System.currentTimeMillis()
-            for ((k, v) in vodRatings.toMap()) o.put(k, org.json.JSONArray().put(v?.value ?: 0.0).put(v?.source ?: "").put(t).put(v?.certificate ?: ""))
-            store.vodRatings = o.toString()
+            withContext(Dispatchers.Default) {
+                // On top of what's saved (ratings from your other devices may have arrived meanwhile).
+                val o = runCatching { JSONObject(store.vodRatings ?: "{}") }.getOrDefault(JSONObject())
+                val mine = JSONObject()
+                for ((k, v) in vodRatings.toMap()) {
+                    mine.put(k, org.json.JSONArray().put(v?.value ?: 0.0).put(v?.source ?: "").put(ratingAt[k] ?: System.currentTimeMillis()).put(v?.certificate ?: ""))
+                }
+                com.titanejstudios.tuner.integrations.LinkSync.mergeRatings(o, mine)
+                store.vodRatings = o.toString()
+            }
+            sharedSoon()
         }
     }
 
@@ -1730,6 +1755,11 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 cloud.syncSoon()
             }
         }
+        // Settings, ratings and film details shared with your other devices.
+        store.watchSyncedPrefs { sharedSoon() }
+        titleFacts.onChanged = { sharedSoon() }
+        com.titanejstudios.tuner.integrations.LinkSync.factsOut = { titleFacts.export()?.let { titleFacts.changedAt to it } }
+        com.titanejstudios.tuner.integrations.LinkSync.factsIn = { text, at -> titleFacts.importFrom(text, at) }
         store.forgetFootballScores()
         loadSettingsFromStore()
         playback.onEnded = { onPlaybackEnded() }
@@ -7707,7 +7737,60 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         cloud.syncSoon()
     }
 
+    private var sharedJob: Job? = null
+
+    /** Something shared changed here (a setting, ratings, film details): tell your other devices in a moment. */
+    internal fun sharedSoon() {
+        if (sharedJob?.isActive == true) return
+        sharedJob = viewModelScope.launch {
+            delay(10_000)
+            link.tellOthers()
+            cloud.syncSoon()
+        }
+    }
+
+    /** Settings from another of your devices (Store.SYNCED_PREFS): put them in place here. */
+    private fun applySyncedPrefs() {
+        val before = reminders
+        val now = store.reminders
+        if (now != before) {
+            val keep = now.toSet()
+            before.filter { it !in keep }.forEach { ReminderAlarms.cancel(app, it) }
+            val had = before.toSet()
+            now.filter { it !in had && it.start > System.currentTimeMillis() }.forEach { ReminderAlarms.schedule(app, it) }
+            reminders = now
+        }
+        watchFor = store.watchFor
+        preferredCopy = store.preferredCopy
+        preferredVersions = store.preferredVersions
+        if (mergeVersions != store.mergeVersions) {
+            mergeVersions = store.mergeVersions
+            recomputeVisible()
+        }
+        loadHomeRows()
+        loadLanguages()
+        subtitleScale = store.subtitleScale
+        subtitleBox = store.subtitleBox
+        SubtitleLook.scale = subtitleScale
+        SubtitleLook.background = subtitleBox
+        spoilerShield = store.spoilerShield
+        trailerAutoplay = store.trailerAutoplay && !com.titanejstudios.tuner.data.Lite.on
+        hideAdult = store.hideAdult
+        tmdbKey = store.tmdbKey
+        openSubtitlesKey = store.openSubtitlesKey
+        // A guide time fix: the guide moves.
+        val shift = store.epgShift
+        if (shift != appliedShift) {
+            appliedShift = shift
+            viewModelScope.launch { loadActive() }
+        }
+        AppLog.info("Settings from another device")
+    }
+    private var appliedShift: Map<String, String> = store.epgShift
+
     private fun applyLinkChanges(changed: Set<String>) {
+        if (com.titanejstudios.tuner.integrations.LinkSync.PREFS in changed) applySyncedPrefs()
+        if (com.titanejstudios.tuner.integrations.LinkSync.RATINGS in changed) readRatings()
         if ("pin" in changed) pin = store.pin
         // The Home Assistant watchlist was set up on another of your devices.
         if ("ha" in changed) {
@@ -7774,7 +7857,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         val lists = changed - "pin" - com.titanejstudios.tuner.integrations.LinkSync.COLLECTIONS - com.titanejstudios.tuner.integrations.LinkSync.INTROS - com.titanejstudios.tuner.integrations.LinkSync.TEAMS -
             com.titanejstudios.tuner.integrations.LinkSync.STARTED - com.titanejstudios.tuner.integrations.LinkSync.PROFILES -
             com.titanejstudios.tuner.integrations.LinkSync.YOUTUBE - com.titanejstudios.tuner.integrations.LinkSync.LAYOUT -
-            com.titanejstudios.tuner.integrations.LinkSync.VOD_CATS
+            com.titanejstudios.tuner.integrations.LinkSync.VOD_CATS - com.titanejstudios.tuner.integrations.LinkSync.PREFS -
+            com.titanejstudios.tuner.integrations.LinkSync.RATINGS - com.titanejstudios.tuner.integrations.LinkSync.FACTS
         if (com.titanejstudios.tuner.integrations.LinkSync.YOUTUBE in changed) youtube.reload()
         if (lists.isNotEmpty()) applySyncedChanges(lists)
         if (com.titanejstudios.tuner.integrations.LinkSync.STARTED in changed) started = store.started(activeProfile.id)

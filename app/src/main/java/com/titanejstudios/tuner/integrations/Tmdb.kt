@@ -285,13 +285,15 @@ object Tmdb {
         if (title.isEmpty()) return null
         val kind = if (isSeries) "tv" else "movie"
         val q = URLEncoder.encode(title, "UTF-8")
-        val yearParam = year?.let { if (isSeries) "&first_air_date_year=$it" else "&year=$it" } ?: ""
+        // primary_release_year: the year it first came out, not any re-release ("Oldboy" 2003 was
+        // re-released in 2013, so "year=2013" found it instead of the 2013 remake).
+        val yearParam = year?.let { if (isSeries) "&first_air_date_year=$it" else "&primary_release_year=$it" } ?: ""
         var results = get(apiKey, "$API/search/$kind?query=$q$yearParam&language=en-GB").optJSONArray("results")
         // A wrong year in the name is common – try again without it.
         if ((results == null || results.length() == 0) && year != null) {
             results = get(apiKey, "$API/search/$kind?query=$q&language=en-GB").optJSONArray("results")
         }
-        val id = results?.let { (if (preferRecent) newestMatch(it, title, isSeries) else null) ?: bestMatch(it, title, isSeries) }?.optLong("id")?.takeIf { it > 0 }
+        val id = results?.let { (if (preferRecent) newestMatch(it, title, isSeries) else null) ?: bestMatch(it, title, isSeries, year) }?.optLong("id")?.takeIf { it > 0 }
         val info = id?.let { details(apiKey, kind, it) }
         synchronized(cache) { cache[cacheKey] = info }
         return info
@@ -302,16 +304,22 @@ object Tmdb {
      * several), else the most popular of the top few whose name contains it or is contained in it
      * ("Dr. Seuss' The Grinch" is the 2018 film, not "The Grinch Musical!"), else TMDB's first.
      */
-    internal fun bestMatch(results: org.json.JSONArray, title: String, isSeries: Boolean): JSONObject? {
+    internal fun bestMatch(results: org.json.JSONArray, title: String, isSeries: Boolean, year: Int? = null): JSONObject? {
         fun n(s: String) = s.lowercase().replace("&", "and").replace(Regex("[^a-z0-9]"), "")
         val want = n(title)
         val top = (0 until minOf(6, results.length())).mapNotNull { results.optJSONObject(it) }
         if (top.isEmpty() || want.isEmpty()) return top.firstOrNull()
         fun names(o: JSONObject) = listOf(o.optString(if (isSeries) "name" else "title"), o.optString(if (isSeries) "original_name" else "original_title")).map { n(it) }.filter { it.isNotEmpty() }
+        // Several with the name (a remake): the one from the year in your provider's title, if it says.
+        fun fromYear(list: List<JSONObject>): List<JSONObject> {
+            val y = year ?: return list
+            val dateKey = if (isSeries) "first_air_date" else "release_date"
+            return list.filter { o -> o.optString(dateKey).take(4).toIntOrNull()?.let { kotlin.math.abs(it - y) <= 1 } == true }.ifEmpty { list }
+        }
         val exact = top.filter { o -> names(o).any { it == want } }
-        if (exact.isNotEmpty()) return exact.maxByOrNull { it.optDouble("popularity", 0.0) }
+        if (exact.isNotEmpty()) return fromYear(exact).maxByOrNull { it.optDouble("popularity", 0.0) }
         val close = top.filter { o -> names(o).any { it.contains(want) || want.contains(it) } }
-        return close.maxByOrNull { it.optDouble("popularity", 0.0) } ?: top.first()
+        return fromYear(close).maxByOrNull { it.optDouble("popularity", 0.0) } ?: top.first()
     }
 
     /**
@@ -506,12 +514,14 @@ object Tmdb {
         if (title.isEmpty()) return null
         val kind = if (isSeries) "tv" else "movie"
         val q = URLEncoder.encode(title, "UTF-8")
-        val yearParam = year?.let { if (isSeries) "&first_air_date_year=$it" else "&year=$it" } ?: ""
+        // primary_release_year: the year it first came out, not any re-release ("Oldboy" 2003 was
+        // re-released in 2013, so "year=2013" found it instead of the 2013 remake).
+        val yearParam = year?.let { if (isSeries) "&first_air_date_year=$it" else "&primary_release_year=$it" } ?: ""
         var results = get(apiKey, "$API/search/$kind?query=$q$yearParam&language=en-GB").optJSONArray("results")
         if ((results == null || results.length() == 0) && year != null) {
             results = get(apiKey, "$API/search/$kind?query=$q&language=en-GB").optJSONArray("results")
         }
-        val r = results?.let { bestMatch(it, title, isSeries) } ?: return null
+        val r = results?.let { bestMatch(it, title, isSeries, year) } ?: return null
         return factsOf(r, isSeries)
     }
 

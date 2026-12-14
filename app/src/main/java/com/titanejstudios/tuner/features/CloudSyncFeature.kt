@@ -359,6 +359,8 @@ class CloudSyncFeature(
                 snap.optJSONObject("sections")?.remove(LinkSync.OFFLINE)
                 // A different house may have a different playlist: keep this one's channel layout.
                 snap.optJSONObject("sections")?.remove(LinkSync.LAYOUT)
+                // Reminders, guide time fixes and channel versions use this house's channels.
+                snap.optJSONObject("sections")?.optJSONObject(LinkSync.PREFS)?.let { p -> Store.HOUSE_PREFS.forEach { p.remove(it) } }
                 // Hidden Films & Series categories still come across, but not that house's provider ones.
                 snap.optJSONObject("sections")?.optJSONObject(LinkSync.VOD_CATS)?.put("other_house", true)
             }
@@ -446,7 +448,8 @@ class CloudSyncFeature(
         all.put(
             me,
             JSONObject().put("name", deviceName()).put("house", house).put("phone", isPhone()).put("at", now)
-                .put("snapshot", LinkSync.snapshot(store))
+                // Film details stay off the cloud copy (they're big): linked devices share them over the Wi-Fi.
+                .put("snapshot", LinkSync.snapshot(store).also { it.optJSONObject("sections")?.remove(LinkSync.FACTS) })
                 // Your playlists (passwords encrypted with your Google account), so a new device or
                 // Flicker on a PC signs in once and has the same channels (same ids).
                 .put("sources", runCatching { store.cloudSourcesJson(email) }.getOrDefault(org.json.JSONArray()))
