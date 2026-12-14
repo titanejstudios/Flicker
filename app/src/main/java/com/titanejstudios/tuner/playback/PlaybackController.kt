@@ -293,6 +293,16 @@ class PlaybackController(private val context: Context) {
                 }
             }
 
+            // Everything downloaded, to work out a live channel's real data rate (Real 4K check).
+            override fun onBandwidthEstimate(
+                eventTime: AnalyticsListener.EventTime,
+                totalLoadTimeMs: Int,
+                totalBytesLoaded: Long,
+                bitrateEstimate: Long,
+            ) {
+                if (p === player) bytesLoaded += totalBytesLoaded
+            }
+
             override fun onVideoInputFormatChanged(
                 eventTime: AnalyticsListener.EventTime,
                 format: Format,
@@ -911,6 +921,13 @@ class PlaybackController(private val context: Context) {
     }
 
     // ---------------- Stream info ----------------
+
+    /** Bytes downloaded so far by the player on screen (for a channel's real data rate). */
+    @Volatile var bytesLoaded = 0L
+        private set
+
+    /** The picture size of what's on screen (width, height), once it's known. */
+    fun videoSize(): Pair<Int, Int>? = player.videoFormat?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width to it.height }
 
     /** What the stream on screen uses (video + sound), in Mbps, when the stream says. */
     fun bitrateMbps(): Double? {

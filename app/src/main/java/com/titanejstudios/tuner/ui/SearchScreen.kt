@@ -234,7 +234,9 @@ fun SearchScreen(vm: TunerViewModel) {
             }
             // Channels first: they were below all the poster rows, so on the TV it looked as if they weren't searched.
             if (results.channels.isNotEmpty()) {
-                item { SectionTitle("Channels") }
+                val fourK = com.titanejstudios.tuner.data.ChannelQuality.isFourKQuery(vm.searchQuery)
+                item { SectionTitle(if (fourK) "4K channels" else "Channels") }
+                if (fourK) item(key = "4k-check") { FourKCheckBar(vm) }
                 items(results.channels, key = { "c" + it.id }) { ch ->
                     ChannelRow(
                         vm = vm,

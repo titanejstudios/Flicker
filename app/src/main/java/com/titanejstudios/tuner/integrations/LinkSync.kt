@@ -38,6 +38,8 @@ object LinkSync {
     const val VOD_CATS = "vodcats"
     /** Each profile's own Plex progress (profiles that don't report to the Plex account). */
     const val PLEX_PRIVATE = "plexpriv"
+    /** What each channel really sent (Real 4K check): merged, newest per channel. */
+    const val QUALITY = "chanq"
     private const val DONE = "done"
 
     /** Remembers that [contentId] was finished (keeps the newest 200). */
@@ -115,6 +117,7 @@ object LinkSync {
             JSONObject().put("at", store.syncStamp(OFFLINE)).put("checked", store.healthCheckedAt)
                 .put("ids", JSONArray(store.deadChannels.toList())),
         )
+        sections.put(QUALITY, JSONObject().put("data", store.channelQualityJson ?: "{}"))
         if (store.syncLayout) sections.put(LAYOUT, layoutJson(store))
         // Categories hidden before this synced: shared from now on (an empty list stays unstamped, so it can't wipe another device's).
         if (store.syncStamp(VOD_CATS) == 0L && store.vodHiddenCats.isNotEmpty()) store.setSyncStamp(VOD_CATS, System.currentTimeMillis())
@@ -462,6 +465,14 @@ object LinkSync {
             if (add.isNotEmpty()) {
                 store.introEnds = mine + add
                 changed += INTROS
+            }
+        }
+        sections.optJSONObject(QUALITY)?.let { o ->
+            val mine = com.titanejstudios.tuner.data.ChannelQuality.decode(store.channelQualityJson)
+            val merged = com.titanejstudios.tuner.data.ChannelQuality.merge(mine, com.titanejstudios.tuner.data.ChannelQuality.decode(o.optString("data")))
+            if (merged.size != mine.size || merged.any { (k, q) -> mine[k]?.at != q.at }) {
+                store.channelQualityJson = com.titanejstudios.tuner.data.ChannelQuality.encode(merged)
+                changed += QUALITY
             }
         }
         sections.optJSONObject(LAYOUT)?.let { if (applyLayout(store, it)) changed += LAYOUT }

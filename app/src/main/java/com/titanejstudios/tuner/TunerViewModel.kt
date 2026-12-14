@@ -117,6 +117,8 @@ enum class Screen {
 const val FAVOURITES = "★ Favourites"
 const val RECENT = "Recently watched"
 const val ALL = "All channels"
+/** Every channel whose name or category says 4K/UHD (badged with what it really is). */
+const val FOUR_K = "4K channels"
 const val ALL_SOURCES = "all"
 
 /** Presses of ▲▼ closer together than this count as "flicking through" channels. */
@@ -210,6 +212,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     internal val db = Database.get(app)
     private val repo = Repository(app, store)
     val playback = PlaybackController(app)
+
+    /** What each channel really sent (Real 4K check), by channel name – shared with your other devices. */
+    var channelQuality by mutableStateOf(com.titanejstudios.tuner.data.ChannelQuality.decode(store.channelQualityJson)); internal set
+
+    /** "Checking 4K channels… 3 of 12" while it runs. */
+    var fourKScan by mutableStateOf<String?>(null); internal set
+    internal var fourKScanJob: Job? = null
     val multi = MultiViewController(app)
 
     // ---------------- Navigation ----------------
@@ -1686,6 +1695,11 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     internal var startupHandled = false
 
     init {
+        // Real 4K check: notes what each live channel actually sends while you watch.
+        startQualityWatch()
+    }
+
+    init {
         // Never stuck on the start-up screen: after 45 s Home shows whatever's ready.
         viewModelScope.launch {
             delay(45_000)
@@ -2363,9 +2377,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         allGroups = ordered + custom.filter { it !in orderedSet } + distinct.filter { it !in orderedSet && it !in customSet }
         // Skip provider groups that clash with the built-in names (duplicate list keys crash Compose).
         val visibleGroups = allGroups.filter {
-            it !in hiddenGroups && profileAllows(it) && it != FAVOURITES && it != RECENT && it != ALL
+            it !in hiddenGroups && profileAllows(it) && it != FAVOURITES && it != RECENT && it != ALL && it != FOUR_K
         }
-        groupNames = listOf(FAVOURITES, RECENT, ALL) + visibleGroups
+        val hasFourK = channels.any { com.titanejstudios.tuner.data.ChannelQuality.claims4k(it.name, it.group) }
+        groupNames = listOf(FAVOURITES, RECENT, ALL) + (if (hasFourK) listOf(FOUR_K) else emptyList()) + visibleGroups
         if (selectedGroup !in groupNames) selectedGroup = ALL
         rebuildChannelCaches()
     }
@@ -2545,6 +2560,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         ALL -> allowedAll
         FAVOURITES -> favourites.mapNotNull { byId[it] }.filter { isAllowed(it) }
         RECENT -> recents.mapNotNull { byId[it] }.filter { isAllowed(it) }
+        FOUR_K -> fourKChannels()
         else -> when {
             isGroupLocked(group) || !profileAllows(group) -> emptyList()
             group in customGroups -> customGroups[group].orEmpty().mapNotNull { byId[it] }.filter { isAllowed(it) }
@@ -2591,14 +2607,14 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     fun isCustomGroup(group: String) = group in customGroups
 
     private fun nameTaken(name: String) =
-        name == FAVOURITES || name == RECENT || name == ALL || name in customGroups ||
+        name == FAVOURITES || name == RECENT || name == ALL || name == FOUR_K || name in customGroups ||
             channels.any { it.group == name }
 
     /** Renames a category. Renaming to an existing category's name merges the two. */
     fun renameGroup(current: String, newName: String) {
         val name = newName.trim()
         if (name.isEmpty() || name == current) return
-        if (name == FAVOURITES || name == RECENT || name == ALL) {
+        if (name == FAVOURITES || name == RECENT || name == ALL || name == FOUR_K) {
             showNotice("That name is used by Flicker")
             return
         }
@@ -7674,6 +7690,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             reloadGuideForHidden()
             AppLog.info("Channel layout from another device")
         }
+        if (com.titanejstudios.tuner.integrations.LinkSync.QUALITY in changed) {
+            channelQuality = com.titanejstudios.tuner.data.ChannelQuality.decode(store.channelQualityJson)
+        }
         if (com.titanejstudios.tuner.integrations.LinkSync.VOD_CATS in changed) {
             vodHiddenCats = store.vodHiddenCats
             AppLog.info("Hidden film and series categories from another device")
@@ -8345,7 +8364,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     /** Remember that a list changed here, and sync it soon. */
-    private fun markChanged(section: String) {
+    internal fun markChanged(section: String) {
         // Stamped even without the network drive: linked devices use it to see which list is newest.
         store.setSyncStamp(section, System.currentTimeMillis())
         cloud.syncSoon()

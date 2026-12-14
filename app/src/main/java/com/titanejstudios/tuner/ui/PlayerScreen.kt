@@ -1033,6 +1033,9 @@ private fun ChannelListOverlay(vm: TunerViewModel, modifier: Modifier, onClose: 
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, startIndex - 3))
     val currentFocus = remember { FocusRequester() }
     val groupFocus = remember { FocusRequester() }
+    // Is the highlighted group on screen? Left jumps to it only then: a group scrolled out of the
+    // list isn't there to take the highlight, and Flicker closed (Sentry FLICKER-J).
+    var groupShown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(40)
         val ok = runCatching { currentFocus.requestFocus() }.isSuccess
@@ -1061,6 +1064,10 @@ private fun ChannelListOverlay(vm: TunerViewModel, modifier: Modifier, onClose: 
                         .height(46.dp)
                         .then(if (isSelected) Modifier.focusRequester(groupFocus) else Modifier),
                 ) { focused ->
+                    if (isSelected) DisposableEffect(Unit) {
+                        groupShown = true
+                        onDispose { groupShown = false }
+                    }
                     Text(
                         g,
                         modifier = Modifier.padding(horizontal = 14.dp),
@@ -1084,7 +1091,7 @@ private fun ChannelListOverlay(vm: TunerViewModel, modifier: Modifier, onClose: 
                             channel = ch,
                             number = vm.displayNumber(ch, i),
                             modifier = Modifier
-                                .focusProperties { left = groupFocus }
+                                .focusProperties { if (groupShown) left = groupFocus }
                                 .then(if (ch.id == currentId) Modifier.focusRequester(currentFocus) else Modifier),
                             onClick = {
                                 vm.selectedGroup = group
