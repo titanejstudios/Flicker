@@ -70,12 +70,23 @@ internal suspend fun TunerViewModel.matchParts(parts: List<Tmdb.Part>, isSeries:
             LikePick(
                 part, isSeries,
                 film = if (isSeries) null else findFilmFor(part.title, part.year),
-                show = if (isSeries) showIndex[n]?.firstOrNull() else null,
+                show = if (isSeries) showIndex[n]?.let { c -> sameYear(c, part.year) { com.titanejstudios.tuner.data.FilmName.parse(it.name).second } } else null,
                 onTv = tv[n],
-                plex = plexIndex[n]?.let { c -> c.firstOrNull { it.year == part.year } ?: c.first() },
+                plex = plexIndex[n]?.let { c -> sameYear(c, part.year) { it.year } },
             )
         }
     }
+}
+
+/**
+ * Of your copies with the same name, the one from [year] (or a year either side); one with no year
+ * if none says; none at all when they're all clearly a different one (your 1995 "Pride and
+ * Prejudice" isn't the 2026 series in the chart).
+ */
+internal fun <T> sameYear(copies: List<T>, year: String?, yearOf: (T) -> String?): T? {
+    val want = year?.toIntOrNull() ?: return copies.firstOrNull()
+    copies.firstOrNull { c -> yearOf(c)?.toIntOrNull()?.let { kotlin.math.abs(it - want) <= 1 } == true }?.let { return it }
+    return copies.firstOrNull { yearOf(it)?.toIntOrNull() == null }
 }
 
 /** Picked from "More like this": play it, open the series, show the TV listing, or look it up. */
@@ -123,8 +134,10 @@ private suspend fun TunerViewModel.netflixTop10Parts(key: String, isSeries: Bool
     if (entries.isEmpty()) return@withContext null
     entries.map { e ->
         async {
-            val i = runCatching { Tmdb.lookup(key, e.title, isSeries) }.getOrNull()
-            Tmdb.Part(i?.title ?: e.title, i?.year, i?.poster, i?.backdrop, i?.overview, i?.rating)
+            // Netflix's own extras off, and the newest of the same name: the chart is what's on now.
+            val name = com.titanejstudios.tuner.integrations.NetflixTop10.tidyTitle(e.title)
+            val i = runCatching { Tmdb.lookup(key, name, isSeries, preferRecent = true) }.getOrNull()
+            Tmdb.Part(i?.title ?: name, i?.year, i?.poster, i?.backdrop, i?.overview, i?.rating)
         }
     }.awaitAll()
 }

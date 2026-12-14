@@ -227,8 +227,8 @@ object Tmdb {
     }
 
     /** Looks a film or series up by its (messy) IPTV name. Returns null when nothing matches. Blocking. */
-    fun lookup(apiKey: String, name: String, isSeries: Boolean): Info? {
-        val cacheKey = (if (isSeries) "tv:" else "film:") + name
+    fun lookup(apiKey: String, name: String, isSeries: Boolean, preferRecent: Boolean = false): Info? {
+        val cacheKey = (if (isSeries) "tv:" else "film:") + (if (preferRecent) "new:" else "") + name
         synchronized(cache) { if (cache.containsKey(cacheKey)) return cache[cacheKey] }
         val (title, year) = cleanTitle(name)
         if (title.isEmpty()) return null
@@ -240,7 +240,7 @@ object Tmdb {
         if ((results == null || results.length() == 0) && year != null) {
             results = get(apiKey, "$API/search/$kind?query=$q&language=en-GB").optJSONArray("results")
         }
-        val id = results?.let { bestMatch(it, title, isSeries) }?.optLong("id")?.takeIf { it > 0 }
+        val id = results?.let { (if (preferRecent) newestMatch(it, title, isSeries) else null) ?: bestMatch(it, title, isSeries) }?.optLong("id")?.takeIf { it > 0 }
         val info = id?.let { details(apiKey, kind, it) }
         synchronized(cache) { cache[cacheKey] = info }
         return info
@@ -261,6 +261,22 @@ object Tmdb {
         if (exact.isNotEmpty()) return exact.maxByOrNull { it.optDouble("popularity", 0.0) }
         val close = top.filter { o -> names(o).any { it.contains(want) || want.contains(it) } }
         return close.maxByOrNull { it.optDouble("popularity", 0.0) } ?: top.first()
+    }
+
+    /**
+     * For a chart (what's on now): of the results called exactly [title], the newest – if it came out
+     * in the last three years. "Pride and Prejudice" in this week's Top 10 is the 2026 series, not
+     * the better-known 1995 one. Null when there's no recent one (then [bestMatch] picks).
+     */
+    internal fun newestMatch(results: org.json.JSONArray, title: String, isSeries: Boolean, nowYear: Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)): JSONObject? {
+        fun n(s: String) = s.lowercase().replace("&", "and").replace(Regex("[^a-z0-9]"), "")
+        val want = n(title)
+        if (want.isEmpty()) return null
+        val dateKey = if (isSeries) "first_air_date" else "release_date"
+        return (0 until minOf(10, results.length())).mapNotNull { results.optJSONObject(it) }
+            .filter { o -> listOf(o.optString(if (isSeries) "name" else "title"), o.optString(if (isSeries) "original_name" else "original_title")).any { n(it) == want } }
+            .filter { (it.optString(dateKey).take(4).toIntOrNull() ?: 0) >= nowYear - 3 }
+            .maxByOrNull { it.optString(dateKey) }
     }
 
     private fun details(apiKey: String, kind: String, id: Long): Info {
