@@ -66,9 +66,12 @@ internal fun <T> rememberCatIndex(info: PhoneCatalogueInfo<T>, all: List<T>, nam
     val christmas = facts.christmas
     val halloween = facts.halloween
     LaunchedEffect(all, plex, version, hidden, christmas, halloween) {
-        index = withContext(Dispatchers.Default) {
-            buildCatIndex(all, plex, info.isSeries, nameOf, categoryOf, hidden, christmas, halloween) { k -> facts.getKey(k) }
-        }
+        // If it ever fails (short of memory, say), keep what's there – the provider's lists still work.
+        withContext(Dispatchers.Default) {
+            runCatching { buildCatIndex(all, plex, info.isSeries, nameOf, categoryOf, hidden, christmas, halloween) { k -> facts.getKey(k) } }
+                .onFailure { com.titanejstudios.tuner.data.AppLog.warn("Couldn't sort Films & TV into categories", it) }
+                .getOrNull()
+        }?.let { index = it }
     }
     return index
 }
@@ -142,6 +145,7 @@ internal fun <T> sortCells(
     nameOf: (T) -> String,
 ): List<Cell<T>> {
     val facts = info.vm.titleFacts
+    // Each title tidied once, not once per comparison while sorting.
     fun name(c: Cell<T>) = when (c) {
         is Cell.Own -> com.titanejstudios.tuner.integrations.Tmdb.cleanTitle(nameOf(c.v)).first.lowercase()
         is Cell.Px -> c.e.title.lowercase()
@@ -150,6 +154,10 @@ internal fun <T> sortCells(
         is Cell.Own -> com.titanejstudios.tuner.integrations.Tmdb.cleanTitle(nameOf(c.v)).second ?: 0
         is Cell.Px -> c.e.year?.toIntOrNull() ?: 0
     }
+    fun <K : Comparable<K>> keyed(key: (Cell<T>) -> K, desc: Boolean): List<Cell<T>> {
+        val k = cells.map { it to key(it) }
+        return (if (desc) k.sortedByDescending { it.second } else k.sortedBy { it.second }).map { it.first }
+    }
     fun rated(c: Cell<T>): Double = when (c) {
         is Cell.Own -> SmartCategories.wellKnown(info.ratingValue(c.v), facts.get(nameOf(c.v), info.isSeries)?.votes)
         is Cell.Px -> SmartCategories.wellKnown(c.e.score ?: 0.0, facts.get(c.e.title + (c.e.year?.let { " ($it)" } ?: ""), info.isSeries)?.votes)
@@ -157,11 +165,12 @@ internal fun <T> sortCells(
     return when (sort) {
         "new" -> {
             val (own, px) = cells.partition { it is Cell.Own }
-            own.sortedByDescending { c -> (c as? Cell.Own<T>)?.let { addedOrder(info.idOf(it.v)) } ?: 0L } + px
+            own.map { c -> c to ((c as? Cell.Own<T>)?.let { addedOrder(info.idOf(it.v)) } ?: 0L) }
+                .sortedByDescending { it.second }.map { it.first } + px
         }
         "rating" -> byKey(cells) { rated(it) }
-        "year" -> cells.sortedByDescending { year(it) }
-        "az" -> cells.sortedBy { name(it) }
+        "year" -> keyed({ year(it) }, desc = true)
+        "az" -> keyed({ name(it) }, desc = false)
         else -> cells
     }
 }

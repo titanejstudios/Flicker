@@ -79,6 +79,12 @@ class SmartCategoriesTest {
     }
 
     @Test
+    fun normKeepsLettersAndDigits() {
+        assertEquals("fastandfurious7", SmartCategories.norm("The Fast & Furious 7"))
+        assertEquals("amélie", SmartCategories.norm("Amélie!"))
+    }
+
+    @Test
     fun keysIgnoreTagsAndThe() {
         assertEquals(SmartCategories.key("The Batman (2022)", false), SmartCategories.key("EN | Batman (2022) 4K", false))
     }

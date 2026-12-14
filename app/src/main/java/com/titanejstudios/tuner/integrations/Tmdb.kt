@@ -199,6 +199,7 @@ object Tmdb {
         RegexOption.IGNORE_CASE,
     )
     private val emptyBrackets = Regex("[(\\[]\\s*[)\\]]")
+    private val spaces = Regex("\\s+")
 
     /** "EN - The Matrix (1999) 4K" → ("The Matrix", 1999). */
     fun cleanTitle(raw: String): Pair<String, Int?> {
@@ -221,7 +222,7 @@ object Tmdb {
                 s = s.trim().removeRange(m.range)
             }
         }
-        s = s.replace(Regex("\\s+"), " ").trim().trim('-', '–', ':', '|', ' ')
+        s = s.replace(spaces, " ").trim().trim('-', '–', ':', '|', ' ')
         return s to year
     }
 

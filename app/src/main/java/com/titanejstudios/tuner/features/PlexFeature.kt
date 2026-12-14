@@ -321,12 +321,14 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
     }
 
     /** Every film (or every show) in all your Plex libraries – for the combined library. */
-    suspend fun allOf(shows: Boolean): List<Plex.Entry> = withContext(Dispatchers.IO) {
+    suspend fun allOf(shows: Boolean, slim: Boolean = false): List<Plex.Entry> = withContext(Dispatchers.IO) {
         runCatching {
             if (servers.isEmpty()) activeToken()?.let { servers = client().servers(it) }
             val secs = sections.ifEmpty { client().sections(servers) }
             secs.filter { it.isShows == shows }.flatMap { sec ->
-                runCatching { client().sectionItems(sec) }.onFailure { AppLog.warn("Plex: couldn't load ${sec.title}", it) }.getOrDefault(emptyList())
+                // [slim]: each library made lighter as it's read, so a big one doesn't sit in memory in full.
+                runCatching { client().sectionItems(sec).let { l -> if (slim) l.map { it.slim() } else l } }
+                    .onFailure { AppLog.warn("Plex: couldn't load ${sec.title}", it) }.getOrDefault(emptyList())
             }
         }.getOrDefault(emptyList())
     }

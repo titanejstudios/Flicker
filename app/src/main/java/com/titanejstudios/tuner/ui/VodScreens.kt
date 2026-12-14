@@ -1447,8 +1447,10 @@ private fun <T> TvBrowse(
 }
 
 /** A title tidied for matching ("The Batman (2022)" → "batman"). */
+private val notLetters = Regex("[^a-z0-9]")
+
 private fun searchKey(name: String): String =
-    com.titanejstudios.tuner.integrations.Tmdb.cleanTitle(name).first.lowercase().removePrefix("the ").replace(Regex("[^a-z0-9]"), "")
+    com.titanejstudios.tuner.integrations.Tmdb.cleanTitle(name).first.lowercase().removePrefix("the ").replace(notLetters, "")
 
 /** Best matches first: the title itself, then starting with it, then the rest (each A–Z). */
 internal fun <T> searchRank(list: List<T>, q: String, nameOf: (T) -> String): List<T> {

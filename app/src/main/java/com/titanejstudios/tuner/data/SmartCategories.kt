@@ -75,7 +75,18 @@ object SmartCategories {
     fun key(title: String, year: Int?, isSeries: Boolean): String =
         (if (isSeries) "s:" else "m:") + norm(title) + "|" + (year ?: "")
 
-    fun norm(t: String): String = t.lowercase().replace("&", "and").removePrefix("the ").replace(Regex("[^\\p{L}\\p{N}]"), "")
+    /** Letters and digits only, lower case, "&" as "and", no leading "the" – no regex (it runs for every title). */
+    fun norm(t: String): String {
+        val low = t.lowercase().removePrefix("the ")
+        val sb = StringBuilder(low.length)
+        for (ch in low) {
+            when {
+                ch == '&' -> sb.append("and")
+                Character.isLetterOrDigit(ch) -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
 
     /** One title to be sorted into categories: your provider's, or one from Plex ([plexLibrary] set). */
     class Item(

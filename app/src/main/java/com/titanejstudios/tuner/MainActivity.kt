@@ -101,8 +101,11 @@ class MainActivity : ComponentActivity() {
                 com.titanejstudios.tuner.data.Smoothness.onFrame(frame.isJank)
             }
         }
+        // Made here, not first inside snapshotFlow: making it there sets state inside a read-only
+        // snapshot, which closed Flicker as it opened (Sentry FLICKER-4).
+        val model = vm
         lifecycleScope.launch {
-            androidx.compose.runtime.snapshotFlow { vm.screen }.collect { com.titanejstudios.tuner.data.Smoothness.screen = it.name }
+            androidx.compose.runtime.snapshotFlow { model.screen }.collect { com.titanejstudios.tuner.data.Smoothness.screen = it.name }
         }
         // Buttons pressed on the phone remote arrive here as real key presses.
         lifecycleScope.launch {

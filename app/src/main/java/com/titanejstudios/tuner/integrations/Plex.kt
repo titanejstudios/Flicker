@@ -304,6 +304,16 @@ class Plex(private val clientId: String) {
     ) {
         val isShow: Boolean get() = type == "show"
 
+        /**
+         * A lighter copy for big in-memory indexes (matching titles across a whole library): without
+         * the description and wide picture, which are most of an entry's size. Opening its info
+         * card fetches those again.
+         */
+        fun slim(): Entry = Entry(
+            ratingKey, title, year, image, type, playUrl, viewOffsetMs, durationMs, watched, null, rating, season, episode,
+            leafCount, viewedLeafCount, server, library, sectionKey, null, contentRating, showKey, showName, genres, score,
+        )
+
         /** The same entry with someone else's progress (a profile that keeps its own, see PlexPrivate). */
         fun withProgress(offsetMs: Long, isWatched: Boolean, viewedLeaves: Int = viewedLeafCount): Entry = Entry(
             ratingKey, title, year, image, type, playUrl, offsetMs, durationMs, isWatched, summary, rating, season, episode,

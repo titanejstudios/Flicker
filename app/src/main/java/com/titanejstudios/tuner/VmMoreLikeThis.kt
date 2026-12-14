@@ -208,7 +208,8 @@ private suspend fun TunerViewModel.plexIndex(shows: Boolean, load: Boolean = tru
     if (!load) return plexIndexCache[k]?.second.orEmpty()
     return plexIndexLock.withLock {
         fresh() ?: run {
-            val list = runCatching { plexFeature.allOf(shows) }.getOrDefault(emptyList())
+            // Slim copies: a whole library with every description ran a Fire TV Stick out of memory (FLICKER-8).
+            val list = runCatching { plexFeature.allOf(shows, slim = true) }.getOrDefault(emptyList())
             val m = withContext(Dispatchers.Default) {
                 list.filter { if (shows) it.isShow else it.type == "movie" }
                     .groupBy { norm(com.titanejstudios.tuner.data.FilmName.parse(it.title).first) }
@@ -221,7 +222,11 @@ private suspend fun TunerViewModel.plexIndex(shows: Boolean, load: Boolean = tru
 
 /** Every Plex film (or show) you have, for Films & TV's categories (read at most hourly; empty without Plex). */
 internal suspend fun TunerViewModel.plexCatalogue(shows: Boolean): List<com.titanejstudios.tuner.integrations.Plex.Entry> =
-    plexIndex(shows).values.flatten()
+    // Boxes that give Flicker little memory (a Fire TV Stick 4K: 384 MB) leave Plex out of the categories.
+    if (smallMemory) emptyList() else plexIndex(shows).values.flatten()
+
+/** Android gives Flicker 400 MB or less here (older Fire TV Sticks): skip the extras that hold a lot in memory. */
+internal val smallMemory: Boolean get() = Runtime.getRuntime().maxMemory() <= 400L * 1_048_576
 
 /** A title's trailer on YouTube (from TMDB; looked-up titles are remembered), or null. */
 internal suspend fun TunerViewModel.trailerKeyFor(title: String, isSeries: Boolean): String? {
