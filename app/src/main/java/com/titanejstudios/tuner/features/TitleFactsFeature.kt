@@ -152,9 +152,12 @@ class TitleFactsFeature(dir: File, private val scope: CoroutineScope) {
                 }
             }
             sinceBump += chunk.size
-            if (sinceBump >= 200) {
+            // Saved every 200 or so; the categories worked out again every 1,000 (it's not free on a TV).
+            if (batch.length > 0 && sinceBump % 200 < chunk.size) {
                 save(batch)
                 batch = StringBuilder()
+            }
+            if (sinceBump >= 1000) {
                 sinceBump = 0
                 version++
             }
