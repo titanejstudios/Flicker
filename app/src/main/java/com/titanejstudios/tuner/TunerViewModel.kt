@@ -4041,7 +4041,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) { srcs.map { it to vodCache.loadMovies(it.id) } }
             val complete = cached.all { it.second != null }
-            if (complete && movies == null) movies = langFilter(cached.flatMap { it.second!!.items }) { it.category to it.name }
+            if (complete && movies == null) movies = withContext(Dispatchers.Default) { langFilter(cached.flatMap { it.second!!.items }) { it.category to it.name } }
             val stale = cached.any { it.second == null || System.currentTimeMillis() - it.second!!.savedAt > VodCache.MAX_AGE_MS }
             if (!force && complete && !stale) return@launch
             if (complete) vodUpdating = true else vodStatus = "Loading films…"
@@ -4065,7 +4065,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) { srcs.map { it to vodCache.loadSeries(it.id) } }
             val complete = cached.all { it.second != null }
-            if (complete && series == null) series = langFilter(cached.flatMap { it.second!!.items }) { it.category to it.name }
+            if (complete && series == null) series = withContext(Dispatchers.Default) { langFilter(cached.flatMap { it.second!!.items }) { it.category to it.name } }
             val stale = cached.any { it.second == null || System.currentTimeMillis() - it.second!!.savedAt > VodCache.MAX_AGE_MS }
             if (!force && complete && !stale) return@launch
             if (complete) vodUpdating = true else vodStatus = "Loading series…"

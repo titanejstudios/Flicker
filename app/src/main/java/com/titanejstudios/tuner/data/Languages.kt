@@ -48,9 +48,52 @@ object Languages {
         "vietnam" to "VN", "africa" to "AFR", "caribbean" to "CARIB", "somali" to "SO",
     )
 
-    /** "UK | Sport", "|AR| MBC", "[FR] Films", "DE ▎ Sport", "VIP | UK Sport" → the leading tags. */
-    private val leading = Regex("^[\\s\\[(|▎┃#*★]*([A-Za-z]{2,6})[\\s\\])]*[|:\\-–▎┃]")
-    private val bracketed = Regex("[\\[(|]\\s*([A-Za-z]{2,6})\\s*[\\])|]")
+    // Read by hand, not with regex: this runs for every film and series (tens of thousands), and on
+    // Android each regex check leaves a little native memory behind – it froze and filled a 32-bit
+    // TV when the film list loaded (Sentry FLICKER-G).
+    private const val LEAD_SKIP = " \t[(|▎┃#*★"
+    private const val SEPARATORS = "|:-–▎┃"
+
+    private fun asciiLetter(c: Char) = c in 'A'..'Z' || c in 'a'..'z'
+
+    /** "UK | Sport", "|AR| MBC", "[FR] Films", "DE ▎ Sport" → ("UK", index just after the separator). */
+    internal fun leadingCode(t: String, from: Int = 0): Pair<String, Int>? {
+        var i = from
+        while (i < t.length && t[i] in LEAD_SKIP) i++
+        val start = i
+        while (i < t.length && asciiLetter(t[i])) i++
+        if (i - start !in 2..6) return null
+        val code = t.substring(start, i)
+        while (i < t.length && (t[i] == ' ' || t[i] == '\t' || t[i] == ']' || t[i] == ')')) i++
+        return if (i < t.length && t[i] in SEPARATORS) code to i + 1 else null
+    }
+
+    /** "[FR]", "(DE)", "|AR|" anywhere: the first one. */
+    internal fun bracketedCode(t: String): String? {
+        for (open in t.indices) {
+            if (t[open] != '[' && t[open] != '(' && t[open] != '|') continue
+            var i = open + 1
+            while (i < t.length && (t[i] == ' ' || t[i] == '\t')) i++
+            val start = i
+            while (i < t.length && asciiLetter(t[i])) i++
+            if (i - start !in 2..6) continue
+            val code = t.substring(start, i)
+            while (i < t.length && (t[i] == ' ' || t[i] == '\t')) i++
+            if (i < t.length && (t[i] == ']' || t[i] == ')' || t[i] == '|')) return code
+        }
+        return null
+    }
+
+    /** "  UK Sport" → "UK": a 2–3 letter word at the start. */
+    private fun firstShortWord(t: String): String? {
+        var i = 0
+        while (i < t.length && t[i].isWhitespace()) i++
+        val start = i
+        while (i < t.length && asciiLetter(t[i])) i++
+        if (i - start !in 2..3) return null
+        if (i < t.length && (t[i].isLetterOrDigit() || t[i] == '_')) return null
+        return t.substring(start, i)
+    }
 
     /** The country/language tag in [text], or null if there isn't one. */
     fun tagOf(text: String, useWords: Boolean = true): Tag? {
@@ -59,14 +102,14 @@ object Languages {
             val c = raw.uppercase(Locale.ROOT)
             return tags[aliases[c] ?: c]
         }
-        leading.find(t)?.let { m ->
-            known(m.groupValues[1])?.let { return it }
+        leadingCode(t)?.let { (code, after) ->
+            known(code)?.let { return it }
             // "VIP | UK Sport": look once more after the first tag.
-            val rest = t.substring(m.range.last + 1)
-            leading.find(rest)?.let { m2 -> known(m2.groupValues[1])?.let { return it } }
-            Regex("^\\s*([A-Za-z]{2,3})\\b").find(rest)?.let { m3 -> known(m3.groupValues[1])?.let { return it } }
+            val rest = t.substring(after)
+            leadingCode(rest)?.let { (c2, _) -> known(c2)?.let { return it } }
+            firstShortWord(rest)?.let { c3 -> known(c3)?.let { return it } }
         }
-        bracketed.find(t)?.let { m -> known(m.groupValues[1])?.let { return it } }
+        bracketedCode(t)?.let { c -> known(c)?.let { return it } }
         if (!useWords) return null
         val lower = t.lowercase(Locale.ROOT)
         for ((w, code) in words) if (lower.contains(w)) return tags[code]
@@ -93,7 +136,7 @@ object Languages {
     }
 
     /** A film or series: from its category, else a tag at the start of its title (not words in it – "The African Queen" is English). */
-    fun tagOfItem(category: String, name: String): Tag? = tagOf(category) ?: tagOf(name, useWords = false)
+    fun tagOfItem(category: String, name: String): Tag? = cached(category, true) ?: tagOf(name, useWords = false)
 
     /** Flag for two-letter country codes (🇬🇧 for UK). */
     fun flag(code: String): String {

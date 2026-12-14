@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.titanejstudios.tuner.TunerViewModel
+import com.titanejstudios.tuner.inMyList
+import com.titanejstudios.tuner.toggleMyList
 import com.titanejstudios.tuner.integrations.Tmdb
 import kotlinx.coroutines.delay
 
@@ -102,6 +104,9 @@ fun FilmInfoDialog(vm: TunerViewModel) {
         onWatchFor = if (vm.filmInfoPlay == null) ({ info?.let { vm.addWatchFor(it.title) } ?: Unit }) else null,
         play = vm.filmInfoPlay,
         onPlay = { go -> vm.closeFilmInfo(); go() },
+        // Not for kids' profiles (My list is the grown-ups' Home Assistant list).
+        inMyList = if (info == null || vm.activeProfile.kids) null else remember(vm.haPicks, vm.watchlist, info.title) { vm.inMyList(info.title) },
+        onMyList = { info?.let { vm.toggleMyList(it.title, it.year, vm.filmInfoSeries) } },
     )
     vm.likeTvMenu?.let { p ->
         val (ch, prog) = p.onTv ?: return@let
@@ -141,6 +146,9 @@ fun FilmInfoCard(
     /** Something you have: ▶ Play / Resume (and from the start) first, highlighted. */
     play: com.titanejstudios.tuner.InfoPlay? = null,
     onPlay: (() -> Unit) -> Unit = { it() },
+    /** ＋ My list / ✓ In My list (null: not offered). */
+    inMyList: Boolean? = null,
+    onMyList: () -> Unit = {},
 ) {
     val first = remember { FocusRequester() }
     LaunchedEffect(info != null) {
@@ -211,6 +219,7 @@ fun FilmInfoCard(
                     if (trailer != null) PillButton(if (play != null) "Trailer" else "▶ Trailer", { onTrailer(trailer, info.title) }, if (play == null) Modifier.focusRequester(first) else Modifier)
                     PillButton("Close", onClose, if (trailer == null && play == null) Modifier.focusRequester(first) else Modifier)
                     // 👍 / 👎: more or fewer like it in recommendations and Surprise me.
+                    inMyList?.let { inList -> PillButton(if (inList) "✓ My list" else "＋ My list", onMyList, selected = inList) }
                     PillButton("👍", { onThumb(true) }, selected = thumb == 1)
                     PillButton("👎", { onThumb(false) }, selected = thumb == -1)
                     PillButton("📍 Where to watch", onWhereToWatch)
