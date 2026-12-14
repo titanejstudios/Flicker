@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.titanejstudios.tuner.ALL
+import com.titanejstudios.tuner.qualityBadge
 import com.titanejstudios.tuner.FAVOURITES
 import com.titanejstudios.tuner.RECENT
 import com.titanejstudios.tuner.Screen
@@ -283,6 +284,7 @@ fun ChannelsScreen(vm: TunerViewModel) {
                         state = listState,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        if (group == com.titanejstudios.tuner.FOUR_K) item(key = "4k-check") { FourKCheckBar(vm) }
                         itemsIndexed(list, key = { _, c -> c.id }) { index, ch ->
                             ChannelRow(
                                 vm = vm,
@@ -435,7 +437,7 @@ fun ChannelMenu(
         }
         vm.catchupVersion(ch)?.let { cv ->
             add(MenuItem("Catch-up", "${cv.catchupDays} days") {
-                vm.selectedGroup = if (group == ALL || group == FAVOURITES || group == RECENT) group else ch.group
+                vm.selectedGroup = if (group == ALL || group == FAVOURITES || group == RECENT || group == com.titanejstudios.tuner.FOUR_K) group else ch.group
                 vm.navigate(Screen.Guide)
             })
         }
@@ -519,6 +521,20 @@ fun ChannelRow(
                     if (vm.hasAnyCatchup(channel)) Text("  ↺", color = if (focused) Color.White else TunerColors.Catchup, fontSize = 16.sp)
                     val versions = vm.versionsFor(channel).size
                     if (versions > 1) Text("  ⧉ $versions", color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 14.sp)
+                    // Real 4K check: what a "4K" channel really sent.
+                    vm.qualityBadge(channel)?.let { b ->
+                        Text(
+                            "  $b",
+                            color = when {
+                                focused -> Color.White
+                                b.startsWith("✓") -> TunerColors.Accent
+                                b.startsWith("?") -> TunerColors.TextSecondary
+                                else -> TunerColors.Gold
+                            },
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                        )
+                    }
                     when {
                         // Offline earlier, but the guide has a match on: probably live again.
                         channel.id in vm.onAirSoon -> Text("  🔴 On today", color = if (focused) Color.White else TunerColors.NowLine, fontSize = 14.sp)

@@ -194,10 +194,12 @@ internal fun TunerViewModel.updateSearch(query: String) {
         val filmPool = if (hasVod) movies.orEmpty() else emptyList()
         val seriesPool = if (hasVod) series.orEmpty() else emptyList()
         val pool = channels.filter { isAllowed(it) }
+        // "4K" / "UHD": every channel that says it's 4K (name or category), real ones first.
+        val fourK = if (com.titanejstudios.tuner.data.ChannelQuality.isFourKQuery(q)) fourKChannels() else null
         val ids = activeSources().map { it.id }
         searchResults = withContext(Dispatchers.IO) {
             val needle = q.lowercase()
-            val matchedChannels = pool.withIndex().associate { (i, c) -> c.id to (if (c.number > 0) c.number else i + 1) }.let { nums ->
+            val matchedChannels = fourK ?: pool.withIndex().associate { (i, c) -> c.id to (if (c.number > 0) c.number else i + 1) }.let { nums ->
                 com.titanejstudios.tuner.data.ChannelSearch.find(q, pool, { it.name }, { nums[it.id] ?: 0 })
             }
             val byId = pool.associateBy { it.id }

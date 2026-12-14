@@ -1000,6 +1000,11 @@ class Store(context: Context) {
         get() = prefs.getStringSet("home_rows_hidden", setOf("PlexNew"))?.toSet() ?: emptySet()
         set(value) = prefs.edit().putStringSet("home_rows_hidden", value).apply()
 
+    /** What each channel really sent (picture size, data rate) – see ChannelQuality. */
+    var channelQualityJson: String?
+        get() = prefs.getString("chan_quality", null)
+        set(value) = prefs.edit().putString("chan_quality", value).apply()
+
     /** Films & TV categories you've hidden. */
     var vodHiddenCats: Set<String>
         get() = prefs.getStringSet("vod_hidden_cats", emptySet())?.toSet() ?: emptySet()
