@@ -144,7 +144,10 @@ class TunerApplication : Application(), ImageLoaderFactory {
                 if (unexpected) {
                     AppLog.warn(line + (trace?.let { "\n$it" } ?: ""))
                     // Sentry reports crashes in the TV's own code and freezes itself; the rest only Android knows about.
-                    if (e.reason != android.app.ApplicationExitInfo.REASON_CRASH_NATIVE && e.reason != android.app.ApplicationExitInfo.REASON_ANR) {
+                    // Not when it was only in the background: Android closing a background app for
+                    // room is normal (a phone does it all the time), and buried the real crashes.
+                    val background = e.importance > android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE
+                    if (!background && e.reason != android.app.ApplicationExitInfo.REASON_CRASH_NATIVE && e.reason != android.app.ApplicationExitInfo.REASON_ANR) {
                         com.titanejstudios.tuner.data.CrashReports.reportExit(line, trace, if (outOfMemory) "out-of-memory" else "reason-${e.reason}")
                     }
                     com.titanejstudios.tuner.data.SafeMode.noteExit("${why.replaceFirstChar { it.uppercase() }}$memory", e.timestamp)
