@@ -1,0 +1,57 @@
+package com.titanejstudios.tuner
+
+import com.titanejstudios.tuner.integrations.Tmdb
+import com.titanejstudios.tuner.ui.CatIndex
+import com.titanejstudios.tuner.ui.buildCatIndex
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ActorsTest {
+    private fun credit(type: String, title: String, date: String, votes: Int, character: String = "Someone", genres: List<Int> = emptyList(), id: Long = title.hashCode().toLong()) =
+        JSONObject().put("media_type", type).put("id", id).put(if (type == "movie") "title" else "name", title)
+            .put(if (type == "movie") "release_date" else "first_air_date", date).put("vote_count", votes)
+            .put("popularity", votes.toDouble()).put("character", character).put("genre_ids", JSONArray(genres))
+
+    @Test
+    fun filmsAndSeriesButNotChatShowsOrThemselves() {
+        val o = JSONObject().put("cast", JSONArray(listOf(
+            credit("movie", "Old Film", "1999-05-01", 900),
+            credit("movie", "New Film", "2024-02-01", 400),
+            credit("movie", "Obscure", "2010-01-01", 3),
+            credit("tv", "Drama Series", "2016-07-15", 300),
+            credit("tv", "Drama Series", "2016-07-15", 300, id = "Drama Series".hashCode().toLong()),
+            credit("tv", "The Late Show", "2015-09-08", 500, genres = listOf(10767)),
+            credit("tv", "Awards Night", "2020-01-01", 100, character = "Herself - Presenter"),
+            credit("tv", "Selfridge", "2013-01-06", 200, character = "Selfridge"),
+        )))
+        val c = Tmdb.parseCredits(o)
+        assertEquals(listOf("New Film", "Old Film"), c.films.map { it.title })
+        assertEquals(listOf("Drama Series", "Selfridge"), c.shows.map { it.title })
+        assertEquals("2016", c.shows.first().year)
+    }
+
+    @Test
+    fun playingThemselves() {
+        assertTrue(Tmdb.playsThemselves("Himself"))
+        assertTrue(Tmdb.playsThemselves("Self - Guest"))
+        assertTrue(Tmdb.playsThemselves("herself (archive footage)"))
+        assertFalse(Tmdb.playsThemselves("Selfridge"))
+        assertFalse(Tmdb.playsThemselves("Eleven"))
+    }
+
+    @Test
+    fun aSecondCopyShowsOnce() {
+        val all = listOf("Train to Busan - 2016", "F1 - 2025", "F1 - 2025", "F1 4K - 2025")
+        val cat = mapOf(0 to "Action", 1 to "Action", 2 to "Recently added", 3 to "4K Films")
+        val ix = buildCatIndex(all.indices.toList(), emptyList(), false, { all[it] }, { cat.getValue(it) }, emptySet(), emptySet(), emptySet()) { null }
+        val names = ix.cells(CatIndex.ALL_ID, all.indices.toList()).map { c -> all[(c as com.titanejstudios.tuner.ui.Cell.Own<Int>).v] }
+        assertEquals(listOf("Train to Busan - 2016", "F1 - 2025", "F1 4K - 2025"), names)
+        // Still in the provider's own categories it was listed in.
+        assertEquals(listOf(2), ix.own["p:Recently added"])
+        assertEquals(listOf(0, 1), ix.own["p:Action"])
+    }
+}

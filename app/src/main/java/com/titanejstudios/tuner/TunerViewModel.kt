@@ -1496,6 +1496,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var likeTvMenu by mutableStateOf<LikePick?>(null)
     /** Whether the info card is about a series. */
     var filmInfoSeries by mutableStateOf(false); private set
+    /** An actor's page (opened from the info card's cast): what else they've been in. */
+    var actorPage by mutableStateOf<ActorPage?>(null); internal set
+    /** Where Back from the info card goes: back to the actor page (and the card) you came from. */
+    internal val infoBack = ArrayList<() -> Unit>()
 
     /** A series' info card: Episodes, Mark as watched, Follow and how far through (see seriesExtras). */
     var filmInfoExtras by mutableStateOf<SeriesExtras?>(null); internal set
@@ -6700,6 +6704,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     fun closeFilmInfo() {
+        actorPage = null
+        infoBack.clear()
         filmInfoOpen = false
         filmInfoFromPlex = false
         filmInfoPlexItem = null
@@ -6713,12 +6719,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         return withContext(Dispatchers.IO) { runCatching { Tmdb.lookup(key, what, series) }.getOrNull() }
     }
 
-    /** An actor's films, each with your copy if you have one. */
-    suspend fun actorFilms(personId: Long): List<SeriesPart> {
-        val key = tmdbKey ?: return emptyList()
+    /** An actor's films (each with your copy if you have one) and series. */
+    suspend fun actorCredits(personId: Long): Pair<List<SeriesPart>, List<Tmdb.Part>> {
+        val key = tmdbKey ?: return emptyList<SeriesPart>() to emptyList()
         if (movies == null && hasVod) loadMovies()
-        val parts = withContext(Dispatchers.IO) { runCatching { Tmdb.personFilms(key, personId) }.getOrDefault(emptyList()) }
-        return withContext(Dispatchers.Default) { parts.map { SeriesPart(it, findFilm(it.title, it.year)) } }
+        val c = withContext(Dispatchers.IO) { runCatching { Tmdb.personCredits(key, personId) }.getOrNull() }
+            ?: return emptyList<SeriesPart>() to emptyList()
+        return withContext(Dispatchers.Default) { c.films.map { SeriesPart(it, findFilm(it.title, it.year)) } } to c.shows
     }
 
     /** From the phone: play one of your films on the TV. */

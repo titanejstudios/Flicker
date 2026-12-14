@@ -4,6 +4,8 @@ import com.titanejstudios.tuner.keepWatching
 import com.titanejstudios.tuner.stopWatchingNow
 import com.titanejstudios.tuner.whereToWatch
 import com.titanejstudios.tuner.chooseLikePick
+import com.titanejstudios.tuner.openActor
+import com.titanejstudios.tuner.backFromFilmInfo
 import com.titanejstudios.tuner.addWatchFor
 import com.titanejstudios.tuner.recordProgramme
 import androidx.compose.foundation.lazy.items
@@ -93,7 +95,8 @@ fun FilmInfoDialog(vm: TunerViewModel) {
         collection = vm.filmCollection,
         trailerAutoplay = vm.trailerAutoplay,
         thumb = thumb,
-        onClose = { vm.closeFilmInfo() },
+        // Back goes to the actor page you came from, if any.
+        onClose = { vm.backFromFilmInfo() },
         onTrailer = { key, title -> vm.playTrailer(key, title) },
         onThumb = { up -> info?.let { vm.thumb(it.title, it.genres.firstOrNull(), up) } },
         onWhereToWatch = { info?.let { vm.whereToWatch(it.title) } },
@@ -108,6 +111,8 @@ fun FilmInfoDialog(vm: TunerViewModel) {
         inMyList = if (info == null || vm.activeProfile.kids) null else remember(vm.haPicks, vm.watchlist, info.title) { vm.inMyList(info.title) },
         onMyList = { info?.let { vm.toggleMyList(it.title, it.year, vm.filmInfoSeries) } },
         extras = if (vm.activeProfile.kids) null else vm.filmInfoExtras,
+        // Not for kids' profiles: what else an actor's been in isn't all for children.
+        onActor = if (vm.activeProfile.kids) null else ({ id, name -> vm.openActor(id, name, info?.castPhotos?.get(id)) }),
     )
     vm.likeTvMenu?.let { p ->
         val (ch, prog) = p.onTv ?: return@let
@@ -152,6 +157,8 @@ fun FilmInfoCard(
     onMyList: () -> Unit = {},
     /** A series: Episodes, Mark as watched, Follow and how far through you are. */
     extras: com.titanejstudios.tuner.SeriesExtras? = null,
+    /** The cast row under More like this: OK on someone for what else they've been in (null: no row). */
+    onActor: ((Long, String) -> Unit)? = null,
 ) {
     var watchedMenu by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
@@ -274,6 +281,18 @@ fun FilmInfoCard(
                     Spacer(Modifier.height(6.dp))
                     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(like.size) { i -> LikeTile(like[i]) { onLike(like[i]) } }
+                    }
+                }
+                // The cast: OK on someone for their films and series.
+                if (onActor != null && info.castIds.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Cast", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(info.castIds.size) { i ->
+                            val (id, name) = info.castIds[i]
+                            ActorFace(name, info.castPhotos[id]) { onActor(id, name) }
+                        }
                     }
                 }
                 Spacer(Modifier.height(4.dp))
