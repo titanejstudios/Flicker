@@ -60,15 +60,46 @@ object SmartCategories {
         "war" to listOf("War"), "westerns?" to listOf("Western"),
     ).map { (w, g) -> Regex("(?i)(^|[^a-z])($w)([^a-z]|$)") to g }
 
-    fun genresIn(text: String): List<String> = WORDS.filter { it.first.containsMatchIn(text) }.flatMap { it.second }.distinct()
+    /**
+     * Genres in a Plex genre or provider category name – remembered, since the same few hundred
+     * names come up again and again (and each regex check uses a little native memory on Android).
+     */
+    fun genresIn(text: String): List<String> {
+        genreMemo[text]?.let { return it }
+        val g = WORDS.filter { it.first.containsMatchIn(text) }.flatMap { it.second }.distinct()
+        if (genreMemo.size > 5_000) genreMemo.clear()
+        genreMemo[text] = g
+        return g
+    }
 
-    private val fourK = Regex("(?i)(^|[^a-z0-9])(4k|uhd|2160p)([^a-z0-9]|$)")
-    private val christmasWords = Regex("(?i)christmas|xmas|x-mas|santa claus|grinch")
-    private val halloweenWords = Regex("(?i)halloween")
+    private val genreMemo = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
+    /** Plain word checks (no regex) – they run for every title each time the lists are worked out. */
+    private val fourKWords = setOf("4k", "uhd", "2160p")
+    private val christmasWords = listOf("christmas", "xmas", "x-mas", "santa claus", "grinch")
+
+    private fun words(text: String): List<String> = text.lowercase().split(' ', '|', '-', '_', '(', ')', '[', ']', '.', ',', ':', '/')
+
+    private fun isFourK(text: String): Boolean = words(text).any { it in fourKWords }
+
+    private fun isChristmas(text: String): Boolean = text.lowercase().let { t -> christmasWords.any { it in t } }
+
+    private fun isHalloween(text: String): Boolean = "halloween" in text.lowercase()
+
+    /** FilmName.parse, remembered (it's three regexes, run for every title every time). */
+    fun parse(name: String): Pair<String, String?> {
+        parseMemo[name]?.let { return it }
+        val p = FilmName.parse(name)
+        if (parseMemo.size > 60_000) parseMemo.clear()
+        parseMemo[name] = p
+        return p
+    }
+
+    private val parseMemo = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String?>>()
 
     /** A title tidied for matching and remembering: "m:batman|2022" (s: for series). */
     fun key(name: String, isSeries: Boolean): String {
-        val (t, y) = FilmName.parse(name)
+        val (t, y) = parse(name)
         return key(t, y?.toIntOrNull(), isSeries)
     }
 
@@ -117,9 +148,9 @@ object SmartCategories {
             out += decadeOf(year)
         }
         val where = (item.providerCategory ?: "") + " " + (item.plexLibrary ?: "")
-        if (fourK.containsMatchIn(where) || fourK.containsMatchIn(item.name)) out += FOUR_K
-        if (item.seasonKey in christmas || christmasWords.containsMatchIn(item.name)) out += CHRISTMAS
-        if (item.seasonKey in halloween || halloweenWords.containsMatchIn(item.name)) out += HALLOWEEN
+        if (isFourK(where) || isFourK(item.name)) out += FOUR_K
+        if (item.seasonKey in christmas || isChristmas(item.name)) out += CHRISTMAS
+        if (item.seasonKey in halloween || isHalloween(item.name)) out += HALLOWEEN
         f?.lang?.takeIf { it.isNotBlank() && it != "xx" }?.let { out += "l:$it" }
         item.providerCategory?.takeIf { it.isNotBlank() }?.let { out += "p:$it" }
         item.plexLibrary?.let { out += "pl:$it" }

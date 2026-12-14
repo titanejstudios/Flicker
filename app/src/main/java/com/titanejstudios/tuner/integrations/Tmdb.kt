@@ -369,13 +369,18 @@ object Tmdb {
             setRequestProperty("Accept", "application/json")
             if (bearer) setRequestProperty("Authorization", "Bearer $key")
         }
+        // Read in full and closed (not disconnected), so the connection goes back to Android's pool
+        // and is used again: a new secure connection per call left native memory behind, which
+        // thousands of category lookups piled up until a 32-bit TV ran out (Sentry FLICKER-D/E/F).
         try {
             val code = conn.responseCode
             if (code == 401) throw IOException("TMDB didn't accept the key – check it in Settings")
             if (code != 200) throw IOException("TMDB said $code")
             return JSONObject(conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
-        } finally {
+        } catch (e: Exception) {
+            runCatching { conn.errorStream?.close() }
             conn.disconnect()
+            throw e
         }
     }
 

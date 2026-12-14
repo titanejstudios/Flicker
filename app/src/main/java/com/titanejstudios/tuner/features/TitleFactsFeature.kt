@@ -28,6 +28,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * and Halloween ones (refreshed weekly).
  */
 class TitleFactsFeature(dir: File, private val scope: CoroutineScope) {
+    private companion object {
+        const val NATIVE_LIMIT_MB = 300L
+    }
+
     private val file = File(dir, "title_facts.tsv")
     private val seasonFile = File(dir, "title_seasons.tsv")
 
@@ -45,6 +49,9 @@ class TitleFactsFeature(dir: File, private val scope: CoroutineScope) {
 
     var christmas by mutableStateOf<Set<String>>(emptySet()); private set
     var halloween by mutableStateOf<Set<String>>(emptySet()); private set
+
+    /** True while something's playing: lookups wait, so they never compete with the player. */
+    var pauseWhile: () -> Boolean = { false }
 
     private val queue = LinkedHashMap<String, Pair<String, Boolean>>()
     private var job: Job? = null
@@ -129,8 +136,25 @@ class TitleFactsFeature(dir: File, private val scope: CoroutineScope) {
         var batch = StringBuilder()
         var sinceBump = 0
         while (true) {
+            while (pauseWhile()) delay(5_000)
+            // Safety brake: native memory (outside Flicker's own heap) is what ran 32-bit TVs out of
+            // room. Over the limit, ask Android to tidy up and wait; if it stays high, stop for now
+            // (the rest is looked up next time Films & TV opens).
+            if (nativeMb() > NATIVE_LIMIT_MB) {
+                System.gc()
+                System.runFinalization()
+                delay(5_000)
+                if (nativeMb() > NATIVE_LIMIT_MB) {
+                    delay(20_000)
+                    if (nativeMb() > NATIVE_LIMIT_MB) {
+                        AppLog.warn("Film facts: paused – memory is high (${nativeMb()} MB native); the rest next time")
+                        synchronized(queue) { queue.clear() }
+                        break
+                    }
+                }
+            }
             val chunk = synchronized(queue) {
-                val c = queue.entries.take(4).map { it.key to it.value }
+                val c = queue.entries.take(2).map { it.key to it.value }
                 c.forEach { queue.remove(it.first) }
                 c
             }
@@ -167,12 +191,14 @@ class TitleFactsFeature(dir: File, private val scope: CoroutineScope) {
                 synchronized(queue) { queue.clear() }
                 break
             }
-            delay(120)
+            delay(250)
         }
         save(batch)
         version++
         progress = null
     }
+
+    private fun nativeMb(): Long = runCatching { android.os.Debug.getNativeHeapAllocatedSize() / 1_048_576 }.getOrDefault(0L)
 
     private suspend fun save(batch: StringBuilder) {
         if (batch.isEmpty()) return
