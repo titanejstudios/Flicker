@@ -359,6 +359,8 @@ class CloudSyncFeature(
                 snap.optJSONObject("sections")?.remove(LinkSync.OFFLINE)
                 // A different house may have a different playlist: keep this one's channel layout.
                 snap.optJSONObject("sections")?.remove(LinkSync.LAYOUT)
+                // Hidden Films & Series categories still come across, but not that house's provider ones.
+                snap.optJSONObject("sections")?.optJSONObject(LinkSync.VOD_CATS)?.put("other_house", true)
             }
             changed += LinkSync.apply(store, snap)
             // The Home Assistant watchlist set up (or turned off) on another device more recently than here.

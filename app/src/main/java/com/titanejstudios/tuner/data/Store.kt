@@ -1003,7 +1003,14 @@ class Store(context: Context) {
     /** Films & TV categories you've hidden. */
     var vodHiddenCats: Set<String>
         get() = prefs.getStringSet("vod_hidden_cats", emptySet())?.toSet() ?: emptySet()
-        set(value) = prefs.edit().putStringSet("vod_hidden_cats", value).apply()
+        set(value) {
+            prefs.edit().putStringSet("vod_hidden_cats", value).apply()
+            // Shared with your other devices (LinkSync.VOD_CATS), unless it came from one of them.
+            if (!applyingLayout) {
+                setSyncStamp(com.titanejstudios.tuner.integrations.LinkSync.VOD_CATS, System.currentTimeMillis())
+                onLayoutChanged?.invoke()
+            }
+        }
 
     /** Home moves sport up when it's on, and films/Plex up in the evening. */
     var homeSmart: Boolean

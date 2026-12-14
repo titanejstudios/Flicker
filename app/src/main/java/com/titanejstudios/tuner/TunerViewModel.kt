@@ -7674,6 +7674,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             reloadGuideForHidden()
             AppLog.info("Channel layout from another device")
         }
+        if (com.titanejstudios.tuner.integrations.LinkSync.VOD_CATS in changed) {
+            vodHiddenCats = store.vodHiddenCats
+            AppLog.info("Hidden film and series categories from another device")
+        }
         if (com.titanejstudios.tuner.integrations.LinkSync.OFFLINE in changed) {
             deadChannels = store.deadChannels
             healthCheckedAt = store.healthCheckedAt
@@ -7682,7 +7686,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
         val lists = changed - "pin" - com.titanejstudios.tuner.integrations.LinkSync.COLLECTIONS - com.titanejstudios.tuner.integrations.LinkSync.INTROS - com.titanejstudios.tuner.integrations.LinkSync.TEAMS -
             com.titanejstudios.tuner.integrations.LinkSync.STARTED - com.titanejstudios.tuner.integrations.LinkSync.PROFILES -
-            com.titanejstudios.tuner.integrations.LinkSync.YOUTUBE - com.titanejstudios.tuner.integrations.LinkSync.LAYOUT
+            com.titanejstudios.tuner.integrations.LinkSync.YOUTUBE - com.titanejstudios.tuner.integrations.LinkSync.LAYOUT -
+            com.titanejstudios.tuner.integrations.LinkSync.VOD_CATS
         if (com.titanejstudios.tuner.integrations.LinkSync.YOUTUBE in changed) youtube.reload()
         if (lists.isNotEmpty()) applySyncedChanges(lists)
         if (com.titanejstudios.tuner.integrations.LinkSync.STARTED in changed) started = store.started(activeProfile.id)

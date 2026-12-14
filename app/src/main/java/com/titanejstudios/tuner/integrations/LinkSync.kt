@@ -30,6 +30,12 @@ object LinkSync {
      * Shared within one house (same playlist), newest change wins; off per device in Settings.
      */
     const val LAYOUT = "layout"
+    /**
+     * Films & Series categories you've hidden. Shared with every device (genres, Christmas and
+     * so on are the same everywhere); your provider's own categories ("p:…") only within one
+     * house. Newest change wins; off with "Same channel layout on all my devices".
+     */
+    const val VOD_CATS = "vodcats"
     /** Each profile's own Plex progress (profiles that don't report to the Plex account). */
     const val PLEX_PRIVATE = "plexpriv"
     private const val DONE = "done"
@@ -110,6 +116,9 @@ object LinkSync {
                 .put("ids", JSONArray(store.deadChannels.toList())),
         )
         if (store.syncLayout) sections.put(LAYOUT, layoutJson(store))
+        // Categories hidden before this synced: shared from now on (an empty list stays unstamped, so it can't wipe another device's).
+        if (store.syncStamp(VOD_CATS) == 0L && store.vodHiddenCats.isNotEmpty()) store.setSyncStamp(VOD_CATS, System.currentTimeMillis())
+        if (store.syncLayout) sections.put(VOD_CATS, JSONObject().put("at", store.syncStamp(VOD_CATS)).put("ids", JSONArray(store.vodHiddenCats.toList())))
         // Kids' weeks (watch time and anything blocked), read by a grown-up's phone for the report.
         val kids = JSONObject()
         for (p in store.profiles) if (p.kids) {
@@ -196,6 +205,27 @@ object LinkSync {
             store.applyingLayout = false
         }
         store.setSyncStamp(LAYOUT, at)
+        return true
+    }
+
+    /**
+     * Another device's hidden Films & Series categories, if newer than this one's. From another
+     * house ([otherHouse] set by the cloud sync) this device keeps its own provider categories.
+     */
+    fun applyVodCats(store: Store, o: JSONObject): Boolean {
+        if (!store.syncLayout) return false
+        val at = o.optLong("at")
+        if (at <= store.syncStamp(VOD_CATS)) return false
+        val a = o.optJSONArray("ids") ?: return false
+        var ids = (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() }.toSet()
+        if (o.optBoolean("other_house")) ids = ids.filterNot { it.startsWith("p:") }.toSet() + store.vodHiddenCats.filter { it.startsWith("p:") }
+        store.applyingLayout = true
+        try {
+            store.vodHiddenCats = ids
+        } finally {
+            store.applyingLayout = false
+        }
+        store.setSyncStamp(VOD_CATS, at)
         return true
     }
 
@@ -435,6 +465,7 @@ object LinkSync {
             }
         }
         sections.optJSONObject(LAYOUT)?.let { if (applyLayout(store, it)) changed += LAYOUT }
+        sections.optJSONObject(VOD_CATS)?.let { if (applyVodCats(store, it)) changed += VOD_CATS }
         // Offline channels: the newest list wins (the result of a check, a recheck, or clearing by hand).
         sections.optJSONObject(OFFLINE)?.let { o ->
             val at = o.optLong("at")
