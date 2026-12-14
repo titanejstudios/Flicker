@@ -47,3 +47,33 @@ class TmdbBestMatchTest {
         assertEquals("In a Holidaze", com.titanejstudios.tuner.integrations.Tmdb.bestMatch(results, "In a Holidaze", false)?.optString("title"))
     }
 }
+
+class ChartNamesTest {
+    @org.junit.Test
+    fun netflixExtrasComeOff() {
+        org.junit.Assert.assertEquals("Pride and Prejudice", com.titanejstudios.tuner.integrations.NetflixTop10.tidyTitle("Pride and Prejudice: Limited Series"))
+        org.junit.Assert.assertEquals("Wednesday", com.titanejstudios.tuner.integrations.NetflixTop10.tidyTitle("Wednesday: Season 2"))
+        org.junit.Assert.assertEquals("Stranger Things", com.titanejstudios.tuner.integrations.NetflixTop10.tidyTitle("Stranger Things: Part 2"))
+        org.junit.Assert.assertEquals("Mission: Impossible", com.titanejstudios.tuner.integrations.NetflixTop10.tidyTitle("Mission: Impossible"))
+    }
+
+    @org.junit.Test
+    fun chartPrefersTheNewSeries() {
+        val results = org.json.JSONArray(
+            """[{"id":1,"name":"Pride and Prejudice","first_air_date":"1995-09-24","popularity":50.0},
+                {"id":2,"name":"Pride and Prejudice","first_air_date":"2026-12-01","popularity":20.0}]"""
+        )
+        org.junit.Assert.assertEquals(2L, com.titanejstudios.tuner.integrations.Tmdb.newestMatch(results, "Pride and Prejudice", true, 2026)?.optLong("id"))
+        val old = org.json.JSONArray("""[{"id":1,"name":"Pride and Prejudice","first_air_date":"1995-09-24"}]""")
+        org.junit.Assert.assertNull(com.titanejstudios.tuner.integrations.Tmdb.newestMatch(old, "Pride and Prejudice", true, 2026))
+    }
+
+    @org.junit.Test
+    fun yourCopyMustBeTheSameOne() {
+        val copies = listOf("Pride and Prejudice (1995)")
+        val year = { s: String -> com.titanejstudios.tuner.data.FilmName.parse(s).second }
+        org.junit.Assert.assertNull(com.titanejstudios.tuner.sameYear(copies, "2026", year))
+        org.junit.Assert.assertEquals("Pride and Prejudice (1995)", com.titanejstudios.tuner.sameYear(copies, "1995", year))
+        org.junit.Assert.assertEquals("Pride and Prejudice", com.titanejstudios.tuner.sameYear(listOf("Pride and Prejudice"), "2026", year))
+    }
+}

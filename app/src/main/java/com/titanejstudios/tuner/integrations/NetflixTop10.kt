@@ -55,6 +55,11 @@ object NetflixTop10 {
     }
 
     /** The UK's newest week from the file's lines (header first). */
+    private val chartExtras = Regex("(?i)\\s*[:–-]\\s*(limited series|miniseries|(season|series|part|volume|vol\\.?|book|chapter|collection)\\s*\\d+)\\s*$")
+
+    /** "Pride and Prejudice: Limited Series" → "Pride and Prejudice"; "Wednesday: Season 2" → "Wednesday". */
+    fun tidyTitle(title: String): String = title.replace(chartExtras, "").trim().ifEmpty { title }
+
     fun parse(lines: Sequence<String>): Chart? {
         val it = lines.iterator()
         if (!it.hasNext()) return null
