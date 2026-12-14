@@ -816,7 +816,7 @@ fun SettingsScreen(vm: TunerViewModel) {
             item {
                 SettingRow(
                     "Same channel layout on all my devices",
-                    subtitle = "Category order, hidden, locked and renamed categories, your own categories, hidden channels and languages · turn off to give this device its own",
+                    subtitle = "Category order, hidden, locked and renamed categories, your own categories, hidden channels and languages, and hidden Films & Series categories · turn off to give this device its own",
                     detail = if (vm.syncLayout) "On" else "Off",
                     onClick = { vm.toggleSyncLayout() },
                 )
