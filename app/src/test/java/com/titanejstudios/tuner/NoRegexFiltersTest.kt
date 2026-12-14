@@ -47,3 +47,15 @@ class NoRegexFiltersTest {
         assertFalse(filmOrShow("The Invite", "The Invite", 100, null, 0))
     }
 }
+
+class EpisodeTitleTest {
+    @org.junit.Test
+    fun providerClutterComesOff() {
+        val t = com.titanejstudios.tuner.ui.tidyEpisodeTitle("History 101 - S01E03 - The Rise of China", "History 101", 3)
+        org.junit.Assert.assertEquals("The Rise of China", t)
+        org.junit.Assert.assertEquals("Plastics", com.titanejstudios.tuner.ui.tidyEpisodeTitle("History 101 - S01E04 - Plastics", "History 101 (2020)", 4))
+        org.junit.Assert.assertEquals("Pilot", com.titanejstudios.tuner.ui.tidyEpisodeTitle("S1 E1 - Pilot", "Lost", 1))
+        org.junit.Assert.assertEquals("Episode 5", com.titanejstudios.tuner.ui.tidyEpisodeTitle("Lost - S01E05", "Lost", 5))
+        org.junit.Assert.assertEquals("The Long Night", com.titanejstudios.tuner.ui.tidyEpisodeTitle("The Long Night", "Game of Thrones", 3))
+    }
+}
