@@ -625,7 +625,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** The best known rating out of 10 (for sorting and "Top rated"). */
     fun ratingValueFor(name: String, isSeries: Boolean, providerRating: String?): Double =
         vodRatings[ratingKey(name, isSeries)]?.value
-            ?: if (tmdbKey == null) providerRating?.replace(',', '.')?.toDoubleOrNull() ?: 0.0 else 0.0
+            ?: if (tmdbKey == null) com.titanejstudios.tuner.data.Num.parse(providerRating) ?: 0.0 else 0.0
 
     /** Look these titles' ratings up (newest asks first – what's on screen now). */
     fun requestRatings(names: List<String>, isSeries: Boolean) {
@@ -3806,7 +3806,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 }
                 val category = list.firstOrNull { it.id == o.optString("id") }?.category ?: o.optString("extra")
                 becauseFilms = list.filter { it.category == category && it.id != o.optString("id") && it.id !in resume.keys }
-                    .sortedByDescending { it.rating?.toDoubleOrNull() ?: 0.0 }
+                    .sortedByDescending { com.titanejstudios.tuner.data.Num.parse(it.rating) ?: 0.0 }
                     .take(20)
                 becauseFilmOf = title
             }
@@ -6865,7 +6865,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     // Each film scored once (rating, nudged by your taste), then a random one of the best 60.
                     list.asSequence()
                         .filter { it.id !in seen && it.id !in shown }
-                        .map { it to (ratings[ratingKey(it.name, false)]?.value ?: if (noKey) it.rating?.replace(',', '.')?.toDoubleOrNull() ?: 0.0 else 0.0) }
+                        .map { it to (ratings[ratingKey(it.name, false)]?.value ?: if (noKey) com.titanejstudios.tuner.data.Num.parse(it.rating) ?: 0.0 else 0.0) }
                         .filter { it.second >= 6.8 }
                         .filter { !com.titanejstudios.tuner.ui.isAdultTitle(it.first.name, it.first.category) }
                         .mapNotNull { (m, r) ->

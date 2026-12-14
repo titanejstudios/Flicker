@@ -65,13 +65,13 @@ import kotlinx.coroutines.launch
 
 /** "★ 6.5" from a provider's rating ("6.5", "3.497", "0" → none). */
 internal fun ratingLabel(raw: String?): String? {
-    val r = raw?.trim()?.replace(',', '.')?.toDoubleOrNull() ?: return null
+    val r = com.titanejstudios.tuner.data.Num.parse(raw) ?: return null
     if (r <= 0.0) return null
     // Some panels use 0–5 stars; most use 0–10.
     return "★ " + String.format(java.util.Locale.UK, "%.1f", r)
 }
 
-private fun ratingOf(raw: String?): Double = raw?.trim()?.replace(',', '.')?.toDoubleOrNull()?.takeIf { !it.isNaN() } ?: 0.0
+private fun ratingOf(raw: String?): Double = com.titanejstudios.tuner.data.Num.parse(raw) ?: 0.0
 
 /**
  * Highest first, by a number worked out once per item (a rating that changes while sorting –
@@ -229,7 +229,8 @@ private fun <T> CatalogueScreen(
             }
         }
     }
-    val shown: List<Cell<T>> = remember(allItems, index, category, myList, sort) {
+    // Worked out in the background: sorting thousands of titles on the screen's own thread froze it.
+    val shown: List<Cell<T>> = rememberInBackground(allItems, index, category, myList, sort, initial = emptyList<Cell<T>>()) {
         val az = { allItems.sortedBy { nameOf(it).lowercase() } }
         val base: List<Cell<T>> = when (category) {
             CONTINUE -> emptyList()
@@ -801,7 +802,9 @@ private fun <T> PhoneCatalogue(
     // Flicker's own categories (TMDB's genres and so on, with your Plex).
     val index = rememberCatIndex(info, all, nameOf, categoryOf)
     val plexFound = rememberPlexMatches(vm, query, info.isSeries)
-    val grid: List<Cell<T>>? = remember(all, category, sort, query, index) {
+    val inGrid = query.isNotBlank() || category != BROWSE
+    // Sorted in the background (on the screen's own thread it froze a TV).
+    val gridCalc: List<Cell<T>>? = rememberInBackground(all, category, sort, query, index, initial = null as List<Cell<T>>?) {
         when {
             query.isNotBlank() -> searchRank(all.filter { nameOf(it).contains(query.trim(), ignoreCase = true) }, query, nameOf).map<T, Cell<T>> { Cell.Own(it) }
             category == BROWSE -> null
@@ -809,6 +812,7 @@ private fun <T> PhoneCatalogue(
             else -> sortCells(index?.cells(category, all).orEmpty(), sort, info, nameOf)
         }
     }
+    val grid: List<Cell<T>>? = if (!inGrid) null else gridCalc ?: emptyList()
     Column(Modifier.fillMaxSize().background(TunerColors.BackgroundBottom).padding(horizontal = 10.dp, vertical = 8.dp)) {
         // Films | Series | Plex, 🔍 and ⋯
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -851,7 +855,7 @@ private fun <T> PhoneCatalogue(
                 }
                 Spacer(Modifier.height(8.dp))
                 val plexExtra = if (query.isBlank()) emptyList() else plexOnly(plexFound.orEmpty(), grid.mapNotNull { (it as? Cell.Own<T>)?.v }.map(nameOf))
-                if (grid.isEmpty() && plexExtra.isEmpty()) CenterMessage(if (query.isNotBlank() && plexFound == null) "Searching…" else "Nothing found")
+                if (grid.isEmpty() && plexExtra.isEmpty()) CenterMessage(if (gridCalc == null) "Sorting…" else if (query.isNotBlank() && plexFound == null) "Searching…" else "Nothing found")
                 else LazyVerticalGrid(
                     columns = GridCells.Adaptive(104.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -870,12 +874,13 @@ private fun <T> PhoneCatalogue(
                 val recent = remember(all) { all.sortedByDescending { addedOrder(info.idOf(it)) }.take(30) }
                 // Top rated: real ratings (IMDb/TMDB) as they arrive – the provider's best-scored first in line.
                 LaunchedEffect(all) {
-                    val candidates = runCatching { byKey(all) { ratingOf(info.providerRating(it)) }.take(120) }.getOrDefault(emptyList()) + recent
+                    val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { byKey(all) { ratingOf(info.providerRating(it)) }.take(120) }.getOrDefault(emptyList()) } + recent
                     vm.requestRatings(candidates.map(nameOf), info.isSeries)
                 }
                 val known = vm.vodRatings.size
                 val factsVersion = vm.titleFacts.version
-                val top = remember(all, known, factsVersion) { topRated(info, all, nameOf) }
+                val top = rememberInBackground(all, known, factsVersion, initial = emptyList<T>()) { topRated(info, all, nameOf) }
+                val rowCells = rememberBrowseRows(index, all, info, nameOf)
                 val rowsMap = if (info.isSeries) vm.streamRowsSeries else vm.streamRowsFilms
                 val hero = remember(rowsMap) { heroPicks(rowsMap) }
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
@@ -922,7 +927,7 @@ private fun <T> PhoneCatalogue(
                     // Christmas (in season) first, then Recently added, Top rated, New releases and the genres.
                     val smartRows = index?.let { browseRows(it.cats) }.orEmpty()
                     fun cellRow(id: String, label: String) {
-                        val cells = index?.let { sortCells(it.cells(id, all), "new", info, nameOf).take(20) }.orEmpty()
+                        val cells = rowCells[id].orEmpty()
                         if (cells.isEmpty()) return
                         val n = rowNo++
                         item(key = "h$n") { RowTitle(label) { sort = "new"; category = id } }
@@ -1295,13 +1300,14 @@ private fun <T> TvBrowse(
     val hero = remember(rowsMap) { heroPicks(rowsMap) }
     val recent = remember(all) { all.sortedByDescending { addedOrder(info.idOf(it)) }.take(30) }
     LaunchedEffect(all) {
-        val candidates = runCatching { byKey(all) { ratingOf(info.providerRating(it)) }.take(120) }.getOrDefault(emptyList()) + recent
+        val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { byKey(all) { ratingOf(info.providerRating(it)) }.take(120) }.getOrDefault(emptyList()) } + recent
         vm.requestRatings(candidates.map(nameOf), info.isSeries)
     }
     val known = vm.vodRatings.size
     val factsVersion = vm.titleFacts.version
-    val top = remember(all, known, factsVersion) { topRated(info, all, nameOf) }
+    val top = rememberInBackground(all, known, factsVersion, initial = emptyList<T>()) { topRated(info, all, nameOf) }
     val index = rememberCatIndex(info, all, nameOf, categoryOf)
+    val rowCells = rememberBrowseRows(index, all, info, nameOf)
     val first = remember { FocusRequester() }
     val heroFocus = remember { FocusRequester() }
     // 🔍 Search: your provider's and your Plex's, in place of the rows (Back clears it).
@@ -1374,7 +1380,7 @@ private fun <T> TvBrowse(
         val scope = androidx.compose.runtime.rememberCoroutineScope()
         LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
             if (hero.isNotEmpty()) item(key = "hero") {
-                StreamHero(vm, hero, compact = false, playFocus = heroFocus, onButtonsFocused = { scope.launch { listState.animateScrollToItem(0) } })
+                StreamHero(vm, hero, compact = false, playFocus = heroFocus, onButtonsFocused = { scope.launch { scrollFullyToTop(listState) } })
             }
             // Carry on watching: your provider's and your Plex's, part-watched.
             val plexGoing = vm.myPlexItems.filter { (it.subtitle?.let { s -> Regex("^S\\d+ E\\d+").containsMatchIn(s) } == true) == info.isSeries }
@@ -1420,7 +1426,7 @@ private fun <T> TvBrowse(
             // Christmas (in season) and New releases first, then Recently added, Top rated and the genres.
             val smartRows = index?.let { browseRows(it.cats) }.orEmpty()
             fun cellRow(id: String, label: String) {
-                val cells = index?.let { sortCells(it.cells(id, all), "new", info, nameOf).take(20) }.orEmpty()
+                val cells = rowCells[id].orEmpty()
                 if (cells.isEmpty()) return
                 val n = rowNo++
                 item(key = "h$n") { Text(label, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }

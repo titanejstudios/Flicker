@@ -917,7 +917,7 @@ fun HomeScreen(vm: TunerViewModel) {
                         if (featurePicks.isNotEmpty()) item(key = "feature") {
                             CompositionLocalProvider(LocalBringIntoViewSpec provides outerSpec) {
                                 Box(Modifier.padding(top = 4.dp, bottom = 6.dp)) {
-                                    StreamHero(vm, featurePicks, compact = false, playFocus = firstTile, onButtonsFocused = { listScope.launch { homeList.animateScrollToItem(0) } })
+                                    StreamHero(vm, featurePicks, compact = false, playFocus = firstTile, onButtonsFocused = { listScope.launch { scrollFullyToTop(homeList) } })
                                 }
                             }
                         }

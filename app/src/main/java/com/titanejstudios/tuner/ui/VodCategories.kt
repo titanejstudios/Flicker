@@ -145,12 +145,13 @@ internal fun <T> sortCells(
 ): List<Cell<T>> {
     val facts = info.vm.titleFacts
     // Each title tidied once, not once per comparison while sorting.
+    // The remembered tidy-up (no regex per title).
     fun name(c: Cell<T>) = when (c) {
-        is Cell.Own -> com.titanejstudios.tuner.integrations.Tmdb.cleanTitle(nameOf(c.v)).first.lowercase()
+        is Cell.Own -> SmartCategories.parse(nameOf(c.v)).first.lowercase()
         is Cell.Px -> c.e.title.lowercase()
     }
     fun year(c: Cell<T>): Int = when (c) {
-        is Cell.Own -> com.titanejstudios.tuner.integrations.Tmdb.cleanTitle(nameOf(c.v)).second ?: 0
+        is Cell.Own -> SmartCategories.parse(nameOf(c.v)).second?.toIntOrNull() ?: 0
         is Cell.Px -> c.e.year?.toIntOrNull() ?: 0
     }
     fun <K : Comparable<K>> keyed(key: (Cell<T>) -> K, desc: Boolean): List<Cell<T>> {
@@ -201,3 +202,37 @@ internal fun factsProgressText(vm: com.titanejstudios.tuner.TunerViewModel): Str
     vm.titleFacts.progress?.let { (done, of) ->
         String.format(java.util.Locale.UK, "Sorting into categories… %,d of %,d", done, of)
     }
+
+/**
+ * [calc] worked out on a background thread whenever [keys] change, keeping the last answer
+ * meanwhile ([initial] at first). For sorting and grouping thousands of titles, which froze the
+ * screen when done on its own thread (Sentry FLICKER-E).
+ */
+@Composable
+internal fun <R> rememberInBackground(vararg keys: Any?, initial: R, calc: () -> R): R {
+    var value by remember { mutableStateOf(initial) }
+    LaunchedEffect(*keys) {
+        withContext(Dispatchers.Default) {
+            runCatching { calc() }.onFailure { com.titanejstudios.tuner.data.AppLog.warn("Couldn't sort the list", it) }
+        }.onSuccess { value = it }
+    }
+    return value
+}
+
+/** The tiles for each category row on the Films & TV page (newest first, 20 each), worked out in the background. */
+@Composable
+internal fun <T> rememberBrowseRows(index: CatIndex<T>?, all: List<T>, info: PhoneCatalogueInfo<T>, nameOf: (T) -> String): Map<String, List<Cell<T>>> =
+    rememberInBackground(index, all, initial = emptyMap<String, List<Cell<T>>>()) {
+        index?.let { ix -> browseRows(ix.cats).associate { c -> c.id to sortCells(ix.cells(c.id, all), "new", info, nameOf).take(20) } }.orEmpty()
+    }
+
+/**
+ * Up onto the big feature: show all of it. Waits for Android's own "keep the button on screen"
+ * scroll to finish first – started together, that one won and left the top cut off.
+ */
+internal suspend fun scrollFullyToTop(state: androidx.compose.foundation.lazy.LazyListState) {
+    kotlinx.coroutines.delay(300)
+    if (state.firstVisibleItemIndex != 0 || state.firstVisibleItemScrollOffset != 0) {
+        runCatching { state.animateScrollToItem(0) }
+    }
+}
