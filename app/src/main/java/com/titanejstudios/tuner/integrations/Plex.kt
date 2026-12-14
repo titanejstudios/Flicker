@@ -561,6 +561,12 @@ class Plex(private val clientId: String) {
         }
     }
 
+    /** Marks one item (by its key) watched or unwatched – an episode from Carry on watching. */
+    fun setWatchedKey(s: Server, ratingKey: String, watched: Boolean) {
+        val action = if (watched) "scrobble" else "unscrobble"
+        read(open("${s.uri}/:/$action?identifier=com.plexapp.plugins.library&key=$ratingKey", token = s.token))
+    }
+
     /** Marks a film, episode or whole show watched or unwatched on the Plex server. */
     fun setWatched(entry: Entry, watched: Boolean) {
         val s = entry.server

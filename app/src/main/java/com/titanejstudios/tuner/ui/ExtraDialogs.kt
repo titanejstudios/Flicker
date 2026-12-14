@@ -107,6 +107,7 @@ fun FilmInfoDialog(vm: TunerViewModel) {
         // Not for kids' profiles (My list is the grown-ups' Home Assistant list).
         inMyList = if (info == null || vm.activeProfile.kids) null else remember(vm.haPicks, vm.watchlist, info.title) { vm.inMyList(info.title) },
         onMyList = { info?.let { vm.toggleMyList(it.title, it.year, vm.filmInfoSeries) } },
+        extras = if (vm.activeProfile.kids) null else vm.filmInfoExtras,
     )
     vm.likeTvMenu?.let { p ->
         val (ch, prog) = p.onTv ?: return@let
@@ -149,7 +150,10 @@ fun FilmInfoCard(
     /** ＋ My list / ✓ In My list (null: not offered). */
     inMyList: Boolean? = null,
     onMyList: () -> Unit = {},
+    /** A series: Episodes, Mark as watched, Follow and how far through you are. */
+    extras: com.titanejstudios.tuner.SeriesExtras? = null,
 ) {
+    var watchedMenu by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
     LaunchedEffect(info != null) {
         delay(60)
@@ -197,7 +201,12 @@ fun FilmInfoCard(
                     Text(
                         listOfNotNull(
                             imdb?.let { String.format(java.util.Locale.UK, "IMDb %.1f", it) } ?: Tmdb.ratingText(info.rating),
-                            info.runtimeMinutes?.let { "${it / 60}h ${it % 60}m".removePrefix("0h ") },
+                            // A series: "3 seasons · 18 episodes · 60 min each" (not "1h 0m").
+                            info.seasons?.let { n -> if (n == 1) "1 season" else "$n seasons" },
+                            info.episodes?.let { n -> if (n == 1) "1 episode" else "$n episodes" },
+                            info.runtimeMinutes?.let { m ->
+                                if (info.seasons != null || info.episodes != null) "$m min each" else "${m / 60}h ${m % 60}m".removePrefix("0h ")
+                            },
                             info.genres.take(3).joinToString(", ").ifEmpty { null },
                         ).joinToString("   ·   "),
                         color = TunerColors.Gold, fontSize = 16.sp,
@@ -205,6 +214,10 @@ fun FilmInfoCard(
                 }
             }
             Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 16.dp)) {
+                extras?.progress?.let {
+                    Text(it, color = TunerColors.Accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                }
                 info.overview?.let { Text(it, color = Color(0xFFD5DCF2), fontSize = 16.sp, maxLines = 4, overflow = TextOverflow.Ellipsis) }
                 if (info.cast.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
@@ -216,6 +229,10 @@ fun FilmInfoCard(
                     val trailer = info.trailerKey
                     if (play != null) PillButton(play.label, { onPlay(play.play) }, Modifier.focusRequester(first), selected = true)
                     play?.fromStart?.let { f -> PillButton("Play from the start", { onPlay(f) }) }
+                    // A series: its episodes, watched marks and following (when Flicker knows where it is).
+                    extras?.onEpisodes?.takeIf { play?.label != "▶ Episodes" }?.let { go -> PillButton("📺 Episodes", { onPlay(go) }) }
+                    extras?.takeIf { it.watchedChoices.isNotEmpty() }?.let { PillButton("✓ Watched…", { watchedMenu = true }) }
+                    extras?.following?.let { f -> val on = f(); PillButton(if (on) "⭐ Following" else "⭐ Follow", extras.onFollow, selected = on) }
                     if (trailer != null) PillButton(if (play != null) "Trailer" else "▶ Trailer", { onTrailer(trailer, info.title) }, if (play == null) Modifier.focusRequester(first) else Modifier)
                     PillButton("Close", onClose, if (trailer == null && play == null) Modifier.focusRequester(first) else Modifier)
                     // 👍 / 👎: more or fewer like it in recommendations and Surprise me.
@@ -260,9 +277,16 @@ fun FilmInfoCard(
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                Text("Film info from TMDB", color = TunerColors.TextSecondary, fontSize = 12.sp)
+                Text(if (extras != null) "Series info from TMDB" else "Film info from TMDB", color = TunerColors.TextSecondary, fontSize = 12.sp)
             }
         }
+    }
+    if (watchedMenu && extras != null) {
+        MenuDialog(
+            title = info?.title ?: "Mark as watched",
+            items = extras.watchedChoices.map { (label, go) -> MenuItem(label) { go() } },
+            onDismiss = { watchedMenu = false },
+        )
     }
 }
 
