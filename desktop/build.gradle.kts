@@ -15,7 +15,7 @@ val tunerVersion: String = (System.getenv("TUNER_VERSION_NAME") ?: "1.0.0")
 val sharedFiles = listOf(
     "data/Models.kt", "data/M3uParser.kt", "data/XtreamClient.kt", "data/Http.kt", "data/XmltvParser.kt",
     "data/Catchup.kt", "data/ChannelMerge.kt", "data/Sports.kt", "data/WhatsOn.kt", "data/HomeFeed.kt",
-    "data/Languages.kt", "data/FilmName.kt", "data/Taste.kt", "data/Recommend.kt", "data/SportFollow.kt",
+    "data/Languages.kt", "data/FilmName.kt", "data/SmartCategories.kt", "data/Taste.kt", "data/Recommend.kt", "data/SportFollow.kt",
     "data/Watchlist.kt", "integrations/Plex.kt", "integrations/Tmdb.kt", "integrations/YouTube.kt", "integrations/GoogleDrive.kt", "integrations/Espn.kt", "integrations/OpenSubtitles.kt",
     "data/Fuzzy.kt", "data/ChannelSearch.kt", "data/SyncCrypto.kt", "integrations/Trakt.kt", "data/PlexPrivate.kt", "data/SpeedTest.kt", "data/Scrub.kt", "data/PlexQuality.kt", "integrations/MediaServer.kt",
     "ui/Glyphs.kt",

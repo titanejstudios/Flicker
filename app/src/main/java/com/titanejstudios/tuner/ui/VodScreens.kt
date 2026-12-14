@@ -77,13 +77,13 @@ private fun ratingOf(raw: String?): Double = raw?.trim()?.replace(',', '.')?.toD
  * Highest first, by a number worked out once per item (a rating that changes while sorting –
  * one arriving from IMDb, say – made Android's sort give up and close the app).
  */
-private fun <T> byKey(list: List<T>, key: (T) -> Double): List<T> {
+internal fun <T> byKey(list: List<T>, key: (T) -> Double): List<T> {
     val keyed = list.map { it to key(it).let { k -> if (k.isNaN()) 0.0 else k } }
     return keyed.sortedWith { a, b -> java.lang.Double.compare(b.second, a.second) }.map { it.first }
 }
 
 /** The provider's number for an item ("…/m12345" → 12345): bigger is newer, so it sorts by recently added. */
-private fun addedOrder(id: String): Long = id.substringAfterLast('/').trimStart('m', 's').toLongOrNull() ?: 0L
+internal fun addedOrder(id: String): Long = id.substringAfterLast('/').trimStart('m', 's').toLongOrNull() ?: 0L
 
 private val adultWords = Regex("(?i)\\b(xxx|porn|erotic|erotica|adult|18\\+|sex|nude|naked|playboy|hentai|upskirt|uncensored|softcore|hardcore)\\b")
 
@@ -184,6 +184,8 @@ private fun <T> CatalogueScreen(
     compact: Boolean = false,
     /** Phones: the Netflix-style layout (rows, tabs, search, sort). */
     phone: PhoneCatalogueInfo<T>? = null,
+    /** Films | Series switch top left (the combined library keeps its title and switch button). */
+    filmsSeries: Boolean = true,
 ) {
     if (compact && phone != null) {
         PhoneCatalogue(phone, title, items, status, categoryOf, nameOf, continueEntries, onReload, onSwitch, tile, onResume, myList, updating, onPlex, onEverything, onServer, serverLabel)
@@ -198,6 +200,7 @@ private fun <T> CatalogueScreen(
             phone, title, all, categoryOf, nameOf, continueEntries, tile, onResume, myList, updating,
             onCategories = { browse = false }, switchLabel = switchLabel, onSwitch = onSwitch, onSurprise = onSurprise,
             onPlex = onPlex, onServer = onServer, serverLabel = serverLabel, onEverything = onEverything,
+            filmsSeries = filmsSeries,
         )
         return
     }
@@ -207,29 +210,35 @@ private fun <T> CatalogueScreen(
     var category by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (continueEntries.isNotEmpty()) CONTINUE else ALL_ITEMS) }
     val vm = phone?.vm
     val sort = vm?.vodSort ?: "default"
-    val categories = remember(items, continueEntries.isNotEmpty(), myList.isNotEmpty()) {
+    val hideAdult = vm != null && (vm.hideAdult || vm.activeProfile.kids)
+    val allItems = remember(items, hideAdult) { items.orEmpty().filter { !hideAdult || !isAdultTitle(nameOf(it), categoryOf(it)) } }
+    // Flicker's own categories (TMDB's genres and so on, with your Plex), in sections.
+    val index = if (phone != null) rememberCatIndex(phone, allItems, nameOf, categoryOf) else null
+    var hideAsk by remember { mutableStateOf<com.titanejstudios.tuner.data.SmartCategories.Cat?>(null) }
+    /** (id, label, the section heading above it). */
+    val entries = remember(index, continueEntries.isNotEmpty(), myList.isNotEmpty()) {
         buildList {
-            if (continueEntries.isNotEmpty()) add(CONTINUE)
-            if (myList.isNotEmpty()) add(MY_LIST)
-            add(ALL_ITEMS)
-            items?.map(categoryOf)?.distinct()?.filter { it != CONTINUE && it != ALL_ITEMS && it != MY_LIST }?.sorted()?.let { addAll(it) }
+            if (continueEntries.isNotEmpty()) add(Triple(CONTINUE, CONTINUE, null as String?))
+            if (myList.isNotEmpty()) add(Triple(MY_LIST, MY_LIST, null))
+            add(Triple(ALL_ITEMS, ALL_ITEMS, null))
+            var section = com.titanejstudios.tuner.data.SmartCategories.SEC_TOP
+            index?.cats?.forEach { c ->
+                val head = if (c.section != section) c.section else null
+                section = c.section
+                add(Triple(c.id, c.label, head))
+            }
         }
     }
-    val shown = remember(items, category, myList, sort) {
-        val list = when (category) {
-            ALL_ITEMS -> items.orEmpty().sortedBy { nameOf(it).lowercase() }
+    val shown: List<Cell<T>> = remember(allItems, index, category, myList, sort) {
+        val az = { allItems.sortedBy { nameOf(it).lowercase() } }
+        val base: List<Cell<T>> = when (category) {
             CONTINUE -> emptyList()
-            MY_LIST -> myList
-            else -> items.orEmpty().filter { categoryOf(it) == category }
+            MY_LIST -> myList.map<T, Cell<T>> { Cell.Own(it) }
+            ALL_ITEMS -> index?.cells(CatIndex.ALL_ID, az()) ?: az().map<T, Cell<T>> { Cell.Own(it) }
+            else -> index?.cells(category, allItems).orEmpty()
         }
-        // ⇅ Sort: newest added, best rated, newest year or A–Z (the provider's order otherwise).
-        when (sort) {
-            "new" -> if (phone != null) list.sortedByDescending { addedOrder(phone.idOf(it)) } else list
-            "rating" -> if (phone != null) byKey(list) { phone.ratingValue(it) } else list
-            "year" -> list.sortedByDescending { com.titanejstudios.tuner.integrations.Tmdb.cleanTitle(nameOf(it)).second ?: 0 }
-            "az" -> list.sortedBy { com.titanejstudios.tuner.integrations.Tmdb.cleanTitle(nameOf(it)).first.lowercase() }
-            else -> list
-        }
+        // ⇅ Sort: newest added, best rated (well-known first), newest year or A–Z.
+        if (phone != null) sortCells(base, sort, phone, nameOf) else base
     }
     val firstCategory = remember { FocusRequester() }
     LaunchedEffect(items != null) {
@@ -248,14 +257,16 @@ private fun <T> CatalogueScreen(
             verticalAlignment = Alignment.CenterVertically,
             modifier = if (compact) Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()) else Modifier,
         ) {
-            Text(title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
+            if (filmsSeries) FilmsSeriesSwitch(isSeries = phone?.isSeries ?: (title == "Series"), onSwitch = onSwitch)
+            else Text(title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
             Spacer(Modifier.width(16.dp))
-            Text(category, fontSize = 18.sp, color = TunerColors.TextSecondary)
+            Text(index?.label(category)?.takeIf { category !in listOf(CONTINUE, MY_LIST, ALL_ITEMS) } ?: category, fontSize = 18.sp, color = TunerColors.TextSecondary, maxLines = 1)
             Spacer(Modifier.width(16.dp))
             Text(
-                if (updating) "Updating the list…" else "",
+                if (updating) "Updating the list…" else vm?.let { factsProgressText(it) } ?: "",
                 fontSize = 14.sp,
                 color = TunerColors.TextSecondary,
+                maxLines = 1,
             )
             Spacer(Modifier.weight(1f))
             if (onSurprise != null) {
@@ -278,8 +289,10 @@ private fun <T> CatalogueScreen(
                 PillButton("⇅ " + (VOD_SORTS.firstOrNull { it.first == sort }?.second ?: "Sort"), { vm.nextVodSort() }, compact = true)
                 Spacer(Modifier.width(8.dp))
             }
-            PillButton(switchLabel, onSwitch, compact = true)
-            Spacer(Modifier.width(8.dp))
+            if (!filmsSeries) {
+                PillButton(switchLabel, onSwitch, compact = true)
+                Spacer(Modifier.width(8.dp))
+            }
             PillButton("Reload", onReload, compact = true)
         }
         Spacer(Modifier.height(10.dp))
@@ -288,7 +301,7 @@ private fun <T> CatalogueScreen(
             Spacer(Modifier.height(10.dp))
         }
         if (compact && items != null && status == null && items.isNotEmpty()) {
-            CategoryChips(categories, category) { category = it }
+            CategoryChips(entries.map { it.first }, category, label = { id -> entries.firstOrNull { it.first == id }?.second ?: id }) { category = it }
             Spacer(Modifier.height(10.dp))
         }
         if (items == null || status != null) {
@@ -298,27 +311,42 @@ private fun <T> CatalogueScreen(
         } else {
             Row(Modifier.weight(1f)) {
                 if (!compact) LazyColumn(Modifier.width(260.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(categories, key = { it }) { c ->
+                    items(entries, key = { it.first }) { (c, label, head) ->
                         val selected = c == category
-                        FocusSurface(
-                            memoryKey = "cat|$c",
-                            onClick = { category = c },
-                            onFocused = { category = c },
-                            selected = selected,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp)
-                                .then(if (c == categories.first()) Modifier.focusRequester(firstCategory) else Modifier),
-                        ) { focused ->
-                            Text(
-                                c,
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                color = if (focused || selected) Color.White else TunerColors.TextSecondary,
-                                fontSize = 16.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        val smart = index?.cats?.firstOrNull { it.id == c }
+                        Column {
+                            if (head != null) {
+                                Text(head, color = TunerColors.Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 14.dp, top = 14.dp, bottom = 4.dp))
+                            }
+                            FocusSurface(
+                                memoryKey = "cat|$c",
+                                onClick = { category = c },
+                                onLongClick = smart?.let { cat -> { hideAsk = cat } },
+                                onFocused = { category = c },
+                                selected = selected,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp)
+                                    .then(if (c == entries.first().first) Modifier.focusRequester(firstCategory) else Modifier),
+                            ) { focused ->
+                                Text(
+                                    label,
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    color = if (focused || selected) Color.White else TunerColors.TextSecondary,
+                                    fontSize = 16.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
+                    }
+                    if (vm != null && vm.vodHiddenCats.isNotEmpty()) item(key = "unhide") {
+                        FocusSurface(onClick = { vm.showHiddenVodCategories() }, modifier = Modifier.fillMaxWidth().height(46.dp).padding(top = 8.dp)) { focused ->
+                            Text("↺ Show ${vm.vodHiddenCats.size} hidden", modifier = Modifier.padding(horizontal = 14.dp), color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 15.sp)
+                        }
+                    }
+                    if (index == null) item(key = "sorting") {
+                        Text("Sorting into categories…", color = TunerColors.TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(14.dp))
                     }
                 }
                 if (!compact) Spacer(Modifier.width(20.dp))
@@ -347,13 +375,39 @@ private fun <T> CatalogueScreen(
                         modifier = Modifier.weight(1f),
                     ) {
                         items(shown.size) { i ->
-                            val item = shown[i]
-                            tile(item, Modifier.onFocusChanged { if (it.hasFocus) focusedItem = item })
+                            val cell = shown[i]
+                            CellTile(cell, vm, tile, Modifier.onFocusChanged { if (it.hasFocus) focusedItem = (cell as? Cell.Own<T>)?.v })
                         }
                     }
                 }
             }
         }
+    }
+    hideAsk?.let { c ->
+        MenuDialog(
+            title = c.label,
+            subtitle = "${c.count} titles",
+            items = listOf(MenuItem("Hide this category", "↺ at the bottom of the list brings it back") {
+                vm?.hideVodCategory(c.id)
+                if (category == c.id) category = ALL_ITEMS
+            }),
+            onDismiss = { hideAsk = null },
+        )
+    }
+}
+
+/** Top rated: 7+ and well-known first (a film rated by thousands beats one rated by twenty). */
+internal fun <T> topRated(info: PhoneCatalogueInfo<T>, all: List<T>, nameOf: (T) -> String): List<T> =
+    byKey(all.filter { info.ratingValue(it) >= 7.0 }) {
+        com.titanejstudios.tuner.data.SmartCategories.wellKnown(info.ratingValue(it), info.vm.titleFacts.get(nameOf(it), info.isSeries)?.votes)
+    }.take(30)
+
+/** Films | Series, top left: which you're on, and OK on the other to switch. */
+@Composable
+internal fun FilmsSeriesSwitch(isSeries: Boolean, onSwitch: () -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        PillButton("Films", { if (isSeries) onSwitch() }, selected = !isSeries)
+        PillButton("Series", { if (!isSeries) onSwitch() }, selected = isSeries)
     }
 }
 
@@ -744,20 +798,15 @@ private fun <T> PhoneCatalogue(
     var menu by remember { mutableStateOf(false) }
     val hideAdult = vm.hideAdult || vm.activeProfile.kids
     val all = remember(items, hideAdult) { items.orEmpty().filter { !hideAdult || !isAdultTitle(nameOf(it), categoryOf(it)) } }
-    val categories = remember(all) { all.map(categoryOf).distinct() }
-    fun sorted(list: List<T>): List<T> = when (sort) {
-        "rating" -> byKey(list) { info.ratingValue(it) }
-        "year" -> list.sortedByDescending { com.titanejstudios.tuner.integrations.Tmdb.cleanTitle(nameOf(it)).second ?: 0 }
-        "az" -> list.sortedBy { com.titanejstudios.tuner.integrations.Tmdb.cleanTitle(nameOf(it)).first.lowercase() }
-        else -> list.sortedByDescending { addedOrder(info.idOf(it)) }
-    }
+    // Flicker's own categories (TMDB's genres and so on, with your Plex).
+    val index = rememberCatIndex(info, all, nameOf, categoryOf)
     val plexFound = rememberPlexMatches(vm, query, info.isSeries)
-    val grid: List<T>? = remember(all, category, sort, query) {
+    val grid: List<Cell<T>>? = remember(all, category, sort, query, index) {
         when {
-            query.isNotBlank() -> searchRank(all.filter { nameOf(it).contains(query.trim(), ignoreCase = true) }, query, nameOf)
+            query.isNotBlank() -> searchRank(all.filter { nameOf(it).contains(query.trim(), ignoreCase = true) }, query, nameOf).map<T, Cell<T>> { Cell.Own(it) }
             category == BROWSE -> null
-            category == ALL_ITEMS -> sorted(all)
-            else -> sorted(all.filter { categoryOf(it) == category })
+            category == ALL_ITEMS -> sortCells(index?.cells(CatIndex.ALL_ID, all) ?: all.map<T, Cell<T>> { Cell.Own(it) }, sort, info, nameOf)
+            else -> sortCells(index?.cells(category, all).orEmpty(), sort, info, nameOf)
         }
     }
     Column(Modifier.fillMaxSize().background(TunerColors.BackgroundBottom).padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -798,10 +847,10 @@ private fun <T> PhoneCatalogue(
                 }
                 if (query.isBlank()) {
                     Spacer(Modifier.height(6.dp))
-                    CategoryChips(listOf(ALL_ITEMS) + categories, category) { category = it }
+                    CategoryChips(listOf(ALL_ITEMS) + index?.cats?.map { it.id }.orEmpty(), category, label = { id -> if (id == ALL_ITEMS) id else index?.label(id) ?: id }) { category = it }
                 }
                 Spacer(Modifier.height(8.dp))
-                val plexExtra = if (query.isBlank()) emptyList() else plexOnly(plexFound.orEmpty(), grid.map(nameOf))
+                val plexExtra = if (query.isBlank()) emptyList() else plexOnly(plexFound.orEmpty(), grid.mapNotNull { (it as? Cell.Own<T>)?.v }.map(nameOf))
                 if (grid.isEmpty() && plexExtra.isEmpty()) CenterMessage(if (query.isNotBlank() && plexFound == null) "Searching…" else "Nothing found")
                 else LazyVerticalGrid(
                     columns = GridCells.Adaptive(104.dp),
@@ -809,7 +858,7 @@ private fun <T> PhoneCatalogue(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    items(grid.size) { i -> tile(grid[i], Modifier) }
+                    items(grid.size) { i -> CellTile(grid[i], vm, tile, Modifier) }
                     if (plexExtra.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) { Text("On your Plex", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
                         items(plexExtra.size) { i -> PlexResultTile(vm, plexExtra[i], Modifier) }
@@ -825,8 +874,8 @@ private fun <T> PhoneCatalogue(
                     vm.requestRatings(candidates.map(nameOf), info.isSeries)
                 }
                 val known = vm.vodRatings.size
-                val top = remember(all, known) { byKey(all.filter { info.ratingValue(it) >= 7.0 }) { info.ratingValue(it) }.take(30) }
-                val byCategory = remember(all) { all.groupBy(categoryOf) }
+                val factsVersion = vm.titleFacts.version
+                val top = remember(all, known, factsVersion) { topRated(info, all, nameOf) }
                 val rowsMap = if (info.isSeries) vm.streamRowsSeries else vm.streamRowsFilms
                 val hero = remember(rowsMap) { heroPicks(rowsMap) }
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
@@ -870,11 +919,23 @@ private fun <T> PhoneCatalogue(
                     trendingRow(vm, info.isSeries, 112.dp, 18.sp)
                     myListRow(vm, info.isSeries, myList, tile, 112.dp, 18.sp) { haHold = it }
                     streamRows(vm, rowsMap, if (info.isSeries) vm.streamBusySeries else vm.streamBusyFilms, 112.dp, 18.sp)
+                    // Christmas (in season) first, then Recently added, Top rated, New releases and the genres.
+                    val smartRows = index?.let { browseRows(it.cats) }.orEmpty()
+                    fun cellRow(id: String, label: String) {
+                        val cells = index?.let { sortCells(it.cells(id, all), "new", info, nameOf).take(20) }.orEmpty()
+                        if (cells.isEmpty()) return
+                        val n = rowNo++
+                        item(key = "h$n") { RowTitle(label) { sort = "new"; category = id } }
+                        item(key = "r$n") {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(cells.size) { i -> CellTile(cells[i], vm, tile, Modifier.width(112.dp)) }
+                            }
+                        }
+                    }
+                    smartRows.filter { it.section == com.titanejstudios.tuner.data.SmartCategories.SEC_TOP }.forEach { cellRow(it.id, it.label) }
                     row("Recently added", recent) { sort = "new"; category = ALL_ITEMS }
                     row("Top rated", top) { sort = "rating"; category = ALL_ITEMS }
-                    for (c in categories.take(20)) {
-                        row(c, byCategory[c].orEmpty().sortedByDescending { addedOrder(info.idOf(it)) }.take(20)) { category = c }
-                    }
+                    smartRows.filter { it.section != com.titanejstudios.tuner.data.SmartCategories.SEC_TOP }.forEach { cellRow(it.id, it.label) }
                 }
             }
         }
@@ -948,6 +1009,7 @@ fun LibraryScreen(vm: TunerViewModel) {
         compact = compactLayout(vm),
         // Highest rated: IMDb/TMDB only (Plex's, or looked up) – never a Rotten Tomatoes percentage.
         phone = PhoneCatalogueInfo(vm, { it.key }, { t -> t.plex?.score ?: vm.ratingValueFor(t.title, shows, t.film?.rating ?: t.series?.rating) }, { null }, isSeries = shows),
+        filmsSeries = false,
     )
 }
 
@@ -1223,6 +1285,7 @@ private fun <T> TvBrowse(
     onServer: (() -> Unit)?,
     serverLabel: String,
     onEverything: (() -> Unit)?,
+    filmsSeries: Boolean = true,
 ) {
     val vm = info.vm
     var haHold by remember { mutableStateOf<com.titanejstudios.tuner.LikePick?>(null) }
@@ -1236,9 +1299,9 @@ private fun <T> TvBrowse(
         vm.requestRatings(candidates.map(nameOf), info.isSeries)
     }
     val known = vm.vodRatings.size
-    val top = remember(all, known) { byKey(all.filter { info.ratingValue(it) >= 7.0 }) { info.ratingValue(it) }.take(30) }
-    val byCategory = remember(all) { all.groupBy(categoryOf) }
-    val categories = remember(all) { all.map(categoryOf).distinct() }
+    val factsVersion = vm.titleFacts.version
+    val top = remember(all, known, factsVersion) { topRated(info, all, nameOf) }
+    val index = rememberCatIndex(info, all, nameOf, categoryOf)
     val first = remember { FocusRequester() }
     val heroFocus = remember { FocusRequester() }
     // 🔍 Search: your provider's and your Plex's, in place of the rows (Back clears it).
@@ -1255,9 +1318,10 @@ private fun <T> TvBrowse(
         Modifier.fillMaxSize().background(TunerColors.BackgroundBottom).padding(horizontal = 40.dp, vertical = 20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
+            if (filmsSeries) FilmsSeriesSwitch(isSeries = info.isSeries, onSwitch = onSwitch)
+            else Text(title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
             Spacer(Modifier.width(16.dp))
-            if (updating) Text("Updating the list…", fontSize = 14.sp, color = TunerColors.TextSecondary)
+            (if (updating) "Updating the list…" else factsProgressText(vm))?.let { Text(it, fontSize = 14.sp, color = TunerColors.TextSecondary, maxLines = 1) }
             Spacer(Modifier.weight(1f))
             PillButton(if (query.isBlank()) "🔍 Search" else "🔍 \"$query\"", { typing = true }, selected = query.isNotBlank(), compact = true)
             Spacer(Modifier.width(8.dp))
@@ -1281,9 +1345,11 @@ private fun <T> TvBrowse(
             }
             if (onEverything != null) {
                 PillButton("Plex + provider ›", onEverything, compact = true)
-                Spacer(Modifier.width(8.dp))
             }
-            PillButton(switchLabel, onSwitch, compact = true)
+            if (!filmsSeries) {
+                Spacer(Modifier.width(8.dp))
+                PillButton(switchLabel, onSwitch, compact = true)
+            }
         }
         Spacer(Modifier.height(12.dp))
         if (query.isNotBlank()) {
@@ -1351,9 +1417,23 @@ private fun <T> TvBrowse(
             trendingRow(vm, info.isSeries, 140.dp, 20.sp)
             myListRow(vm, info.isSeries, myList, tile, 140.dp, 20.sp) { haHold = it }
             streamRows(vm, rowsMap, if (info.isSeries) vm.streamBusySeries else vm.streamBusyFilms, 140.dp, 20.sp)
+            // Christmas (in season) and New releases first, then Recently added, Top rated and the genres.
+            val smartRows = index?.let { browseRows(it.cats) }.orEmpty()
+            fun cellRow(id: String, label: String) {
+                val cells = index?.let { sortCells(it.cells(id, all), "new", info, nameOf).take(20) }.orEmpty()
+                if (cells.isEmpty()) return
+                val n = rowNo++
+                item(key = "h$n") { Text(label, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+                item(key = "r$n") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(cells.size) { i -> CellTile(cells[i], vm, tile, Modifier.width(140.dp)) }
+                    }
+                }
+            }
+            smartRows.filter { it.section == com.titanejstudios.tuner.data.SmartCategories.SEC_TOP }.forEach { cellRow(it.id, it.label) }
             row("Recently added", recent)
             row("Top rated", top)
-            for (c in categories.take(20)) row(c, byCategory[c].orEmpty().sortedByDescending { addedOrder(info.idOf(it)) }.take(20))
+            smartRows.filter { it.section != com.titanejstudios.tuner.data.SmartCategories.SEC_TOP }.forEach { cellRow(it.id, it.label) }
         }
         }
     }
@@ -1400,7 +1480,7 @@ internal fun plexOnly(plex: List<com.titanejstudios.tuner.integrations.Plex.Entr
 }
 
 @Composable
-private fun PlexResultTile(vm: TunerViewModel, e: com.titanejstudios.tuner.integrations.Plex.Entry, modifier: Modifier) {
+internal fun PlexResultTile(vm: TunerViewModel, e: com.titanejstudios.tuner.integrations.Plex.Entry, modifier: Modifier) {
     PosterCard(
         title = e.title, image = e.image,
         caption = listOfNotNull(e.year, "Plex").joinToString(" · "),

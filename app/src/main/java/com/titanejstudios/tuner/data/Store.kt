@@ -1000,6 +1000,11 @@ class Store(context: Context) {
         get() = prefs.getStringSet("home_rows_hidden", setOf("PlexNew"))?.toSet() ?: emptySet()
         set(value) = prefs.edit().putStringSet("home_rows_hidden", value).apply()
 
+    /** Films & TV categories you've hidden. */
+    var vodHiddenCats: Set<String>
+        get() = prefs.getStringSet("vod_hidden_cats", emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet("vod_hidden_cats", value).apply()
+
     /** Home moves sport up when it's on, and films/Plex up in the evening. */
     var homeSmart: Boolean
         get() = prefs.getBoolean("home_smart", true)
