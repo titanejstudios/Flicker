@@ -41,6 +41,9 @@ object Tmdb {
         val id: Long = 0,
         /** Series: the next episode to be shown, if one's announced. */
         val nextAir: Upcoming? = null,
+        /** A series: how many seasons and episodes TMDB knows of (null for films / unknown). */
+        val seasons: Int? = null,
+        val episodes: Int? = null,
     )
 
     /** An episode that hasn't been shown yet. [date] is "2026-12-03". */
@@ -170,9 +173,17 @@ object Tmdb {
         synchronized(recs) { recs[k]?.let { return it } }
         val kind = if (isSeries) "tv" else "movie"
         val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-        val a = get(apiKey, "$API/$kind/$id/recommendations?language=en-GB").optJSONArray("results") ?: return emptyList()
-        val parts = (0 until a.length()).mapNotNull { a.optJSONObject(it) }
-            .filter { it.optInt("vote_count") >= 20 }
+        // Series (UK ones especially) have fewer votes: a lower bar, and TMDB's "similar" too when
+        // its recommendations come up short – the series card's More like this was often empty.
+        val minVotes = if (isSeries) 5 else 20
+        fun results(path: String) = runCatching { get(apiKey, "$API/$kind/$id/$path?language=en-GB").optJSONArray("results") }.getOrNull()
+            ?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
+        var found = results("recommendations").filter { it.optInt("vote_count") >= minVotes }
+        if (found.size < 6) {
+            val have = found.map { it.optLong("id") }.toSet()
+            found = found + results("similar").filter { it.optInt("vote_count") >= minVotes && it.optLong("id") !in have }
+        }
+        val parts = found
             .mapNotNull { o ->
                 val date = o.optString(if (isSeries) "first_air_date" else "release_date")
                 if (date.isBlank() || date > today) return@mapNotNull null
@@ -326,6 +337,8 @@ object Tmdb {
                 }.toMap()
             }.orEmpty(),
             id = id,
+            seasons = o.optInt("number_of_seasons", 0).takeIf { it > 0 },
+            episodes = o.optInt("number_of_episodes", 0).takeIf { it > 0 },
         )
     }
 

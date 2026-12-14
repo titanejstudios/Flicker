@@ -310,6 +310,18 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
         }
     }
 
+    /** An episode (by its key) watched or unwatched. */
+    fun setWatchedKey(server: Plex.Server, ratingKey: String, title: String, watched: Boolean, onNotice: (String) -> Unit) {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { runCatching { client().setWatchedKey(server, ratingKey, watched) }.isSuccess }
+            if (ok) {
+                onNotice((if (watched) "Marked watched: " else "Marked unwatched: ") + title)
+                sectionItems = emptyMap()
+                refresh()
+            } else onNotice("Plex didn't accept that – try again")
+        }
+    }
+
     // ---------------- Copies (Films / Films 4K) ----------------
 
     /** Every copy of a film on your Plex servers, 4K first. Empty if none (or Plex isn't answering). */

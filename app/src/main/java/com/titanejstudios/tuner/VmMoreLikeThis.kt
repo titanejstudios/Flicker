@@ -3,6 +3,8 @@ package com.titanejstudios.tuner
 import com.titanejstudios.tuner.data.Channel
 import com.titanejstudios.tuner.data.Programme
 import com.titanejstudios.tuner.data.SeriesItem
+import com.titanejstudios.tuner.data.Source
+import com.titanejstudios.tuner.data.XtreamClient
 import com.titanejstudios.tuner.data.VodItem
 import com.titanejstudios.tuner.integrations.Tmdb
 import androidx.lifecycle.viewModelScope
@@ -255,7 +257,7 @@ class InfoPlay(val label: String, val play: () -> Unit, val fromStart: (() -> Un
 fun TunerViewModel.openPlexEntryInfo(e: com.titanejstudios.tuner.integrations.Plex.Entry) {
     val name = e.title + (e.year?.let { " ($it)" } ?: "")
     if (e.isShow) {
-        openFilmInfo(name, true, InfoPlay("▶ Episodes", { openPlexShow(e) }))
+        openFilmInfo(name, true, InfoPlay("▶ Episodes", { openPlexShow(e) }), fromPlex = true)
         return
     }
     val partWay = e.viewOffsetMs > 0
@@ -269,7 +271,7 @@ fun TunerViewModel.openPlexEntryInfo(e: com.titanejstudios.tuner.integrations.Pl
 fun TunerViewModel.openPlexItemInfo(item: com.titanejstudios.tuner.integrations.Plex.Item) {
     val episode = item.subtitle?.let { Regex("^S\\d+ E\\d+").containsMatchIn(it) } == true
     val label = if (episode) "▶ Resume " + item.subtitle.orEmpty().substringBefore("  ") else "▶ Resume"
-    openFilmInfo(item.title, episode, InfoPlay(label, { playPlex(item) }, { playPlex(item, fromStart = true) }))
+    openFilmInfo(item.title, episode, InfoPlay(label, { playPlex(item) }, { playPlex(item, fromStart = true) }), fromPlex = true, plexItem = if (episode) item else null)
 }
 
 /** One of your provider's films: its info first, with ▶ Play or Resume. */
@@ -289,4 +291,66 @@ fun TunerViewModel.openLikePickInfo(p: LikePick) {
         p.show != null -> openSeriesDetail(p.show)
         else -> openInfoLookingOnPlex(p)
     }
+}
+
+/** What a series' info card offers besides Play: Episodes, Mark as watched, Follow, and how far through you are. */
+class SeriesExtras(
+    val progress: String?,
+    val onEpisodes: (() -> Unit)?,
+    val watchedChoices: List<Pair<String, () -> Unit>>,
+    /** Following it now? (Read each time, so ⭐ updates when pressed.) Null: can't be followed. */
+    val following: (() -> Boolean)?,
+    val onFollow: () -> Unit,
+)
+
+/**
+ * The series behind an info card: your provider's copy and/or your Plex one (Plex's when the card
+ * was opened from Plex). Matched by name and year, without regex (thousands of series).
+ */
+internal suspend fun TunerViewModel.seriesExtras(info: Tmdb.Info): SeriesExtras {
+    val want = com.titanejstudios.tuner.data.SmartCategories.norm(com.titanejstudios.tuner.data.SmartCategories.parse(info.title).first)
+    val provider = if (hasVod) withContext(Dispatchers.Default) {
+        val same = series.orEmpty().filter { com.titanejstudios.tuner.data.SmartCategories.norm(com.titanejstudios.tuner.data.SmartCategories.parse(it.name).first) == want }
+        sameYear(same, info.year) { com.titanejstudios.tuner.data.SmartCategories.parse(it.name).second }
+    } else null
+    val plex = plexIndex(true)[norm(com.titanejstudios.tuner.data.FilmName.parse(info.title).first)]?.let { sameYear(it, info.year) { e -> e.year } }
+    val item = filmInfoPlexItem
+    val usePlex = plex != null && (filmInfoFromPlex || provider == null)
+    val next = item?.subtitle?.substringBefore("  ")?.takeIf { it.startsWith("S") }
+    val progress: String? = when {
+        usePlex && plex != null && plex.leafCount > 0 ->
+            "Watched ${plex.viewedLeafCount} of ${plex.leafCount}" + (next?.let { " · next: $it" } ?: "")
+        provider != null -> {
+            val src = sources.firstOrNull { it.id == provider.sourceId } as? Source.Xtream
+            val eps = src?.let { withContext(Dispatchers.IO) { runCatching { XtreamClient.loadEpisodes(it, provider.seriesId) }.getOrNull() } }
+            if (eps.isNullOrEmpty()) null else {
+                val done = store.resumeDone.keys
+                val seen = eps.count { it.id in done }
+                val nextEp = eps.sortedWith(compareBy({ it.season }, { it.number })).firstOrNull { it.id !in done }
+                "Watched $seen of ${eps.size}" + (nextEp?.let { " · next: S${it.season} E${it.number}" } ?: " · all watched")
+            }
+        }
+        else -> null
+    }
+    val choices = ArrayList<Pair<String, () -> Unit>>()
+    if (usePlex && plex != null) {
+        if (item != null) choices += ("✓ This episode watched" + (next?.let { " ($it)" } ?: "")) to {
+            plexFeature.setWatchedKey(item.server, item.ratingKey, item.title, true) { showNotice(it) }
+        }
+        choices += "✓ Whole series watched" to { plexFeature.setWatched(plex, true, { showNotice(it) }) {} }
+        choices += "↺ Whole series unwatched" to { plexFeature.setWatched(plex, false, { showNotice(it) }) {} }
+    } else if (provider != null) {
+        choices += "✓ Whole series watched" to { markSeriesWatched(provider) }
+    }
+    return SeriesExtras(
+        progress = progress,
+        onEpisodes = when {
+            usePlex && plex != null -> ({ openPlexShow(plex) })
+            provider != null -> ({ openSeriesDetail(provider) })
+            else -> null
+        },
+        watchedChoices = choices,
+        following = provider?.let { p -> { isFollowing(p) } },
+        onFollow = { provider?.let { toggleFollowSeries(it) } },
+    )
 }

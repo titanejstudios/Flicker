@@ -1496,6 +1496,12 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var likeTvMenu by mutableStateOf<LikePick?>(null)
     /** Whether the info card is about a series. */
     var filmInfoSeries by mutableStateOf(false); private set
+
+    /** A series' info card: Episodes, Mark as watched, Follow and how far through (see seriesExtras). */
+    var filmInfoExtras by mutableStateOf<SeriesExtras?>(null); internal set
+    /** Opened from Plex (its Episodes and watched marks are Plex's), and the episode, if one. */
+    internal var filmInfoFromPlex = false
+    internal var filmInfoPlexItem: com.titanejstudios.tuner.integrations.Plex.Item? = null
     var filmInfoStatus by mutableStateOf<String?>(null); private set
     var subtitleHits by mutableStateOf<List<OpenSubtitles.Hit>?>(null); private set
     var subtitleStatus by mutableStateOf<String?>(null); private set
@@ -4139,6 +4145,38 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     val newEpisodeSeries: List<FollowedSeries>
         get() = followedSeries.filter { it.newEpisodes > 0 }
 
+    fun isFollowing(s: SeriesItem): Boolean = followedSeries.any { it.series.id == s.id }
+
+    /** ⭐ Follow series: new episodes on your provider show in New episodes on Home. */
+    fun toggleFollowSeries(s: SeriesItem) {
+        if (isFollowing(s)) {
+            saveFollowed(followedSeries.filterNot { it.series.id == s.id })
+            showNotice("Stopped following ${s.name}")
+        } else {
+            val now = System.currentTimeMillis()
+            saveFollowed(listOf(FollowedSeries(WatchItem.of(s, now), 0, 0, now)) + followedSeries)
+            showNotice("Following ${s.name} – new episodes show in New episodes on Home")
+        }
+    }
+
+    /** Every episode of [s] marked watched (here and on your other devices). */
+    fun markSeriesWatched(s: SeriesItem) {
+        val src = sources.firstOrNull { it.id == s.sourceId } as? Source.Xtream ?: return
+        viewModelScope.launch {
+            val eps = withContext(Dispatchers.IO) { runCatching { XtreamClient.loadEpisodes(src, s.seriesId) }.getOrNull() }
+            if (eps == null) {
+                showNotice("Couldn't reach your provider for the episodes")
+                return@launch
+            }
+            val now = System.currentTimeMillis().toString()
+            val all = store.resumeDone + eps.associate { it.id to now }
+            store.resumeDone = all.entries.sortedByDescending { it.value.toLongOrNull() ?: 0L }.take(maxOf(200, eps.size + 50)).associate { it.key to it.value }
+            resume = resume - eps.map { it.id }.toSet()
+            store.resume = resume
+            showNotice("Marked all ${eps.size} episodes of ${s.name} watched")
+        }
+    }
+
     private fun saveFollowed(list: List<FollowedSeries>) {
         followedSeries = list
         store.followedSeriesJson = Watchlist.encodeFollowed(list)
@@ -6609,7 +6647,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     /** Opens the info card for a film or series (looked up on TMDB by name). */
-    fun openFilmInfo(name: String, isSeries: Boolean, play: InfoPlay? = null) {
+    fun openFilmInfo(
+        name: String,
+        isSeries: Boolean,
+        play: InfoPlay? = null,
+        fromPlex: Boolean = false,
+        plexItem: com.titanejstudios.tuner.integrations.Plex.Item? = null,
+    ) {
         val key = tmdbKey
         if (key == null) {
             // No TMDB key: something you have just plays, as it used to.
@@ -6620,6 +6664,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         filmInfoPlay = play
         filmInfo = null
         filmLike = null
+        filmInfoExtras = null
+        filmInfoFromPlex = fromPlex
+        filmInfoPlexItem = plexItem
         filmInfoSeries = isSeries
         filmInfoStatus = "Looking up $name…"
         filmInfoOpen = true
@@ -6634,6 +6681,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 }
                 filmCollection = null
                 if (info != null) launch { filmLike = moreLikeThis(info, isSeries) }
+                if (info != null && isSeries) launch { filmInfoExtras = runCatching { seriesExtras(info) }.getOrNull() }
                 if (info != null && !isSeries) filmCollection = loadCollection(info)
                 filmInfoStatus = if (info == null) "Couldn't find \"${Tmdb.cleanTitle(name).first}\" on TMDB" else null
             }.onFailure { filmInfoStatus = "Couldn't reach TMDB – " + com.titanejstudios.tuner.data.NetError.brief(it) }
@@ -6642,6 +6690,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     fun closeFilmInfo() {
         filmInfoOpen = false
+        filmInfoFromPlex = false
+        filmInfoPlexItem = null
     }
 
     // ---------------- 📱 Second screen: about what the TV is showing ----------------
