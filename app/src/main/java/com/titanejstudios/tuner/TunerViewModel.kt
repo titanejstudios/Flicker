@@ -1213,7 +1213,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** Plex films [0] and shows [1] by title, for marking picks ▶ YOURS (with when they were read). */
     internal val plexIndexLock = kotlinx.coroutines.sync.Mutex()
     /** TMDB's facts for your films and series, for Flicker's own Films & TV categories. */
-    val titleFacts = com.titanejstudios.tuner.features.TitleFactsFeature(app.filesDir, viewModelScope)
+    val titleFacts = com.titanejstudios.tuner.features.TitleFactsFeature(app.filesDir, viewModelScope).also { f ->
+        f.pauseWhile = { screen == Screen.Player }
+    }
 
     /** Films & TV categories you've hidden (hold OK on one). */
     var vodHiddenCats by mutableStateOf(store.vodHiddenCats); private set

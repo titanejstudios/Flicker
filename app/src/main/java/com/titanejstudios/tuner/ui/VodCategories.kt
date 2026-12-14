@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.titanejstudios.tuner.data.FilmName
 import com.titanejstudios.tuner.data.SmartCategories
 import com.titanejstudios.tuner.integrations.Plex
 import com.titanejstudios.tuner.plexCatalogue
@@ -96,7 +95,7 @@ private fun <T> buildCatIndex(
     val ownTitles = HashSet<String>()
     for (x in all) {
         val name = nameOf(x)
-        val (t, y) = FilmName.parse(name)
+        val (t, y) = SmartCategories.parse(name)
         val year = y?.toIntOrNull()
         val norm = SmartCategories.norm(t)
         ownTitles += norm
@@ -112,7 +111,7 @@ private fun <T> buildCatIndex(
     val plexAll = ArrayList<Plex.Entry>()
     val seen = HashSet<String>()
     for (e in plex) {
-        val (t, _) = FilmName.parse(e.title)
+        val (t, _) = SmartCategories.parse(e.title)
         val norm = SmartCategories.norm(t)
         val year = e.year?.toIntOrNull()
         val item = SmartCategories.Item(
