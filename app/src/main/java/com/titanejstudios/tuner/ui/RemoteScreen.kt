@@ -611,6 +611,7 @@ private fun AboutTvPanel(vm: TunerViewModel, tv: LinkFeature.Peer, what: String?
     var looking by remember { mutableStateOf(false) }
     var actor by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var films by remember { mutableStateOf<List<TunerViewModel.SeriesPart>?>(null) }
+    var shows by remember { mutableStateOf<List<com.titanejstudios.tuner.integrations.Tmdb.Part>>(emptyList()) }
     var likes by remember { mutableStateOf<List<com.titanejstudios.tuner.LikePick>>(emptyList()) }
     LaunchedEffect(what, series) {
         info = null
@@ -624,8 +625,11 @@ private fun AboutTvPanel(vm: TunerViewModel, tv: LinkFeature.Peer, what: String?
     }
     LaunchedEffect(actor) {
         films = null
+        shows = emptyList()
         val a = actor ?: return@LaunchedEffect
-        films = vm.actorFilms(a.first)
+        val (f, sh) = vm.actorCredits(a.first)
+        shows = sh
+        films = f
     }
     androidx.compose.foundation.lazy.LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
@@ -677,7 +681,7 @@ private fun AboutTvPanel(vm: TunerViewModel, tv: LinkFeature.Peer, what: String?
             item { Text("${a.second} is also in", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
             val list = films
             if (list == null) item { Text("…", color = TunerColors.TextSecondary) }
-            else if (list.isEmpty()) item { Text("Nothing found", color = TunerColors.TextSecondary, fontSize = 14.sp) }
+            else if (list.isEmpty() && shows.isEmpty()) item { Text("Nothing found", color = TunerColors.TextSecondary, fontSize = 14.sp) }
             else items(list.size) { k ->
                 val p = list[k]
                 val mine = p.film
@@ -687,6 +691,17 @@ private fun AboutTvPanel(vm: TunerViewModel, tv: LinkFeature.Peer, what: String?
                 ) {
                     Text(p.part.title + (p.part.year?.let { " ($it)" } ?: ""), color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
                     if (mine != null) PillButton("▶ On TV", { vm.playFilmOnTv(tv, mine) }, compact = true)
+                }
+            }
+            // Their series too (find them on the TV's Films & TV).
+            if (list != null && shows.isNotEmpty()) {
+                item { Text("Series", color = TunerColors.TextSecondary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                items(shows.size) { k ->
+                    val p = shows[k]
+                    Text(
+                        "📺 " + p.title + (p.year?.let { " ($it)" } ?: ""), color = Color.White, fontSize = 15.sp,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(TunerColors.Panel).padding(10.dp),
+                    )
                 }
             }
         }

@@ -91,6 +91,46 @@ object Tmdb {
             }
     }
 
+    /** What an actor's been in: films and series, each their best-known 20, newest first. */
+    class Credits(val films: List<Part>, val shows: List<Part>)
+
+    /** An actor's films and series (not chat shows, news or playing themselves). Blocking. */
+    fun personCredits(apiKey: String, personId: Long): Credits =
+        parseCredits(get(apiKey, "$API/person/$personId/combined_credits?language=en-GB"))
+
+    /** TMDB's combined_credits answer → [Credits] (separate so it can be tested). */
+    internal fun parseCredits(o: JSONObject): Credits {
+        val a = o.optJSONArray("cast") ?: return Credits(emptyList(), emptyList())
+        val all = (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+        fun pick(list: List<JSONObject>, dateKey: String, titleKey: String) = list
+            .filter { it.optString(dateKey).isNotBlank() }
+            .distinctBy { it.optLong("id") }
+            .sortedByDescending { it.optDouble("popularity") }
+            .take(20)
+            .sortedByDescending { it.optString(dateKey) }
+            .map { j ->
+                Part(j.optString(titleKey), j.optString(dateKey).take(4), j.optString("poster_path").takeIf { it.startsWith("/") }?.let { IMAGES + "w342" + it })
+            }
+        val films = all.filter { it.optString("media_type") == "movie" && it.optInt("vote_count") >= 50 }
+        // Chat shows, news and reality (and anything they're in as themselves) aren't what they've "been in".
+        val notShows = setOf(10763, 10764, 10767)
+        val shows = all.filter { j ->
+            if (j.optString("media_type") != "tv" || j.optInt("vote_count") < 20) return@filter false
+            val g = j.optJSONArray("genre_ids")
+            if (g != null && (0 until g.length()).any { g.optInt(it) in notShows }) return@filter false
+            !playsThemselves(j.optString("character"))
+        }
+        return Credits(pick(films, "release_date", "title"), pick(shows, "first_air_date", "name"))
+    }
+
+    /** "Himself", "Self - Guest", "Herself (archive footage)"… (by hand, not a regex: see Languages). */
+    internal fun playsThemselves(character: String): Boolean {
+        val c = character.trim().lowercase()
+        return listOf("self", "himself", "herself", "themselves", "themself").any { w ->
+            c == w || (c.startsWith(w) && !c[w.length].isLetter())
+        }
+    }
+
     /** One film in a series, in release order. */
     class Part(
         val title: String,

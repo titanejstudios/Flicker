@@ -29,11 +29,13 @@ internal class CatIndex<T>(
     val plex: Map<String, List<Plex.Entry>>,
     /** Plex titles your provider doesn't have, for "All". */
     val plexAll: List<Plex.Entry>,
+    /** Second copies of a title you already have (same name and year): shown once, not twice. */
+    val dupes: Set<T> = emptySet(),
 ) {
     fun label(id: String): String = cats.firstOrNull { it.id == id }?.label ?: id.substringAfter(':')
 
     fun cells(id: String, all: List<T>): List<Cell<T>> =
-        if (id == ALL_ID) all.map<T, Cell<T>> { Cell.Own(it) } + plexAll.map<Plex.Entry, Cell<T>> { Cell.Px(it) }
+        if (id == ALL_ID) (if (dupes.isEmpty()) all else all.filter { it !in dupes }).map<T, Cell<T>> { Cell.Own(it) } + plexAll.map<Plex.Entry, Cell<T>> { Cell.Px(it) }
         else own[id].orEmpty().map<T, Cell<T>> { Cell.Own(it) } + plex[id].orEmpty().map<Plex.Entry, Cell<T>> { Cell.Px(it) }
 
     companion object {
@@ -75,7 +77,7 @@ internal fun <T> rememberCatIndex(info: PhoneCatalogueInfo<T>, all: List<T>, nam
     return index
 }
 
-private fun <T> buildCatIndex(
+internal fun <T> buildCatIndex(
     all: List<T>,
     plex: List<Plex.Entry>,
     isSeries: Boolean,
@@ -93,6 +95,11 @@ private fun <T> buildCatIndex(
     val providerGenres = HashMap<String, List<String>>()
     val own = HashMap<String, MutableList<T>>()
     val ownTitles = HashSet<String>()
+    // A provider often lists the same film twice (in two of its categories, or two copies): one tile
+    // per title in each category. Name + year (+ 4K, which is a different copy worth having) → the
+    // categories its first copy is already in.
+    val firstTags = HashMap<String, Set<String>>()
+    val dupes: MutableSet<T> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
     for (x in all) {
         val name = nameOf(x)
         val (t, y) = SmartCategories.parse(name)
@@ -105,7 +112,16 @@ private fun <T> buildCatIndex(
             seasonKey = SmartCategories.key(t, null, isSeries),
         )
         val tags = SmartCategories.tagsOf(item, nowYear, christmas, halloween) { c -> providerGenres.getOrPut(c) { SmartCategories.genresIn(c) } }
-        for (tag in tags) own.getOrPut(tag) { ArrayList() }.add(x)
+        val k = norm + "|" + (year ?: "") + (if (SmartCategories.FOUR_K in tags) "|4k" else "")
+        val had = firstTags[k]
+        if (had == null) {
+            firstTags[k] = tags
+            for (tag in tags) own.getOrPut(tag) { ArrayList() }.add(x)
+        } else {
+            dupes += x
+            val now = had as? HashSet<String> ?: HashSet(had).also { firstTags[k] = it }
+            for (tag in tags) if (now.add(tag)) own.getOrPut(tag) { ArrayList() }.add(x)
+        }
     }
     val plexBy = HashMap<String, MutableList<Plex.Entry>>()
     val plexAll = ArrayList<Plex.Entry>()
@@ -133,7 +149,7 @@ private fun <T> buildCatIndex(
     own.forEach { (k, v) -> counts[k] = v.size }
     plexBy.forEach { (k, v) -> counts[k] = (counts[k] ?: 0) + v.size }
     val cats = SmartCategories.build(counts, month, hidden)
-    return CatIndex(cats, own, plexBy, plexAll)
+    return CatIndex(cats, own, plexBy, plexAll, dupes)
 }
 
 /** Cells in the order picked with ⇅ (Highest rated favours well-known titles). */

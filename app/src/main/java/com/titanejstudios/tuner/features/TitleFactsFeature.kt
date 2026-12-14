@@ -126,7 +126,7 @@ class TitleFactsFeature(dir: File, private val scope: CoroutineScope) {
                 }
                 n
             }
-            if (added > 0 && job?.isActive != true) job = scope.launch { run(apiKey) }
+            if (added > 0 && job?.isActive != true) job = scope.launch(Dispatchers.Default) { run(apiKey) }
         }
     }
 
@@ -139,10 +139,10 @@ class TitleFactsFeature(dir: File, private val scope: CoroutineScope) {
             while (pauseWhile()) delay(5_000)
             // Safety brake: native memory (outside Flicker's own heap) is what ran 32-bit TVs out of
             // room. Over the limit, ask Android to tidy up and wait; if it stays high, stop for now
-            // (the rest is looked up next time Films & TV opens).
+            // (the rest is looked up next time Films & TV opens). Never runFinalization(): it waits
+            // for every clean-up to finish, which froze the TV when it ran on the main thread (FLICKER-K).
             if (nativeMb() > NATIVE_LIMIT_MB) {
                 System.gc()
-                System.runFinalization()
                 delay(5_000)
                 if (nativeMb() > NATIVE_LIMIT_MB) {
                     delay(20_000)

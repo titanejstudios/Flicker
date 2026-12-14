@@ -436,6 +436,7 @@ private fun TunerApp(vm: TunerViewModel) {
             if (vm.themePickerOpen) com.titanejstudios.tuner.ui.ThemePickerDialog(vm)
             vm.channelSchedule?.let { (c, list) -> com.titanejstudios.tuner.ui.ChannelScheduleDialog(vm, c, list) }
             if (vm.filmInfoOpen) FilmInfoDialog(vm)
+            vm.actorPage?.let { com.titanejstudios.tuner.ui.ActorDialog(vm, it) }
             vm.fixtureChoice?.let { FixtureChannelsDialog(vm, it) }
             vm.findingFixture?.let { WorkingCard("Finding $it on your channels…") { vm.findingFixture = null } }
             // (After film info, so "Where can I watch it?" opens on top of it.)
