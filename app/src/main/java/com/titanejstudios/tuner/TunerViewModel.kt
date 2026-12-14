@@ -610,6 +610,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     private fun ratingKey(name: String, isSeries: Boolean) = (if (isSeries) "s:" else "f:") + name.trim()
 
+    /** Ratings still waiting to be looked up ("Getting ratings… 120 to go" while ⇅ Highest rated sorts). */
+    var ratingsLeft by mutableStateOf(0); private set
+
     /** The rating to show for a film or series ("IMDb 7.3"), asking for it in the background the first time. */
     fun ratingLabelFor(name: String, isSeries: Boolean, providerRating: String?): String? {
         val key = ratingKey(name, isSeries)
@@ -634,6 +637,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             val k = ratingKey(n, isSeries)
             if (ratingAsked.add(k)) ratingQueue.addFirst(n to isSeries)
         }
+        ratingsLeft = ratingQueue.size
         if (ratingJob?.isActive == true) return
         val omdb = BuildConfig.OMDB_KEY.takeIf { it.isNotBlank() }
         ratingJob = viewModelScope.launch(Dispatchers.IO) {
@@ -651,9 +655,11 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 }
                 withContext(Dispatchers.Main) {
                     vodRatings[ratingKey(name, series)] = r
+                    ratingsLeft = ratingQueue.size
                     saveRatingsSoon()
                 }
             }
+            withContext(Dispatchers.Main) { ratingsLeft = 0 }
         }
     }
 

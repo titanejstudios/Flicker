@@ -204,6 +204,43 @@ internal fun factsProgressText(vm: com.titanejstudios.tuner.TunerViewModel): Str
     }
 
 /**
+ * ⇅ Highest rated used to sort before most ratings had arrived (they were only looked up for the
+ * posters on screen), so nearly everything counted as 0 and stayed in the usual order. Now every
+ * title being sorted is asked for (up to [RATING_SORT_MAX] at a time – OMDb allows 1,000 a day).
+ */
+internal const val RATING_SORT_MAX = 500
+
+internal fun requestRatingsForSort(vm: com.titanejstudios.tuner.TunerViewModel, names: List<String>, isSeries: Boolean) {
+    if (names.isNotEmpty()) vm.requestRatings(names.distinct().take(RATING_SORT_MAX), isSeries)
+}
+
+/**
+ * While sorting by rating: a value that moves on every few seconds as ratings (and vote counts)
+ * come in, to put in [rememberInBackground]'s keys. In steps, so the posters don't jump with every
+ * single rating. Stays still for the other sorts.
+ */
+@Composable
+internal fun rememberRatingsTick(vm: com.titanejstudios.tuner.TunerViewModel, on: Boolean): Any {
+    var tick by remember { mutableStateOf<Any>(0) }
+    LaunchedEffect(on) {
+        if (!on) return@LaunchedEffect
+        while (true) {
+            val now = vm.vodRatings.size to vm.titleFacts.version
+            if (now != tick) tick = now
+            kotlinx.coroutines.delay(2_500)
+        }
+    }
+    return tick
+}
+
+/** "Getting ratings… 120 to go" while sorting by rating. */
+internal fun ratingsProgressText(vm: com.titanejstudios.tuner.TunerViewModel, sort: String): String? =
+    vm.ratingsLeft.takeIf { sort == "rating" && it > 0 }?.let { String.format(java.util.Locale.UK, "Getting ratings… %,d to go", it) }
+
+/** The titles of yours (not Plex's) among [cells]. */
+internal fun <T> ownOf(cells: List<Cell<T>>): List<T> = cells.mapNotNull { (it as? Cell.Own<T>)?.v }
+
+/**
  * [calc] worked out on a background thread whenever [keys] change, keeping the last answer
  * meanwhile ([initial] at first). For sorting and grouping thousands of titles, which froze the
  * screen when done on its own thread (Sentry FLICKER-E).

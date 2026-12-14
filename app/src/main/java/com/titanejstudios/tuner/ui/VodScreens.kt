@@ -229,8 +229,24 @@ private fun <T> CatalogueScreen(
             }
         }
     }
+    // ⇅ Highest rated: look up every title in this category first, and sort again as they arrive.
+    LaunchedEffect(sort, category, index, allItems, myList) {
+        if (sort != "rating" || phone == null) return@LaunchedEffect
+        val names = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            runCatching {
+                when (category) {
+                    CONTINUE -> emptyList()
+                    MY_LIST -> myList
+                    ALL_ITEMS -> allItems
+                    else -> index?.let { ownOf(it.cells(category, allItems)) } ?: allItems
+                }.map(nameOf)
+            }.getOrDefault(emptyList())
+        }
+        requestRatingsForSort(phone.vm, names, phone.isSeries)
+    }
+    val ratingsTick = if (vm != null) rememberRatingsTick(vm, sort == "rating") else 0
     // Worked out in the background: sorting thousands of titles on the screen's own thread froze it.
-    val shown: List<Cell<T>> = rememberInBackground(allItems, index, category, myList, sort, initial = emptyList<Cell<T>>()) {
+    val shown: List<Cell<T>> = rememberInBackground(allItems, index, category, myList, sort, ratingsTick, initial = emptyList<Cell<T>>()) {
         val az = { allItems.sortedBy { nameOf(it).lowercase() } }
         val base: List<Cell<T>> = when (category) {
             CONTINUE -> emptyList()
@@ -264,7 +280,7 @@ private fun <T> CatalogueScreen(
             Text(index?.label(category)?.takeIf { category !in listOf(CONTINUE, MY_LIST, ALL_ITEMS) } ?: category, fontSize = 18.sp, color = TunerColors.TextSecondary, maxLines = 1)
             Spacer(Modifier.width(16.dp))
             Text(
-                if (updating) "Updating the list…" else vm?.let { factsProgressText(it) } ?: "",
+                if (updating) "Updating the list…" else vm?.let { ratingsProgressText(it, sort) ?: factsProgressText(it) } ?: "",
                 fontSize = 14.sp,
                 color = TunerColors.TextSecondary,
                 maxLines = 1,
@@ -803,8 +819,17 @@ private fun <T> PhoneCatalogue(
     val index = rememberCatIndex(info, all, nameOf, categoryOf)
     val plexFound = rememberPlexMatches(vm, query, info.isSeries)
     val inGrid = query.isNotBlank() || category != BROWSE
+    // ⇅ Highest rated: look up every title in this category first, and sort again as they arrive.
+    LaunchedEffect(sort, category, index, all) {
+        if (sort != "rating" || category == BROWSE) return@LaunchedEffect
+        val names = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            runCatching { (if (category == ALL_ITEMS) all else index?.let { ownOf(it.cells(category, all)) } ?: all).map(nameOf) }.getOrDefault(emptyList())
+        }
+        requestRatingsForSort(vm, names, info.isSeries)
+    }
+    val ratingsTick = rememberRatingsTick(vm, sort == "rating" && category != BROWSE)
     // Sorted in the background (on the screen's own thread it froze a TV).
-    val gridCalc: List<Cell<T>>? = rememberInBackground(all, category, sort, query, index, initial = null as List<Cell<T>>?) {
+    val gridCalc: List<Cell<T>>? = rememberInBackground(all, category, sort, query, index, ratingsTick, initial = null as List<Cell<T>>?) {
         when {
             query.isNotBlank() -> searchRank(all.filter { nameOf(it).contains(query.trim(), ignoreCase = true) }, query, nameOf).map<T, Cell<T>> { Cell.Own(it) }
             category == BROWSE -> null
@@ -1046,7 +1071,15 @@ fun CollectionsScreen(vm: TunerViewModel) {
     var menuFor by remember { mutableStateOf<com.titanejstudios.tuner.data.WatchItem?>(null) }
     val raw = current?.let { vm.collections[it] }.orEmpty()
     // ⇅ the same sort as the film and series pages ("Usual order" = the order you added them).
-    val list = remember(raw, vm.vodSort) {
+    // ⇅ Highest rated: look every title up first, and sort again as the ratings arrive.
+    LaunchedEffect(raw, vm.vodSort) {
+        if (vm.vodSort != "rating") return@LaunchedEffect
+        val (series, films) = raw.partition { it.isSeries }
+        requestRatingsForSort(vm, films.map { it.name }, isSeries = false)
+        requestRatingsForSort(vm, series.map { it.name }, isSeries = true)
+    }
+    val ratingsTick = rememberRatingsTick(vm, vm.vodSort == "rating")
+    val list = remember(raw, vm.vodSort, ratingsTick) {
         when (vm.vodSort) {
             "new" -> raw.sortedByDescending { it.added }
             "year" -> raw.sortedByDescending { com.titanejstudios.tuner.integrations.Tmdb.cleanTitle(it.name).second ?: 0 }
