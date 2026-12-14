@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.data.Episode
+import com.titanejstudios.tuner.data.SeriesItem
 import com.titanejstudios.tuner.data.ResumeEntry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -599,6 +600,7 @@ fun SeriesDetailScreen(vm: TunerViewModel) {
     val shown = remember(eps, season) { eps.orEmpty().filter { it.season == season }.distinctBy { it.id } }
     var resumeAsk by remember { mutableStateOf<Episode?>(null) }
     var episodeMenu by remember { mutableStateOf<Episode?>(null) }
+    var seriesMenu by remember { mutableStateOf(false) }
     val firstFocus = remember { FocusRequester() }
     val episodeFocus = remember { FocusRequester() }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -614,19 +616,17 @@ fun SeriesDetailScreen(vm: TunerViewModel) {
     }
 
 val paneA: @Composable (Modifier) -> Unit = { pane ->
-        Column(pane) {
-            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(TunerColors.Panel)) {
+        Column(pane.fillMaxHeight()) {
+            // The poster gives way so the name and buttons always fit on screen.
+            Box(Modifier.weight(1f, fill = false).aspectRatio(2f / 3f, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(10.dp)).background(TunerColors.Panel)) {
                 if (s.cover != null) AsyncImage(model = s.cover, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
             Spacer(Modifier.height(12.dp))
             Text(s.name, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             s.rating?.let { Text("★ $it", color = TunerColors.Gold, fontSize = 15.sp) }
-            s.plot?.let { Text(it, color = TunerColors.TextSecondary, fontSize = 14.sp, maxLines = 8, overflow = TextOverflow.Ellipsis) }
+            s.plot?.let { Text(it, color = TunerColors.TextSecondary, fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis) }
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton(if (vm.inWatchlist(s.id)) "✓ In My list" else "＋ My list", { vm.toggleWatchlist(s) }, compact = true)
-                PillButton("ℹ Info", { vm.openFilmInfo(s.name, isSeries = true) }, compact = true)
-            }
+            SeriesButtons(vm, s, eps, season) { seriesMenu = true }
         }
     }
     val paneB: @Composable (Modifier) -> Unit = { pane ->
@@ -691,9 +691,11 @@ val paneA: @Composable (Modifier) -> Unit = { pane ->
                             }
                             Spacer(Modifier.width(16.dp))
                             Column(Modifier.weight(1f)) {
+                                val finished = e.id in done || (r != null && r.durationMs > 0 && r.positionMs >= r.durationMs * 0.9)
                                 Text(
-                                    "${e.number}. ${e.title}" + (if (vm.downloads.any { it.contentId == e.id }) "  ⬇" else ""),
-                                    color = Color.White,
+                                    (if (finished) "✓ " else "") + "${e.number}. ${tidyEpisodeTitle(e.title, s.name, e.number)}" +
+                                        (if (vm.downloads.any { it.contentId == e.id }) "  ⬇" else ""),
+                                    color = if (finished && !focused) Color(0xFFB8C4E6) else Color.White,
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -723,10 +725,7 @@ val paneA: @Composable (Modifier) -> Unit = { pane ->
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(s.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                        PillButton(if (vm.inWatchlist(s.id)) "✓ My list" else "＋ My list", { vm.toggleWatchlist(s) }, compact = true)
-                        PillButton("ℹ Info", { vm.openFilmInfo(s.name, isSeries = true) }, compact = true)
-                    }
+                    Box(Modifier.padding(top = 6.dp)) { SeriesButtons(vm, s, eps, season) { seriesMenu = true } }
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -746,26 +745,68 @@ val paneA: @Composable (Modifier) -> Unit = { pane ->
 
     episodeMenu?.let { e ->
         MenuDialog(
-            title = "S${e.season} E${e.number}  ${e.title}",
+            title = "S${e.season} E${e.number}  ${tidyEpisodeTitle(e.title, s.name, e.number)}",
             items = buildList {
                 add(MenuItem("▶ Play") { vm.playEpisode(e, eps.orEmpty(), fromStart = vm.resume[e.id] == null) })
                 add(MenuItem("Start from the beginning") { vm.playEpisode(e, eps.orEmpty(), fromStart = true) })
+                add(MenuItem("✓ Mark watched") { vm.markEpisodesWatched(listOf(e), "S${e.season} E${e.number}") })
                 if (vm.isPhone && vm.link.linked) add(MenuItem("📺 Watch on TV") { vm.watchOnTv(vm.episodeJson(e)) })
                 if (vm.isPhone) addAll(downloadItems(vm, e.id) { vm.downloadEpisode(e) })
             },
             onDismiss = { episodeMenu = null },
         )
     }
+    if (seriesMenu) {
+        val all = eps.orEmpty().distinctBy { it.id }
+        MenuDialog(
+            title = "Mark as watched",
+            items = buildList {
+                val inSeason = all.filter { it.season == season }
+                if (inSeason.isNotEmpty()) add(MenuItem("✓ Season $season watched", "${inSeason.size} episodes") { vm.markEpisodesWatched(inSeason, "${s.name} season $season") })
+                add(MenuItem("✓ Whole series watched", "${all.size} episodes") { vm.markEpisodesWatched(all, s.name) })
+            },
+            onDismiss = { seriesMenu = false },
+        )
+    }
     resumeAsk?.let { e ->
         val r = vm.resume[e.id]
         MenuDialog(
-            title = "S${e.season} E${e.number}  ${e.title}",
+            title = "S${e.season} E${e.number}  ${tidyEpisodeTitle(e.title, s.name, e.number)}",
             items = listOf(
                 MenuItem("Resume", r?.let { clock(it.positionMs) }) { vm.playEpisode(e, eps.orEmpty(), fromStart = false) },
                 MenuItem("Start from the beginning") { vm.playEpisode(e, eps.orEmpty(), fromStart = true) },
             ),
             onDismiss = { resumeAsk = null },
         )
+    }
+}
+
+private val episodeCode = Regex("^(?:[Ss]\\d{1,2}\\s*[Ee]\\d{1,3}|\\d{1,2}x\\d{1,3}|[Ee]\\d{1,3})")
+
+/**
+ * "History 101 - S01E03 - The Rise of China" → "The Rise of China": the series' name and the
+ * episode code off the front (the number's already shown). Falls back to "Episode 3".
+ */
+internal fun tidyEpisodeTitle(title: String, seriesName: String, number: Int): String {
+    var t = title.trim()
+    val name = com.titanejstudios.tuner.data.SmartCategories.parse(seriesName).first.trim()
+    if (name.isNotEmpty() && t.startsWith(name, ignoreCase = true)) t = t.substring(name.length)
+    t = t.trimStart(' ', '-', '–', ':', '|', '.')
+    episodeCode.find(t)?.let { t = t.substring(it.range.last + 1) }
+    t = t.trimStart(' ', '-', '–', ':', '|', '.').trim()
+    return t.ifEmpty { "Episode $number" }
+}
+
+/** The series page's buttons: My list, ⭐ Follow, ✓ Watched…, and ℹ About it (the info card). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun SeriesButtons(vm: TunerViewModel, s: SeriesItem, eps: List<Episode>?, season: Int, onWatched: () -> Unit) {
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PillButton(if (vm.inWatchlist(s.id)) "✓ My list" else "＋ My list", { vm.toggleWatchlist(s) }, compact = true)
+        val following = vm.isFollowing(s)
+        PillButton(if (following) "⭐ Following" else "⭐ Follow", { vm.toggleFollowSeries(s) }, compact = true, selected = following)
+        if (!eps.isNullOrEmpty()) PillButton("✓ Watched…", onWatched, compact = true)
+        PillButton("ℹ About it", { vm.openFilmInfo(s.name, isSeries = true) }, compact = true)
     }
 }
 

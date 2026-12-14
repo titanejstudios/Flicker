@@ -4159,6 +4159,17 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
     }
 
+    /** These episodes marked watched (an episode, or a season, from the series page). */
+    fun markEpisodesWatched(eps: List<com.titanejstudios.tuner.data.Episode>, what: String) {
+        if (eps.isEmpty()) return
+        val now = System.currentTimeMillis().toString()
+        val all = store.resumeDone + eps.associate { it.id to now }
+        store.resumeDone = all.entries.sortedByDescending { it.value.toLongOrNull() ?: 0L }.take(maxOf(200, eps.size + 50)).associate { it.key to it.value }
+        resume = resume - eps.map { it.id }.toSet()
+        store.resume = resume
+        showNotice("Marked watched: $what")
+    }
+
     /** Every episode of [s] marked watched (here and on your other devices). */
     fun markSeriesWatched(s: SeriesItem) {
         val src = sources.firstOrNull { it.id == s.sourceId } as? Source.Xtream ?: return
