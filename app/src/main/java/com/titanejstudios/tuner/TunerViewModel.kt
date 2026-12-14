@@ -1212,6 +1212,22 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     internal var streamRowsLoading = emptySet<String>()
     /** Plex films [0] and shows [1] by title, for marking picks ▶ YOURS (with when they were read). */
     internal val plexIndexLock = kotlinx.coroutines.sync.Mutex()
+    /** TMDB's facts for your films and series, for Flicker's own Films & TV categories. */
+    val titleFacts = com.titanejstudios.tuner.features.TitleFactsFeature(app.filesDir, viewModelScope)
+
+    /** Films & TV categories you've hidden (hold OK on one). */
+    var vodHiddenCats by mutableStateOf(store.vodHiddenCats); private set
+
+    fun hideVodCategory(id: String) {
+        vodHiddenCats = vodHiddenCats + id
+        store.vodHiddenCats = vodHiddenCats
+    }
+
+    fun showHiddenVodCategories() {
+        vodHiddenCats = emptySet()
+        store.vodHiddenCats = emptySet()
+    }
+
     internal val plexIndexCache = arrayOfNulls<Pair<Long, Map<String, List<com.titanejstudios.tuner.integrations.Plex.Entry>>>>(2)
     /** Open the Sports page straight on All fixtures (from a Premier League channel with no guide). */
     var sportsStartOnFixtures = false

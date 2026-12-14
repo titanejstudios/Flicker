@@ -219,6 +219,10 @@ private suspend fun TunerViewModel.plexIndex(shows: Boolean, load: Boolean = tru
     }
 }
 
+/** Every Plex film (or show) you have, for Films & TV's categories (read at most hourly; empty without Plex). */
+internal suspend fun TunerViewModel.plexCatalogue(shows: Boolean): List<com.titanejstudios.tuner.integrations.Plex.Entry> =
+    plexIndex(shows).values.flatten()
+
 /** A title's trailer on YouTube (from TMDB; looked-up titles are remembered), or null. */
 internal suspend fun TunerViewModel.trailerKeyFor(title: String, isSeries: Boolean): String? {
     val key = tmdbKey ?: return null

@@ -419,4 +419,60 @@ object Tmdb {
         }
         return out
     }
+
+    // ---------------- Facts for Flicker's own categories ----------------
+
+    /**
+     * Genres, language, votes and year for a (messy) IPTV name, from one search (two if the year in
+     * the name is wrong) – no details call. Null when TMDB has nothing; throws when TMDB can't be reached.
+     */
+    fun facts(apiKey: String, name: String, isSeries: Boolean): com.titanejstudios.tuner.data.TitleFacts? {
+        val (title, year) = cleanTitle(name)
+        if (title.isEmpty()) return null
+        val kind = if (isSeries) "tv" else "movie"
+        val q = URLEncoder.encode(title, "UTF-8")
+        val yearParam = year?.let { if (isSeries) "&first_air_date_year=$it" else "&year=$it" } ?: ""
+        var results = get(apiKey, "$API/search/$kind?query=$q$yearParam&language=en-GB").optJSONArray("results")
+        if ((results == null || results.length() == 0) && year != null) {
+            results = get(apiKey, "$API/search/$kind?query=$q&language=en-GB").optJSONArray("results")
+        }
+        val r = results?.let { bestMatch(it, title, isSeries) } ?: return null
+        return factsOf(r, isSeries)
+    }
+
+    internal fun factsOf(r: JSONObject, isSeries: Boolean): com.titanejstudios.tuner.data.TitleFacts {
+        val ids = r.optJSONArray("genre_ids")?.let { a -> (0 until a.length()).map { a.optInt(it) } } ?: emptyList()
+        val date = r.optString(if (isSeries) "first_air_date" else "release_date")
+        return com.titanejstudios.tuner.data.TitleFacts(
+            genres = com.titanejstudios.tuner.data.SmartCategories.tmdbGenres(ids),
+            lang = r.optString("original_language").takeIf { it.isNotBlank() && it != "null" },
+            votes = r.optInt("vote_count", 0),
+            score = r.optDouble("vote_average", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+            year = date.take(4).toIntOrNull(),
+        )
+    }
+
+    /** TMDB's keyword id for a word ("christmas"), or null. */
+    fun keywordId(apiKey: String, word: String): Long? {
+        val arr = get(apiKey, "$API/search/keyword?query=" + URLEncoder.encode(word, "UTF-8")).optJSONArray("results") ?: return null
+        val all = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+        return (all.firstOrNull { it.optString("name").equals(word, ignoreCase = true) } ?: all.firstOrNull())?.optLong("id")?.takeIf { it > 0 }
+    }
+
+    /** The most popular films (or shows) with a keyword: (title, year) – [pages] of 20. */
+    fun withKeyword(apiKey: String, keywordId: Long, isSeries: Boolean, pages: Int = 15): List<Pair<String, Int?>> {
+        val kind = if (isSeries) "tv" else "movie"
+        val out = ArrayList<Pair<String, Int?>>()
+        for (page in 1..pages) {
+            val o = get(apiKey, "$API/discover/$kind?with_keywords=$keywordId&sort_by=popularity.desc&page=$page&language=en-GB")
+            val arr = o.optJSONArray("results") ?: break
+            for (i in 0 until arr.length()) {
+                val r = arr.getJSONObject(i)
+                val t = r.optString(if (isSeries) "name" else "title").takeIf { it.isNotBlank() } ?: continue
+                out += t to r.optString(if (isSeries) "first_air_date" else "release_date").take(4).toIntOrNull()
+            }
+            if (page >= o.optInt("total_pages", 1)) break
+        }
+        return out
+    }
 }
