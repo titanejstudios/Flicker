@@ -116,7 +116,7 @@ internal fun TunerViewModel.closeWhereTo() {
 }
 
 internal fun TunerViewModel.whereKey(name: String): String =
-    FilmName.parse(name).first.lowercase().replace(Regex("^(the|a|an) "), "").filter { it.isLetterOrDigit() }
+    com.titanejstudios.tuner.data.PlainText.withoutArticle(FilmName.parse(name).first.lowercase()).filter { it.isLetterOrDigit() }
 
 /** Everywhere a film or series can be watched: Plex, your provider, recordings, catch-up and the TV guide. */
 internal fun TunerViewModel.whereToWatch(query: String) {

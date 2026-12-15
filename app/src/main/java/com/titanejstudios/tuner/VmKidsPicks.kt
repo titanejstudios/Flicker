@@ -40,7 +40,7 @@ fun TunerViewModel.loadKidsPicks() {
             val library = plexFeature.kidsLibrary().filter { it.type == "movie" || it.isShow }
             if (library.isEmpty()) return@runCatching null
             withContext(Dispatchers.Default) {
-                fun plain(s: String) = norm(FilmName.parse(s).first.replace(Regex("^(the|a|an) ", RegexOption.IGNORE_CASE), ""))
+                fun plain(s: String) = norm(com.titanejstudios.tuner.data.PlainText.withoutArticle(FilmName.parse(s).first))
                 val byTitle = library.groupBy { plain(it.title) }
                 val seen = seeds.map { plain(it) }.toSet()
                 // The seeds that are films or shows in the kids' libraries (episode titles won't match: their show's will).

@@ -45,10 +45,12 @@ object CatchupApps {
         ),
     )
 
+    private val prefix = Regex("^\\s*([a-z]{2,3}\\s*[|:\\-–]\\s*)+")
+
     /** "UK: BBC One HD" → BBC iPlayer. Null for other channels. */
     fun forChannel(channelName: String): Provider? {
         val n = channelName.lowercase(Locale.ROOT)
-            .replace(Regex("^\\s*([a-z]{2,3}\\s*[|:\\-–]\\s*)+"), "")
+            .replace(prefix, "")
             .trim()
         return all.firstOrNull { it.channels.containsMatchIn(n) }
     }

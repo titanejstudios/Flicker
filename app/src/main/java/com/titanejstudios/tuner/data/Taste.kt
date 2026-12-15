@@ -155,13 +155,18 @@ class Taste(
         }
 
         /** "Live: Match of the Day (S2 E3) – New" → "match of the day". */
-        fun key(title: String): String = title.lowercase(Locale.ROOT)
-            .replace(Regex("^(live|new|premiere)\\s*[:\\-–]\\s*"), "")
-            .replace(Regex("\\(.*?\\)|\\[.*?]"), "")
-            .replace(Regex("\\b(s\\d+\\s*e\\d+|series \\d+|episode \\d+)\\b.*$"), "")
-            .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+        fun key(title: String): String {
+            // Runs for every programme in the guide: each pattern only for titles that could need it.
+            var t = title.lowercase(Locale.ROOT)
+            if (t.startsWith("live") || t.startsWith("new") || t.startsWith("premiere")) t = t.replace(leadIn, "")
+            if ('(' in t || '[' in t) t = t.replace(brackets, "")
+            if (t.any { it.isDigit() }) t = t.replace(episode, "")
+            return PlainText.words(t)
+        }
+
+        private val leadIn = Regex("^(live|new|premiere)\\s*[:\\-–]\\s*")
+        private val brackets = Regex("\\(.*?\\)|\\[.*?]")
+        private val episode = Regex("\\b(s\\d+\\s*e\\d+|series \\d+|episode \\d+)\\b.*$")
 
         /** "weekday-evening", "weekend-afternoon"… */
         fun slotOf(t: Long): String {

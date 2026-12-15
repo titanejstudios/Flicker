@@ -1,13 +1,11 @@
 package com.titanejstudios.tuner.data
 
-import java.util.Locale
-
 /**
  * Forgiving search: every word you type has to be in the name, but small typos are fine
  * ("strictley" finds Strictly, "eastenders" finds EastEnders, "lord rings" finds The Lord of the Rings).
  */
 object Fuzzy {
-    private fun clean(s: String): String = s.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+    private fun clean(s: String): String = PlainText.asciiWords(s)
 
     /** True when each word of [query] is in [text], allowing one or two letters wrong in longer words. */
     fun matches(query: String, text: String): Boolean = score(query, text) > 0

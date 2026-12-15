@@ -123,7 +123,7 @@ fun TunerViewModel.haTickOff(title: String) {
     val url = store.haUrl ?: return
     val token = store.haToken ?: return
     val list = store.haList ?: return
-    fun n(s: String) = com.titanejstudios.tuner.data.FilmName.parse(s).first.lowercase().replace(Regex("[^a-z0-9]"), "")
+    fun n(s: String) = com.titanejstudios.tuner.data.PlainText.letters(com.titanejstudios.tuner.data.FilmName.parse(s).first)
     val want = n(title)
     val hit = haPicks.firstOrNull { (item, p) -> n(item.summary) == want || n(p.part.title) == want } ?: return
     viewModelScope.launch {
