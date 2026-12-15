@@ -94,10 +94,10 @@ private fun likeCard(vm: TunerViewModel, p: com.titanejstudios.tuner.LikePick, t
     val title = p.part.title + (p.part.year?.let { " ($it)" } ?: "")
     return HomeCard(
         key = "t10" + tag + p.part.title, tag = tag, tagBg = TunerColors.Accent, tagFg = Color.White,
-        title = p.part.title, line1 = if (p.yours) "▶ Yours" else "Netflix", line2 = p.part.year,
+        title = p.part.title, line1 = if (p.yours) "In library" else "Netflix", line2 = p.part.year,
         image = p.part.poster, poster = true, channel = null, progress = null, progressColor = TunerColors.Accent,
         onClick = { vm.openLikePickInfo(p) }, onLongClick = { vm.chooseLikePickFromBrowse(p) },
-        hero = HeroInfo(title, if (p.yours) "Yours – OK to watch" else "On Netflix – OK for info", p.part.overview, null, p.part.backdrop ?: p.part.poster, wide = p.part.backdrop != null, label = "TOP 10 IN THE UK"),
+        hero = HeroInfo(title, if (p.yours) "In your library – OK to watch" else "On Netflix – OK for info", p.part.overview, null, p.part.backdrop ?: p.part.poster, wide = p.part.backdrop != null, label = "TOP 10 IN THE UK"),
     )
 }
 
@@ -681,7 +681,7 @@ fun HomeScreen(vm: TunerViewModel) {
     ) {
         // Your Home Assistant watchlist, at the front of My list.
         val haCards = vm.haPicks.map { (item, p) ->
-            likeCard(vm, p, if (p.yours) "▶ YOURS" else if (p.onTv != null) "ON TV" else "WATCHLIST").let { c ->
+            likeCard(vm, p, if (p.yours) "IN LIBRARY" else if (p.onTv != null) "ON TV" else "WATCHLIST").let { c ->
                 HomeCard(
                     key = "ha" + item.uid, tag = c.tag, tagBg = c.tagBg, tagFg = c.tagFg, title = c.title,
                     line1 = p.onTv?.let { (ch, pr) -> ch.name + " · " + hhmm(pr.start) } ?: c.line1, line2 = "Hold OK: ✓ Done",

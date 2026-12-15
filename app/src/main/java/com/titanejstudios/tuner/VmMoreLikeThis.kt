@@ -159,7 +159,7 @@ private suspend fun TunerViewModel.netflixTop10Parts(key: String, isSeries: Bool
 
 /**
  * Loads the Top 10 and "Popular on…" rows for films or series. They show as soon as TMDB's lists are in
- * (matched against your provider's films and series, all in one go); then your Plex copies (▶ YOURS) and
+ * (matched against your provider's films and series, all in one go); then your Plex copies (In library) and
  * Netflix's official UK chart are filled in when they're ready. Then the other kind is fetched quietly.
  */
 fun TunerViewModel.loadStreamingRows(isSeries: Boolean) {

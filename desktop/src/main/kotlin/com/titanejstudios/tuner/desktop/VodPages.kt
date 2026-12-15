@@ -203,7 +203,7 @@ private fun FilmDetail(app: AppState, m: VodItem, onClose: () -> Unit) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(parts.size) { i ->
                             val (p, mine) = parts[i]
-                            PosterTile("${i + 1}. ${p.title}", p.poster, if (mine != null) "▶ yours" else p.year, width = 100.dp) {
+                            PosterTile("${i + 1}. ${p.title}", p.poster, if (mine != null) "In library" else p.year, width = 100.dp) {
                                 if (mine != null) {
                                     onClose()
                                     app.playFilm(mine)

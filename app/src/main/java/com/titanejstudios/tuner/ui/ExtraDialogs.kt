@@ -410,7 +410,7 @@ fun LikeTile(
                 AsyncImage(model = p.part.poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 if (!p.available && !checking) Box(Modifier.fillMaxSize().background(Color(0x88000000)))
                 val tag = when {
-                    p.yours -> "▶ YOURS"
+                    p.yours -> "IN LIBRARY"
                     p.onTv != null -> "📺 " + hhmm(p.onTv.second.start).let { t -> dayLabel(p.onTv.second.start).take(3).uppercase() + " " + t }
                     else -> null
                 }
