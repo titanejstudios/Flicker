@@ -11,61 +11,105 @@ import java.net.URL
 object StreamProbe {
     class Result(val w: Int, val h: Int, val mbps: Double)
 
-    /** Opens [url], reads up to ~8 s / 6 MB, and works the picture size out. Null if it couldn't. Blocking. */
-    fun probe(url: String, userAgent: String, seconds: Int = 8): Result? {
+    /** Why a channel couldn't be checked: [offAir] = nothing was being sent (events-only channels, mostly). */
+    class Failed(val offAir: Boolean, why: String) : java.io.IOException(why)
+
+    /**
+     * Opens [url], reads until the picture size turns up (big 4K streams can take a few seconds to
+     * send it) and a few seconds of data rate, and gives both. Throws [Failed] if it couldn't. Blocking.
+     */
+    fun probe(url: String, userAgent: String): Result {
         val c = open(url, userAgent)
         try {
             val type = c.contentType.orEmpty().lowercase()
             if (type.contains("mpegurl") || url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)) {
                 val text = c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-                return probeHls(url, text, userAgent)
+                return probeHls(c.url.toString(), text, userAgent)
             }
-            return readTs(c, seconds)
+            return c.inputStream.use { readTs(it) }
+        } catch (e: java.net.SocketTimeoutException) {
+            throw Failed(true, "nothing was sent")
         } finally {
             c.disconnect()
         }
     }
 
-    private fun open(url: String, userAgent: String): HttpURLConnection =
-        (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8_000
-            readTimeout = 8_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", userAgent)
+    /** Connects, following moves between http and https too (Java's own stops at those), and checks the answer. */
+    private fun open(url: String, userAgent: String): HttpURLConnection {
+        var at = url
+        repeat(6) {
+            val c = (URL(at).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", userAgent)
+            }
+            try {
+                c.connect()
+            } catch (e: java.io.IOException) {
+                c.disconnect()
+                throw Failed(false, "couldn't connect")
+            }
+            val code = try {
+                c.responseCode
+            } catch (e: java.io.IOException) {
+                c.disconnect()
+                throw Failed(e is java.net.SocketTimeoutException, "no answer")
+            }
+            if (code in 200..299) return c
+            val next = if (code in 300..399) c.getHeaderField("Location") else null
+            c.disconnect()
+            if (next == null) throw refused(code)
+            at = resolve(at, next)
         }
+        throw Failed(false, "moved too many times")
+    }
 
-    /** Reads the stream for [seconds]: the data rate is measured after the first second (servers send a burst first). */
-    private fun readTs(c: HttpURLConnection, seconds: Int): Result? {
-        val buf = java.io.ByteArrayOutputStream(1 shl 20)
+    /** "Not found" is how providers answer for a channel that's off; anything else is them saying no. */
+    fun refused(code: Int): Failed = Failed(code == 404 || code == 410, "HTTP $code")
+
+    /**
+     * Reads the stream, looking for the picture size for up to [seconds]; the data rate is measured
+     * after the first second (servers send a burst first). Nothing is kept, however much is sent.
+     */
+    fun readTs(input: java.io.InputStream, seconds: Int = 15, rateSeconds: Int = 4): Result {
+        val finder = SizeFinder()
         val chunk = ByteArray(64 * 1024)
         val start = System.nanoTime()
         val deadline = start + seconds * 1_000_000_000L
+        var total = 0L
         var rateFromNs = 0L
         var rateFromBytes = 0L
-        var size: Pair<Int, Int>? = null
-        c.inputStream.use { input ->
-            while (System.nanoTime() < deadline && buf.size() < 6 * 1024 * 1024) {
+        try {
+            while (System.nanoTime() < deadline && total < MAX_BYTES) {
                 val n = input.read(chunk)
                 if (n < 0) break
-                buf.write(chunk, 0, n)
+                total += n
                 val now = System.nanoTime()
                 if (rateFromNs == 0L && now - start > 1_000_000_000L) {
                     rateFromNs = now
-                    rateFromBytes = buf.size().toLong()
+                    rateFromBytes = total
                 }
+                if (finder.size == null) finder.feed(chunk, n)
                 // Found the size and have a few seconds of rate: enough.
-                if (size == null && buf.size() > 512 * 1024) size = tsPictureSize(buf.toByteArray())
-                if (size != null && rateFromNs > 0 && now - rateFromNs > 4_000_000_000L) break
+                if (finder.size != null && rateFromNs > 0 && now - rateFromNs > rateSeconds * 1_000_000_000L) break
             }
+        } catch (e: java.io.IOException) {
+            // Cut off part-way: what was read may still be enough.
+            if (finder.finish() == null) throw Failed(total < LITTLE, "stopped sending")
         }
         val end = System.nanoTime()
-        val s = size ?: tsPictureSize(buf.toByteArray()) ?: return null
-        val mbps = if (rateFromNs > 0 && end - rateFromNs > 1_500_000_000L) (buf.size() - rateFromBytes) * 8.0 / ((end - rateFromNs) / 1e9) / 1e6 else 0.0
+        val s = finder.finish() ?: throw Failed(total < LITTLE, if (total < LITTLE) "nothing was sent" else "no picture size found")
+        val mbps = if (rateFromNs > 0 && end - rateFromNs > 1_500_000_000L) (total - rateFromBytes) * 8.0 / ((end - rateFromNs) / 1e9) / 1e6 else 0.0
         return Result(s.first, s.second, mbps)
     }
 
+    private const val MAX_BYTES = 64L * 1024 * 1024
+    /** Less than this and the channel wasn't really sending anything. */
+    private const val LITTLE = 100L * 1024
+
     /** An HLS playlist: the biggest variant's size and bandwidth if it says, else the first segment read as TS. */
-    private fun probeHls(url: String, text: String, userAgent: String): Result? {
+    private fun probeHls(url: String, text: String, userAgent: String): Result {
         val lines = text.lines().map { it.trim() }
         var best: Triple<Int, Int, Long>? = null
         var bestUri: String? = null
@@ -83,19 +127,38 @@ object StreamProbe {
         }
         best?.let { (w, h, bw) -> if (h > 0) return Result(w, h, bw / 1e6) }
         // A media playlist (or a master without sizes): read a segment.
-        val target = bestUri?.let { resolve(url, it) } ?: url
-        val media = if (bestUri != null) open(target, userAgent).let { c ->
+        var target = url
+        val media = bestUri?.let { uri ->
+            val c = open(resolve(url, uri), userAgent)
+            target = c.url.toString()
             try { c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) } } finally { c.disconnect() }
-        } else text
+        } ?: text
         val mLines = media.lines().map { it.trim() }
         val idx = mLines.indexOfFirst { it.startsWith("#EXTINF:") }
-        if (idx < 0) return null
+        if (idx < 0) throw Failed(true, "empty playlist")
         val dur = mLines[idx].substringAfter(':').substringBefore(',').toDoubleOrNull() ?: 0.0
-        val seg = mLines.drop(idx + 1).firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return null
+        val seg = mLines.drop(idx + 1).firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: throw Failed(true, "empty playlist")
         val c = open(resolve(target, seg), userAgent)
-        val bytes = try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
-        val s = tsPictureSize(bytes) ?: return null
-        return Result(s.first, s.second, if (dur > 0) bytes.size * 8.0 / dur / 1e6 else 0.0)
+        try {
+            // The whole piece's size comes from the server if it says, so it needn't all be read (or kept).
+            val declared = c.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
+            val finder = SizeFinder()
+            val chunk = ByteArray(64 * 1024)
+            var total = 0L
+            c.inputStream.use { input ->
+                while (total < MAX_BYTES && (finder.size == null || declared <= 0)) {
+                    val n = input.read(chunk)
+                    if (n < 0) break
+                    total += n
+                    if (finder.size == null) finder.feed(chunk, n)
+                }
+            }
+            val s = finder.finish() ?: throw Failed(total < LITTLE, "no picture size found")
+            val bytes = if (declared > 0) declared else total
+            return Result(s.first, s.second, if (dur > 0) bytes * 8.0 / dur / 1e6 else 0.0)
+        } finally {
+            c.disconnect()
+        }
     }
 
     private fun attr(attrs: String, name: String): String? {
@@ -125,42 +188,119 @@ object StreamProbe {
 
     // ---------------- MPEG-TS ----------------
 
-    /** The picture size in some MPEG-TS: the video stream (from the PAT/PMT), then its sequence header. */
-    fun tsPictureSize(data: ByteArray): Pair<Int, Int>? {
-        var start = 0
-        while (start < 188 && start < data.size) {
-            if (data[start] == 0x47.toByte() && (start + 188 >= data.size || data[start + 188] == 0x47.toByte())) break
-            start++
+    /** The picture size in some MPEG-TS that's all here already. */
+    fun tsPictureSize(data: ByteArray): Pair<Int, Int>? = SizeFinder().run { feed(data, data.size); finish() }
+
+    /**
+     * Finds the picture size in MPEG-TS as it arrives: the video stream (from the PAT/PMT), then its
+     * sequence header. Each byte is looked at once and then let go, so a long wait for the header (a
+     * second or two of 4K is several MB) costs neither time nor memory.
+     */
+    class SizeFinder {
+        var size: Pair<Int, Int>? = null
+            private set
+        private var ts = ByteArray(0) // the end of the last piece: less than a packet or two
+        private var synced = false
+        private var pmtPid = -1
+        private var videoPid = -1
+        private var videoType = 0
+        private var es = ByteArray(8 * 1024) // the video's own bytes not looked at yet
+        private var esLen = 0
+
+        fun feed(bytes: ByteArray, n: Int) {
+            if (size != null) return
+            val d = ts + bytes.copyOf(n)
+            var p = 0
+            while (size == null) {
+                if (!synced) {
+                    // Two packet starts, 188 bytes apart.
+                    while (p + 188 < d.size && !(d[p] == SYNC && d[p + 188] == SYNC)) p++
+                    if (p + 188 >= d.size) break
+                    synced = true
+                }
+                if (p + 188 > d.size) break
+                if (d[p] != SYNC) { synced = false; continue }
+                packet(d, p)
+                p += 188
+            }
+            ts = d.copyOfRange(p, d.size)
         }
-        if (start >= 188) return null
-        var pmtPid = -1
-        var videoPid = -1
-        var videoType = 0
-        val es = java.io.ByteArrayOutputStream()
-        var p = start
-        while (p + 188 <= data.size) {
-            if (data[p] != 0x47.toByte()) { p++; continue }
-            val pusi = (data[p + 1].toInt() and 0x40) != 0
-            val pid = ((data[p + 1].toInt() and 0x1F) shl 8) or (data[p + 2].toInt() and 0xFF)
-            val afc = (data[p + 3].toInt() shr 4) and 3
+
+        /** Nothing more is coming: the size, from whatever there is. */
+        fun finish(): Pair<Int, Int>? {
+            if (size != null) return size
+            if (ts.size == 188 && ts[0] == SYNC) packet(ts, 0)
+            if (size == null) scan(last = true)
+            return size
+        }
+
+        private fun packet(d: ByteArray, p: Int) {
+            val end = p + 188
+            val pusi = (d[p + 1].toInt() and 0x40) != 0
+            val pid = ((d[p + 1].toInt() and 0x1F) shl 8) or (d[p + 2].toInt() and 0xFF)
+            val afc = (d[p + 3].toInt() shr 4) and 3
+            if (afc == 2 || afc == 0) return
             var off = p + 4
-            if (afc == 2 || afc == 0) { p += 188; continue }
-            if (afc == 3) off += 1 + (data[off].toInt() and 0xFF)
-            if (off >= p + 188) { p += 188; continue }
+            if (afc == 3) off += 1 + (d[off].toInt() and 0xFF)
+            if (off >= end) return
             when {
-                pid == 0 && pusi && pmtPid < 0 -> pmtPid = patPmtPid(data, off, p + 188)
-                pid == pmtPid && pusi && videoPid < 0 -> pmtVideo(data, off, p + 188)?.let { (vp, vt) -> videoPid = vp; videoType = vt }
+                pid == 0 && pusi && pmtPid < 0 -> pmtPid = patPmtPid(d, off, end)
+                pid == pmtPid && pusi && videoPid < 0 -> pmtVideo(d, off, end)?.let { (vp, vt) -> videoPid = vp; videoType = vt }
                 pid == videoPid -> {
-                    es.write(data, off, p + 188 - off)
-                    if (es.size() > 64 * 1024) {
-                        videoSize(es.toByteArray(), videoType)?.let { return it }
-                        if (es.size() > 3 * 1024 * 1024) return null
-                    }
+                    val n = end - off
+                    if (esLen + n > es.size) es = es.copyOf(maxOf(es.size * 2, esLen + n))
+                    System.arraycopy(d, off, es, esLen, n)
+                    esLen += n
+                    scan(last = false)
                 }
             }
-            p += 188
         }
-        return if (videoPid >= 0) videoSize(es.toByteArray(), videoType) else null
+
+        /** Looks through the new bytes for the sequence header (PES headers included – start codes are searched for). */
+        private fun scan(last: Boolean) {
+            var i = 0
+            while (i + 4 <= esLen) {
+                if (es[i] != ZERO || es[i + 1] != ZERO || es[i + 2] != ONE) { i++; continue }
+                val b = es[i + 3].toInt() and 0xFF
+                val header = when (videoType) {
+                    0x1B -> (b and 0x1F) == 7
+                    0x24 -> ((b shr 1) and 0x3F) == 33
+                    else -> b == 0xB3
+                }
+                if (header) {
+                    // Wait until the whole header is here.
+                    if (!last && esLen - i < HEADER_ROOM) break
+                    val part = es.copyOfRange(i + 3, minOf(esLen, i + HEADER_ROOM))
+                    size = when (videoType) {
+                        0x1B -> h264Sps(nal(part, 0))
+                        0x24 -> hevcSps(nal(part, 0))
+                        else -> mpeg2Size(part)
+                    }
+                    if (size != null) return
+                }
+                i += 3
+            }
+            // Keep only what hasn't been looked at (a start code can be split between packets).
+            if (i > 0) {
+                System.arraycopy(es, i, es, 0, esLen - i)
+                esLen -= i
+            }
+        }
+
+        private companion object {
+            const val SYNC: Byte = 0x47
+            const val ZERO: Byte = 0
+            const val ONE: Byte = 1
+            const val HEADER_ROOM = 1_100
+        }
+    }
+
+    /** MPEG-2 sequence header, from its 0xB3. */
+    private fun mpeg2Size(d: ByteArray): Pair<Int, Int>? {
+        if (d.size < 4) return null
+        val w = ((d[1].toInt() and 0xFF) shl 4) or ((d[2].toInt() and 0xF0) shr 4)
+        val h = ((d[2].toInt() and 0x0F) shl 8) or (d[3].toInt() and 0xFF)
+        return if (w > 0 && h > 0) w to h else null
     }
 
     private fun patPmtPid(d: ByteArray, from: Int, end: Int): Int {
@@ -191,27 +331,6 @@ object StreamProbe {
             val esLen = ((d[i + 3].toInt() and 0x0F) shl 8) or (d[i + 4].toInt() and 0xFF)
             if (type == 0x1B || type == 0x24 || type == 0x02 || type == 0x01) return pid to type
             i += 5 + esLen
-        }
-        return null
-    }
-
-    /** From the video's own bytes (PES headers included – start codes are searched for). */
-    fun videoSize(es: ByteArray, streamType: Int): Pair<Int, Int>? {
-        var i = 0
-        while (i + 4 < es.size) {
-            if (es[i] == 0.toByte() && es[i + 1] == 0.toByte() && es[i + 2] == 1.toByte()) {
-                val b = es[i + 3].toInt() and 0xFF
-                when (streamType) {
-                    0x1B -> if ((b and 0x1F) == 7) return h264Sps(nal(es, i + 3))
-                    0x24 -> if (((b shr 1) and 0x3F) == 33) return hevcSps(nal(es, i + 3))
-                    else -> if (b == 0xB3 && i + 7 < es.size) {
-                        val w = ((es[i + 4].toInt() and 0xFF) shl 4) or ((es[i + 5].toInt() and 0xF0) shr 4)
-                        val h = ((es[i + 5].toInt() and 0x0F) shl 8) or (es[i + 6].toInt() and 0xFF)
-                        if (w > 0 && h > 0) return w to h
-                    }
-                }
-                i += 3
-            } else i++
         }
         return null
     }

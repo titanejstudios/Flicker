@@ -436,14 +436,22 @@ internal fun TunerViewModel.clearDead(channelId: String? = null) {
 }
 
 internal fun TunerViewModel.addSourceFromPhone(s: Source) {
+    // Done with the code: Home shows it loading (staying put looked as if nothing had happened).
+    if (screen == Screen.PhoneSetup || sources.isEmpty()) {
+        stopPhoneSetup()
+        resetTo(Screen.Home)
+    }
+    // Sent twice (the button pressed again): keep the one that's already here.
+    if (sources.any { it.sameAs(s) }) {
+        showNotice("${s.name} is already on this ${if (isPhone) "phone" else "TV"}")
+        return
+    }
     val first = sources.isEmpty()
     sources = sources + s
     store.sources = sources
     if (first) {
         activeSourceId = s.id
         store.activeSourceId = s.id
-        stopPhoneSetup()
-        resetTo(Screen.Home)
     }
     showNotice("${s.name} added from your phone – loading channels…")
     movies = null

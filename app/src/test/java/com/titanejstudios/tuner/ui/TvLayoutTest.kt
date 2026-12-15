@@ -171,6 +171,33 @@ class TvLayoutTest {
     }
 
     @Test
+    fun phoneSetupFitsATv() {
+        compose.setContent { PhoneSetupContent("http://192.168.100.120:8765/?t=abcdefgh", isPhone = false) {} }
+        compose.waitForIdle()
+        shot("phone_setup")
+        fullyOnScreen("Set up from your phone")
+        fullyOnScreen("Or type this address")
+        fullyOnScreen("8765")
+        fullyOnScreen("Keep this screen open")
+        fullyOnScreen("Done")
+    }
+
+    @Test
+    fun fourKCheckButtonsFit() {
+        compose.setContent {
+            // As wide as the channel list beside the preview.
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.padding(end = 430.dp, start = 48.dp)) {
+                FourKCheckBar(scan = null, left = 32, total = 35, onCheck = {}, onStop = {})
+            }
+        }
+        compose.waitForIdle()
+        shot("four_k_check")
+        fullyOnScreen("Check the 32 left")
+        fullyOnScreen("Check all again")
+        fullyOnScreen("Watching a channel checks it too")
+    }
+
+    @Test
     fun settingRowsKeepTheirValueOnScreen() {
         compose.setContent {
             androidx.compose.foundation.layout.Column {

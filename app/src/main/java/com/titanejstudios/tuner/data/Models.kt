@@ -113,6 +113,12 @@ sealed class Source {
     abstract val id: String
     abstract val name: String
 
+    /** The same playlist or login, whatever it's been called. */
+    fun sameAs(o: Source): Boolean = when (this) {
+        is M3u -> o is M3u && o.playlistUrl == playlistUrl && o.epgUrl == epgUrl
+        is Xtream -> o is Xtream && o.copy(id = id, name = name) == this
+    }
+
     data class M3u(
         override val id: String,
         override val name: String,

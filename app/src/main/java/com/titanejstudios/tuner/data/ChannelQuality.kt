@@ -23,12 +23,19 @@ object ChannelQuality {
         else -> Verdict.NOT_4K
     }
 
-    /** "✓ Real 4K", "4K size, low quality", "✗ Really 1080p", "? Not checked". */
-    fun label(q: Q?): String = when (verdict(q)) {
+    /** Tried, but there's no answer: the channel wasn't sending anything, or the check didn't work. */
+    enum class Miss { OFF_AIR, FAILED }
+
+    /** "✓ Real 4K", "4K size, low quality", "✗ Really 1080p", "? Not checked" – or why a check got nowhere. */
+    fun label(q: Q?, miss: Miss? = null): String = when (verdict(q)) {
         Verdict.REAL -> "✓ Real 4K"
         Verdict.LOW_QUALITY -> "4K size, low quality"
         Verdict.NOT_4K -> "✗ Really ${q!!.h}p"
-        Verdict.UNKNOWN -> "? Not checked"
+        Verdict.UNKNOWN -> when (miss) {
+            Miss.OFF_AIR -> "Off air"
+            Miss.FAILED -> "Couldn't check"
+            null -> "? Not checked"
+        }
     }
 
     /** "3840×2160 · 24.1 Mbps" for the detail line. */

@@ -528,7 +528,7 @@ fun ChannelRow(
                             color = when {
                                 focused -> Color.White
                                 b.startsWith("✓") -> TunerColors.Accent
-                                b.startsWith("?") -> TunerColors.TextSecondary
+                                b.startsWith("?") || b == "Off air" || b == "Couldn't check" -> TunerColors.TextSecondary
                                 else -> TunerColors.Gold
                             },
                             fontSize = 14.sp,

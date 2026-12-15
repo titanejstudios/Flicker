@@ -17,6 +17,65 @@ class ChannelQualityTest {
         assertEquals(720 to 576, StreamProbe.tsPictureSize(ts("sd_mpeg2.ts")))
     }
 
+    /** [bytes] of video with no sequence header in it, as the stream's own video packets. */
+    private fun videoPackets(sample: ByteArray, bytes: Int): ByteArray {
+        // The video's packet number: the one most of the sample's packets have.
+        fun pid(p: Int) = ((sample[p + 1].toInt() and 0x1F) shl 8) or (sample[p + 2].toInt() and 0xFF)
+        val video = (0 until sample.size / 188).groupingBy { pid(it * 188) }.eachCount().maxByOrNull { it.value }!!.key
+        val out = ByteArray(bytes / 188 * 188) { 0x55 }
+        for (p in out.indices step 188) {
+            out[p] = 0x47
+            out[p + 1] = (video shr 8).toByte()
+            out[p + 2] = video.toByte()
+            out[p + 3] = 0x10
+        }
+        return out
+    }
+
+    @Test
+    fun findsThePictureSizeHoweverLongItTakes() {
+        val s = ts("uhd_hevc.ts")
+        // Joined part-way through a picture: the stream's list of contents, 6 MB of video, then the header.
+        val lists = s.copyOf(188 * 3)
+        val late = lists + videoPackets(s, 6 * 1024 * 1024) + s
+        val start = System.nanoTime()
+        assertEquals(3840 to 2160, StreamProbe.tsPictureSize(late))
+        assertTrue("took too long", System.nanoTime() - start < 5_000_000_000L)
+        // Arriving in awkward pieces, starting in the middle of a packet.
+        val f = StreamProbe.SizeFinder()
+        val cut = s.copyOfRange(0, s.size)
+        val offset = ByteArray(77) { 1 } + cut
+        for (i in offset.indices step 101) {
+            val piece = offset.copyOfRange(i, minOf(i + 101, offset.size))
+            f.feed(piece, piece.size)
+        }
+        assertEquals(3840 to 2160, f.finish())
+    }
+
+    @Test
+    fun saysWhyItCouldntCheck() {
+        val nothing = runCatching { StreamProbe.readTs(java.io.ByteArrayInputStream(ByteArray(0))) }.exceptionOrNull() as StreamProbe.Failed
+        assertTrue(nothing.offAir)
+        val junk = runCatching { StreamProbe.readTs(java.io.ByteArrayInputStream(ByteArray(500_000) { 9 })) }.exceptionOrNull() as StreamProbe.Failed
+        assertFalse(junk.offAir)
+        assertTrue(StreamProbe.refused(404).offAir)
+        assertFalse(StreamProbe.refused(403).offAir)
+        assertEquals("Off air", ChannelQuality.label(null, ChannelQuality.Miss.OFF_AIR))
+        assertEquals("Couldn't check", ChannelQuality.label(null, ChannelQuality.Miss.FAILED))
+        assertEquals("✓ Real 4K", ChannelQuality.label(ChannelQuality.Q(3840, 2160, 24.0, 1), ChannelQuality.Miss.FAILED))
+    }
+
+    @Test
+    fun theSamePlaylistSentTwiceIsSpotted() {
+        val a = com.titanejstudios.tuner.data.Source.M3u("1", "Mine", "http://example.com/a.m3u", null)
+        assertTrue(a.sameAs(a.copy(id = "2", name = "Playlist")))
+        assertFalse(a.sameAs(a.copy(id = "2", playlistUrl = "http://example.com/b.m3u")))
+        val x = com.titanejstudios.tuner.data.Source.Xtream("1", "Mine", "http://example.com", "u", "p", false, null)
+        assertTrue(x.sameAs(x.copy(id = "2", name = "Provider")))
+        assertFalse(x.sameAs(x.copy(username = "other")))
+        assertFalse(x.sameAs(a))
+    }
+
     @Test
     fun verdicts() {
         assertEquals("✓ Real 4K", ChannelQuality.label(ChannelQuality.Q(3840, 2160, 24.0, 1)))
