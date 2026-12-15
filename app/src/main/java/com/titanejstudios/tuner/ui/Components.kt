@@ -661,10 +661,28 @@ fun Modifier.trapFocus(): Modifier = this
     .focusProperties { exit = { FocusRequester.Cancel } }
     .focusGroup()
 
+/** The dialogs open now, oldest first (the last is on top). */
+private val openLayers = androidx.compose.runtime.mutableStateListOf<Any>()
+
 /** Dims the screen, keeps D-pad focus inside, and closes on BACK. */
 @Composable
 fun ModalLayer(onDismiss: () -> Unit, content: @Composable BoxScope.() -> Unit) {
     BackHandler(onBack = onDismiss)
+    val me = remember { Any() }
+    androidx.compose.runtime.DisposableEffect(me) {
+        openLayers.add(me)
+        onDispose { openLayers.remove(me) }
+    }
+    // The top dialog takes the highlight back if the screen behind grabs it (Home finishing loading
+    // as the VPN question opened left the remote moving the menu underneath).
+    var inside by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val claim = remember { FocusRequester() }
+    val onTop = openLayers.lastOrNull() === me
+    LaunchedEffect(inside, onTop) {
+        if (inside || !onTop) return@LaunchedEffect
+        delay(300)
+        if (!inside && openLayers.lastOrNull() === me) runCatching { claim.requestFocus() }
+    }
     Box(
         Modifier
             .fillMaxSize()
@@ -676,6 +694,8 @@ fun ModalLayer(onDismiss: () -> Unit, content: @Composable BoxScope.() -> Unit) 
                 true
             }
             .background(Color(0xB3000000))
+            .onFocusChanged { inside = it.hasFocus }
+            .focusRequester(claim)
             .trapFocus(),
         contentAlignment = Alignment.Center,
         content = content,

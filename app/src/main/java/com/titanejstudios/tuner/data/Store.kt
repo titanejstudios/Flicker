@@ -957,6 +957,99 @@ class Store(context: Context) {
         set(value) = prefs.edit().putBoolean("sync_enabled", value).apply()
     fun syncStamp(section: String): Long = prefs.getLong("sync_stamp_$section", 0L)
     fun setSyncStamp(section: String, t: Long) = prefs.edit().putLong("sync_stamp_$section", t).apply()
+
+    // ---- Settings shared between your devices (LinkSync.PREFS), each with when it last changed ----
+
+    /** Keys being written from another device (so they aren't stamped as a change made here). */
+    private val incomingPrefs = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private var prefsListener: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
+
+    /** Stamps every change to a shared setting and calls [onChanged] (once, from the view model's Store). */
+    fun watchSyncedPrefs(onChanged: () -> Unit) {
+        if (prefsListener != null) return
+        // Settings set before they were shared: dated "long ago", so a device without them takes them,
+        // but they never overwrite another device's own choice.
+        if (!prefs.getBoolean("pstamps_seeded", false)) {
+            val e = prefs.edit()
+            for (k in prefs.all.keys) if (isSyncedPref(k) && prefs.getLong("pstamp_$k", 0L) == 0L) e.putLong("pstamp_$k", 1L)
+            e.putBoolean("pstamps_seeded", true).apply()
+        }
+        val l = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || !isSyncedPref(key)) return@OnSharedPreferenceChangeListener
+            if (incomingPrefs.remove(key) != null) return@OnSharedPreferenceChangeListener
+            prefs.edit().putLong("pstamp_$key", System.currentTimeMillis()).apply()
+            onChanged()
+        }
+        prefsListener = l
+        prefs.registerOnSharedPreferenceChangeListener(l)
+    }
+
+    /** The shared settings this device has: key → (when changed, value as JSON-able). */
+    fun syncedPrefs(): Map<String, Pair<Long, Any?>> {
+        val all = prefs.all
+        val out = HashMap<String, Pair<Long, Any?>>()
+        for ((k, v) in all) {
+            if (!isSyncedPref(k)) continue
+            val at = prefs.getLong("pstamp_$k", 0L)
+            if (at > 0L) out[k] = at to v
+        }
+        // Removed here since (a setting back to "not set"): sent as null, so it's removed elsewhere too.
+        for ((k, v) in all) if (k.startsWith("pstamp_") && v is Long && v > 1L) {
+            val key = k.removePrefix("pstamp_")
+            if (key !in all && isSyncedPref(key)) out[key] = v to null
+        }
+        return out
+    }
+
+    /** Another device's setting, if it changed more recently than this one's. True if it changed anything. */
+    fun applySyncedPref(key: String, at: Long, value: Any?): Boolean {
+        if (!isSyncedPref(key) || at <= prefs.getLong("pstamp_$key", 0L)) return false
+        val now = prefs.all[key]
+        val same = when {
+            value is JSONArray && now is Set<*> -> (0 until value.length()).map { value.optString(it) }.toSet() == now
+            value is Number && now is Number -> value.toDouble() == now.toDouble()
+            else -> value == now
+        }
+        val e = prefs.edit().putLong("pstamp_$key", at)
+        if (!same) {
+            incomingPrefs[key] = true
+            when (value) {
+                null -> e.remove(key)
+                is Boolean -> e.putBoolean(key, value)
+                is String -> e.putString(key, value)
+                is JSONArray -> e.putStringSet(key, (0 until value.length()).map { value.optString(it) }.toSet())
+                is Int, is Long -> if (now is Long) e.putLong(key, (value as Number).toLong()) else e.putInt(key, (value as Number).toInt())
+                is Number -> e.putFloat(key, value.toFloat())
+                else -> {
+                    incomingPrefs.remove(key)
+                    return false
+                }
+            }
+        }
+        e.apply()
+        return !same
+    }
+
+    fun isSyncedPref(key: String): Boolean =
+        key in SYNCED_PREFS || SYNCED_PROFILE_PREFS.any { key.startsWith(it + "_") }
+
+    /** A per-profile setting's key for another device: "audio_lang_<id>" → "audio_lang@<profile name>". */
+    fun profilePrefOut(key: String): String? {
+        val base = SYNCED_PROFILE_PREFS.firstOrNull { key.startsWith(it + "_") } ?: return key
+        val id = key.removePrefix(base + "_")
+        val name = profiles.firstOrNull { it.id == id }?.name?.trim()?.lowercase() ?: return null
+        return "$base@$name"
+    }
+
+    /** …and back to this device's key for the profile of that name (null: no such profile here). */
+    fun profilePrefIn(key: String): String? {
+        if ('@' !in key) return key
+        val base = key.substringBefore('@')
+        if (base !in SYNCED_PROFILE_PREFS) return null
+        val name = key.substringAfter('@')
+        val id = profiles.firstOrNull { it.name.trim().lowercase() == name }?.id ?: return null
+        return base + "_" + id
+    }
     var syncedAt: Long
         get() = prefs.getLong("synced_at", 0L)
         set(value) = prefs.edit().putLong("synced_at", value).apply()
@@ -1360,6 +1453,24 @@ class Store(context: Context) {
     }
 
     companion object {
+        /**
+         * Settings shared between your devices (newest change wins): reminders, Watch for, guide time
+         * fixes, which copy or version to play, Home rows, subtitles and languages, a few switches,
+         * and your TMDB / OpenSubtitles keys (sent encrypted).
+         */
+        val SYNCED_PREFS = setOf(
+            "reminders", "watch_for", "epg_shift", "preferred_copy", "preferred_versions", "merge_versions",
+            "home_row_order", "home_rows_hidden", "audio_lang", "sub_lang", "subtitle_scale", "subtitle_box",
+            "spoiler_shield", "trailer_autoplay", "hide_adult", "tmdb_key", "opensubtitles_key",
+            "prof_rows_order", "prof_rows_hidden",
+        )
+        /** Per profile ("audio_lang_<profile id>"), matched by profile name between devices. */
+        val SYNCED_PROFILE_PREFS = listOf("audio_lang", "sub_lang", "audio_desc", "prof_rows_order", "prof_rows_hidden")
+        /** Only between devices in the same house (they use its channel ids). */
+        val HOUSE_PREFS = setOf("reminders", "epg_shift", "preferred_versions")
+        /** Sent encrypted. */
+        val SECRET_PREFS = setOf("tmdb_key", "opensubtitles_key")
+
         /** Sync sections kept by Store: your playlists, and TV guide settings. */
         const val PLAYLISTS = "playlists"
         const val GUIDE_SETTINGS = "guide_settings"
