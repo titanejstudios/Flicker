@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -329,7 +330,20 @@ private fun AllFixtures(vm: TunerViewModel, onBack: () -> Unit) {
                 else -> dayLabel(k)
             }
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Matches arrive a competition at a time; a list keeps its place by item, so as earlier ones
+        // (today's) were added above, it stayed on a later day. Until you're in the list, it starts
+        // at the top: on now, then today.
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        var inList by remember { mutableStateOf(false) }
+        val firstKey = shown.firstOrNull()?.let { it.fixture.id + it.fixture.kickoff }
+        LaunchedEffect(firstKey, sport, league) {
+            if (!inList) runCatching { listState.scrollToItem(0) }
+        }
+        LazyColumn(
+            Modifier.onFocusChanged { inList = it.hasFocus },
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             byDay.forEach { (day, list) ->
                 item(key = "h-$day") { Text(day, color = TunerColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)) }
                 items(list, key = { it.fixture.id + it.fixture.kickoff }) { e ->
