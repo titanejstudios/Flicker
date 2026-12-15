@@ -40,7 +40,65 @@ object LinkSync {
     const val PLEX_PRIVATE = "plexpriv"
     /** What each channel really sent (Real 4K check): merged, newest per channel. */
     const val QUALITY = "chanq"
+    /** Settings (reminders, Watch for, languages, Home rows…): see Store.SYNCED_PREFS. Newest per setting wins. */
+    const val PREFS = "prefs"
+    /** Film and series ratings looked up (IMDb / TMDB): merged, newest per title. */
+    const val RATINGS = "ratings"
+    /** Film details for Flicker's categories (TitleFactsFeature): titles one device knows are added on the others. */
+    const val FACTS = "facts"
     private const val DONE = "done"
+
+    /** The film details to share ((when they last changed, the file's lines)), set by the app. */
+    @Volatile var factsOut: (() -> Pair<Long, String>?)? = null
+    /** Takes another device's film details (lines, when they changed); true if any were new here. */
+    @Volatile var factsIn: ((String, Long) -> Boolean)? = null
+
+    /** This device's shared settings, by name (secrets encrypted with your Google account). */
+    fun prefsJson(store: Store): JSONObject {
+        val out = JSONObject()
+        val account = store.gdriveEmail ?: ""
+        for ((key, p) in store.syncedPrefs()) {
+            val name = store.profilePrefOut(key) ?: continue
+            var v: Any? = p.second
+            if (v is Set<*>) v = JSONArray(v.map { it.toString() })
+            if (key in Store.SECRET_PREFS && v is String) v = "enc:" + com.titanejstudios.tuner.data.SyncCrypto.encrypt(v, account)
+            out.put(name, JSONObject().put("at", p.first).put("v", v ?: JSONObject.NULL))
+        }
+        return out
+    }
+
+    /** Another device's shared settings: each one newer than here is taken. True if any changed. */
+    fun applyPrefs(store: Store, o: JSONObject): Boolean {
+        var any = false
+        for (name in o.keys()) {
+            val e = o.optJSONObject(name) ?: continue
+            val key = store.profilePrefIn(name) ?: continue
+            var v: Any? = e.opt("v")
+            if (v == JSONObject.NULL) v = null
+            if (key in Store.SECRET_PREFS && v is String) {
+                if (!v.startsWith("enc:")) continue
+                val enc = v.removePrefix("enc:")
+                v = com.titanejstudios.tuner.data.SyncCrypto.decrypt(enc, store.gdriveEmail)
+                    ?: com.titanejstudios.tuner.data.SyncCrypto.decrypt(enc, "") ?: continue
+            }
+            if (store.applySyncedPref(key, e.optLong("at"), v)) any = true
+        }
+        return any
+    }
+
+    /** Ratings: [value, source, when looked up, certificate] per "f:<name>" / "s:<name>"; the newest look-up wins. */
+    fun mergeRatings(mine: JSONObject, theirs: JSONObject): Boolean {
+        var any = false
+        for (k in theirs.keys()) {
+            val t = theirs.optJSONArray(k) ?: continue
+            val m = mine.optJSONArray(k)
+            if (m == null || t.optLong(2) > m.optLong(2)) {
+                mine.put(k, t)
+                any = true
+            }
+        }
+        return any
+    }
 
     /** Remembers that [contentId] was finished (keeps the newest 200). */
     fun markDone(store: Store, contentId: String, at: Long = System.currentTimeMillis()) {
@@ -118,6 +176,9 @@ object LinkSync {
                 .put("ids", JSONArray(store.deadChannels.toList())),
         )
         sections.put(QUALITY, JSONObject().put("data", store.channelQualityJson ?: "{}"))
+        sections.put(PREFS, prefsJson(store))
+        sections.put(RATINGS, JSONObject().put("data", store.vodRatings ?: "{}"))
+        factsOut?.invoke()?.let { (at, text) -> sections.put(FACTS, JSONObject().put("at", at).put("data", text)) }
         if (store.syncLayout) sections.put(LAYOUT, layoutJson(store))
         // Categories hidden before this synced: shared from now on (an empty list stays unstamped, so it can't wipe another device's).
         if (store.syncStamp(VOD_CATS) == 0L && store.vodHiddenCats.isNotEmpty()) store.setSyncStamp(VOD_CATS, System.currentTimeMillis())
@@ -474,6 +535,21 @@ object LinkSync {
                 store.channelQualityJson = com.titanejstudios.tuner.data.ChannelQuality.encode(merged)
                 changed += QUALITY
             }
+        }
+        sections.optJSONObject(PREFS)?.let { if (applyPrefs(store, it)) changed += PREFS }
+        sections.optJSONObject(RATINGS)?.let { o ->
+            val theirs = runCatching { JSONObject(o.optString("data", "{}")) }.getOrNull()
+            if (theirs != null && theirs.length() > 0) {
+                val mine = runCatching { JSONObject(store.vodRatings ?: "{}") }.getOrDefault(JSONObject())
+                if (mergeRatings(mine, theirs)) {
+                    store.vodRatings = mine.toString()
+                    changed += RATINGS
+                }
+            }
+        }
+        sections.optJSONObject(FACTS)?.let { o ->
+            val text = o.optString("data")
+            if (text.isNotEmpty() && factsIn?.invoke(text, o.optLong("at")) == true) changed += FACTS
         }
         sections.optJSONObject(LAYOUT)?.let { if (applyLayout(store, it)) changed += LAYOUT }
         sections.optJSONObject(VOD_CATS)?.let { if (applyVodCats(store, it)) changed += VOD_CATS }
