@@ -761,7 +761,7 @@ private fun ActorFilms(app: AppState, name: String, films: List<Pair<com.titanej
             androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(films.size) { i ->
                     val (p, mine) = films[i]
-                    PosterTile(p.title, p.poster, if (mine != null) "▶ yours" else p.year, width = 130.dp) {
+                    PosterTile(p.title, p.poster, if (mine != null) "In library" else p.year, width = 130.dp) {
                         if (mine != null) {
                             app.actor = null
                             app.playFilm(mine)

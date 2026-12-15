@@ -58,7 +58,7 @@ fun TunerViewModel.haChooseList(entity: String) {
 
 /**
  * Reads the list (at most every 4 minutes unless [force]d) and matches each title: your films, series
- * and Plex (▶ YOURS), the TV guide, or neither – those get a 🔎 Watch for, quietly.
+ * and Plex (In library), the TV guide, or neither – those get a 🔎 Watch for, quietly.
  */
 fun TunerViewModel.refreshHaWatchlist(force: Boolean = false) {
     val url = store.haUrl ?: return

@@ -1272,7 +1272,7 @@ internal fun StreamHeroCard(
         Column(
             Modifier.align(Alignment.BottomStart).fillMaxWidth(if (compact) 0.85f else 0.55f).padding(if (compact) 14.dp else 24.dp),
         ) {
-            Text("Popular on ${h.service}" + if (yours) "  ·  ▶ YOURS" else "", color = TunerColors.Accent, fontSize = if (compact) 12.sp else 15.sp, fontWeight = FontWeight.Bold)
+            Text("Popular on ${h.service}" + if (yours) "  ·  In library" else "", color = TunerColors.Accent, fontSize = if (compact) 12.sp else 15.sp, fontWeight = FontWeight.Bold)
             Text(p.part.title, color = Color.White, fontSize = if (compact) 22.sp else 30.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = if (compact) 26.sp else 34.sp)
             Text(
                 listOfNotNull(p.part.year, p.part.rating?.let { "★ " + String.format(java.util.Locale.UK, "%.1f", it) }).joinToString("  ·  "),
@@ -1301,7 +1301,7 @@ internal fun StreamHeroCard(
     }
 }
 
-/** Each service's Top 10 (big numbers, like Netflix) then the rest of what's popular on it; your copies marked ▶ YOURS. */
+/** Each service's Top 10 (big numbers, like Netflix) then the rest of what's popular on it; your copies marked In library. */
 internal fun androidx.compose.foundation.lazy.LazyListScope.streamRows(
     vm: TunerViewModel,
     rows: Map<com.titanejstudios.tuner.integrations.Tmdb.Service, com.titanejstudios.tuner.StreamRow>,
@@ -1588,7 +1588,7 @@ internal fun PlexResultTile(vm: TunerViewModel, e: com.titanejstudios.tuner.inte
     )
 }
 
-/** This week's trending films (or series), as tiles: ▶ YOURS when you have it, OK for its info card. */
+/** This week's trending films (or series), as tiles: In library when you have it, OK for its info card. */
 internal fun trendingPicks(vm: TunerViewModel, series: Boolean): List<com.titanejstudios.tuner.LikePick> =
     if (vm.activeProfile.kids) emptyList() else vm.trending.filter { it.trend.isTv == series }.map { t ->
         val tr = t.trend

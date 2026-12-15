@@ -1252,7 +1252,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var streamBusyFilms by mutableStateOf(false); internal set
     var streamBusySeries by mutableStateOf(false); internal set
     internal var streamRowsLoading = emptySet<String>()
-    /** Plex films [0] and shows [1] by title, for marking picks ▶ YOURS (with when they were read). */
+    /** Plex films [0] and shows [1] by title, for marking picks In library (with when they were read). */
     internal val plexIndexLock = kotlinx.coroutines.sync.Mutex()
     /** TMDB's facts for your films and series, for Flicker's own Films & TV categories. */
     val titleFacts = com.titanejstudios.tuner.features.TitleFactsFeature(app.filesDir, viewModelScope).also { f ->

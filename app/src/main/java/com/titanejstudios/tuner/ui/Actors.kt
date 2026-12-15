@@ -109,7 +109,7 @@ internal fun ActorCard(page: ActorPage, close: FocusRequester, onClose: () -> Un
                         page.films == null -> "Finding what else they've been in…"
                         page.films.isEmpty() && page.shows.isNullOrEmpty() -> "Nothing else found"
                         page.checking -> "Also in – checking which ones you can watch…"
-                        else -> "Also in – ▶ YOURS first"
+                        else -> "Also in – what's in your library first"
                     },
                     color = TunerColors.TextSecondary, fontSize = 15.sp,
                 )
