@@ -86,6 +86,12 @@ fun StillWatchingDialog(vm: TunerViewModel) {
 /** Film / series details from TMDB: picture, plot, cast, rating and a trailer button. */
 @Composable
 fun FilmInfoDialog(vm: TunerViewModel) {
+    // An actor's page takes the card's place (not a second pop-up on top of it: the card underneath
+    // kept the remote's highlight, so nothing on the actor page could be picked).
+    vm.actorPage?.let {
+        ActorDialog(vm, it)
+        return
+    }
     val info = vm.filmInfo
     val thumb = remember(vm.tasteVersion, info?.title) { info?.let { vm.thumbOf(it.title) } ?: 0 }
     FilmInfoCard(
