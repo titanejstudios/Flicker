@@ -54,6 +54,27 @@ class CrashAndSubtitlesTest {
     }
 
     @Test
+    fun memoryCleanUpRunsAgain() {
+        val long = 10 * 60_000L
+        // FLICKER-H: cleaned up at 3,900 MB, dropped to 2,600, then filled up again.
+        val from = MemoryWatch.climbFrom(2_600, 3_900)
+        assertEquals(2_600L, from)
+        assertEquals(2_600L, MemoryWatch.climbFrom(2_900, from))
+        assertEquals(3_900L, MemoryWatch.climbFrom(0, 3_900)) // couldn't be read
+        assertTrue(MemoryWatch.shouldFreeRoom(false, 2_900, from, long, 4_096))
+        assertFalse(MemoryWatch.shouldFreeRoom(false, 2_900, from, 5_000, 4_096))
+        // Nearly full and not climbing: again every 2 minutes, not on every heartbeat.
+        assertTrue(MemoryWatch.shouldFreeRoom(false, 4_027, 3_900, long, 4_096))
+        assertFalse(MemoryWatch.shouldFreeRoom(false, 4_027, 3_900, 60_000, 4_096))
+        // Busy but steady, with room to spare: left alone. 64-bit: never.
+        assertFalse(MemoryWatch.shouldFreeRoom(false, 3_200, 3_150, long, 4_096))
+        assertFalse(MemoryWatch.shouldFreeRoom(true, 9_000, 0, long, 4_096))
+        assertEquals(4_096L, MemoryWatch.roomMb("armv8l", 2_000))
+        assertEquals(3_072L, MemoryWatch.roomMb("armv7l", 2_000))
+        assertEquals(4_096L, MemoryWatch.roomMb("armv7l", 3_500))
+    }
+
+    @Test
     fun phoneRemotePad() {
         val r = 100f
         assertEquals(android.view.KeyEvent.KEYCODE_DPAD_CENTER, com.titanejstudios.tuner.ui.padKey(5f, -5f, r))

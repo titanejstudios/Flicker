@@ -15,7 +15,7 @@ object MemoryWatch {
 
     @Volatile private var lastThreadsLogged = 0
     @Volatile private var lastVmLogged = 0L
-    @Volatile private var lastLogAt = 0L
+    @Volatile private var lastFreedAt = -FREE_AGAIN_MS
 
     class Snapshot(val threads: Int, val vmSizeMb: Long, val rssMb: Long)
 
@@ -47,15 +47,17 @@ object MemoryWatch {
 
     /** With each heartbeat: logs when threads or address space keep climbing. */
     fun check(context: Context, s: Snapshot = snapshot()) {
-        val now = System.currentTimeMillis()
+        val now = android.os.SystemClock.elapsedRealtime()
         if (threadsClimbing(s.threads, lastThreadsLogged)) {
             lastThreadsLogged = s.threads
-            lastLogAt = now
             AppLog.warn("Flicker has ${s.threads} threads (${summary(context, s)}). Most common: " + groupNames(threadNames()).take(10).joinToString(", "))
         }
-        if (addressSpaceShort(is64, s.vmSizeMb, lastVmLogged)) {
+        // Room was given back: measure the next climb from here. Without this, one busy spell meant
+        // the clean-up never ran again, and Flicker closed when it filled up later (Sentry FLICKER-H).
+        lastVmLogged = climbFrom(s.vmSizeMb, lastVmLogged)
+        if (shouldFreeRoom(is64, s.vmSizeMb, lastVmLogged, now - lastFreedAt, roomMb(System.getProperty("os.arch"), s.vmSizeMb))) {
             lastVmLogged = s.vmSizeMb
-            lastLogAt = now
+            lastFreedAt = now
             AppLog.warn("Flicker is running short of room: ${summary(context, s)} (32-bit apps get about 3–4 GB). Biggest users: " +
                 runCatching { biggestMaps(java.io.File("/proc/self/maps").readLines()).take(10).joinToString(", ") }.getOrDefault("?"))
             freeRoom(context)
@@ -104,6 +106,30 @@ object MemoryWatch {
     /** On 32-bit, over 2.5 GB of the ~3 GB, and 200 MB more than last logged. */
     fun addressSpaceShort(is64: Boolean, vmMb: Long, lastLogged: Long): Boolean =
         !is64 && vmMb >= 2_560 && vmMb >= lastLogged + 200
+
+    /** Where the next climb is measured from: the last clean-up, or lower if room was given back since. */
+    fun climbFrom(vmMb: Long, lastLogged: Long): Long = if (vmMb in 1 until lastLogged) vmMb else lastLogged
+
+    /**
+     * All the room a 32-bit app gets: about 4 GB when the box's own system is 64-bit ("armv8l"),
+     * about 3 GB when it isn't. Already using more than 3 GB means it must be 4.
+     */
+    fun roomMb(arch: String?, vmMb: Long): Long =
+        if (vmMb > 3_072 || arch.orEmpty().let { "v8" in it || "64" in it }) 4_096 else 3_072
+
+    /**
+     * Time for a clean-up: room use has climbed since the last one (at least 30 seconds apart),
+     * or it's nearly full – then every 2 minutes until it isn't, even if it's not climbing.
+     */
+    fun shouldFreeRoom(is64: Boolean, vmMb: Long, lastLogged: Long, sinceLastMs: Long, roomMb: Long): Boolean = when {
+        is64 -> false
+        addressSpaceShort(is64, vmMb, lastLogged) -> sinceLastMs >= FREE_GAP_MS
+        else -> vmMb >= roomMb - NEARLY_FULL_MB && sinceLastMs >= FREE_AGAIN_MS
+    }
+
+    private const val FREE_GAP_MS = 30_000L
+    private const val FREE_AGAIN_MS = 120_000L
+    private const val NEARLY_FULL_MB = 300L
 
     /** Every thread's name (Java's and the TV's own, from /proc). */
     private fun threadNames(): List<String> = runCatching {
