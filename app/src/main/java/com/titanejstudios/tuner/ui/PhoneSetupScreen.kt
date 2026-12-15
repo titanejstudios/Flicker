@@ -43,7 +43,11 @@ fun PhoneSetupScreen(vm: TunerViewModel) {
         vm.startPhoneSetup()
         onDispose { vm.stopPhoneSetup() }
     }
-    val url = vm.phoneUrl
+    PhoneSetupContent(vm.phoneUrl, vm.isPhone) { vm.back() }
+}
+
+@Composable
+internal fun PhoneSetupContent(url: String?, isPhone: Boolean, onDone: () -> Unit) {
     val qr = remember(url) { url?.let { PhoneSetupServer.qrCode(it).asImageBitmap() } }
     val done = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -54,7 +58,7 @@ fun PhoneSetupScreen(vm: TunerViewModel) {
     val narrow = narrowScreen()
     val qrBox: @Composable () -> Unit = {
         Box(
-            Modifier.size(if (narrow) 220.dp else 380.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(if (narrow) 10.dp else 16.dp),
+            Modifier.size(if (narrow) 220.dp else 320.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(if (narrow) 10.dp else 16.dp),
             contentAlignment = Alignment.Center,
         ) {
             if (qr != null) {
@@ -65,13 +69,13 @@ fun PhoneSetupScreen(vm: TunerViewModel) {
         }
     }
     val words: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(if (narrow) 10.dp else 14.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(if (narrow) 10.dp else 12.dp)) {
             Text(
-                if (vm.isPhone) "Set up from a computer" else "Set up from your phone",
-                fontSize = if (narrow) 26.sp else 36.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary,
+                if (isPhone) "Set up from a computer" else "Set up from your phone",
+                fontSize = if (narrow) 26.sp else 32.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary,
             )
             Text(
-                if (vm.isPhone) {
+                if (isPhone) {
                     "Handy for pasting long playlist links or logins.\n" +
                         "1.  Make sure the computer is on the same Wi-Fi as this phone\n" +
                         "2.  Type the address below into its web browser\n" +
@@ -81,25 +85,26 @@ fun PhoneSetupScreen(vm: TunerViewModel) {
                         "2.  Scan the code with your phone's camera\n" +
                         "3.  Paste in your playlist or login, Home Assistant webhook, or restore a backup"
                 },
-                fontSize = if (narrow) 16.sp else 19.sp,
+                fontSize = if (narrow) 16.sp else 17.sp,
                 color = TunerColors.TextSecondary,
-                lineHeight = if (narrow) 24.sp else 30.sp,
+                lineHeight = if (narrow) 24.sp else 25.sp,
             )
             if (url != null) {
-                Text(if (vm.isPhone) "Address:" else "Or type this address:", fontSize = 15.sp, color = TunerColors.TextSecondary)
-                Text(url, fontSize = if (narrow) 19.sp else 22.sp, color = TunerColors.Accent, fontWeight = FontWeight.SemiBold)
+                Text(if (isPhone) "Address:" else "Or type this address:", fontSize = 15.sp, color = TunerColors.TextSecondary)
+                Text(url, fontSize = if (narrow) 19.sp else 20.sp, color = TunerColors.Accent, fontWeight = FontWeight.SemiBold)
             }
             Text("Keep this screen open while you use the other device.", fontSize = 15.sp, color = TunerColors.Gold)
-            Spacer(Modifier.height(6.dp))
-            PillButton("Done", { vm.back() }, Modifier.focusRequester(done))
         }
     }
+    val doneButton: @Composable () -> Unit = { PillButton("Done", onDone, Modifier.focusRequester(done)) }
     if (narrow) {
         Column(
             Modifier.fillMaxSize().skyBackground().verticalScroll(rememberScrollState()).padding(screenPadding(64.dp, 64.dp)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             words()
+            Spacer(Modifier.height(16.dp))
+            doneButton()
             Spacer(Modifier.height(20.dp))
             // A QR code is still useful from a phone: another phone or tablet can scan it.
             qrBox()
@@ -107,12 +112,17 @@ fun PhoneSetupScreen(vm: TunerViewModel) {
         }
     } else {
         Row(
-            Modifier.fillMaxSize().skyBackground().padding(64.dp),
+            Modifier.fillMaxSize().skyBackground().padding(horizontal = 64.dp, vertical = 36.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             qrBox()
             Spacer(Modifier.width(56.dp))
-            words()
+            // The words give way (and scroll) if they're too tall; Done always stays on screen.
+            Column(Modifier.weight(1f)) {
+                Box(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { words() }
+                Spacer(Modifier.height(18.dp))
+                doneButton()
+            }
         }
     }
 }

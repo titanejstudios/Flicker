@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -14,27 +15,43 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.checkFourKChannels
+import com.titanejstudios.tuner.fourKChannels
+import com.titanejstudios.tuner.fourKLeft
 import com.titanejstudios.tuner.stopFourKCheck
 
-/** Above the 4K channel list: what the badges mean, and "Check all 4K channels" (or its progress). */
+/** Above the 4K channel list: the check buttons (or how it's getting on), and what the badges mean. */
 @Composable
 fun FourKCheckBar(vm: TunerViewModel) {
+    val total = remember(vm.channels, vm.channelQuality) { vm.fourKChannels().size }
+    val left = remember(vm.channels, vm.channelQuality) { vm.fourKLeft() }
+    FourKCheckBar(vm.fourKScan, left, total, { vm.checkFourKChannels(onlyLeft = it) }, { vm.stopFourKCheck() })
+}
+
+@Composable
+internal fun FourKCheckBar(scan: String?, left: Int, total: Int, onCheck: (onlyLeft: Boolean) -> Unit, onStop: () -> Unit) {
+    // Some are done and some aren't: offer just the rest first.
+    val some = left in 1 until total
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            val scan = vm.fourKScan
-            if (scan == null) PillButton("🔍 Check all 4K channels", { vm.checkFourKChannels() }, compact = true)
-            else PillButton("■ Stop checking", { vm.stopFourKCheck() }, compact = true)
-            Text(
-                scan ?: "✓ Real 4K · ✗ not really 4K · ? not checked yet – watching a channel checks it too",
-                color = if (scan != null) Color.White else TunerColors.TextSecondary,
-                fontSize = 14.sp,
-                maxLines = 2,
+            // One button that changes its words, so the highlight stays on it when a check starts or ends.
+            PillButton(
+                when {
+                    scan != null -> "■ Stop checking"
+                    some -> "🔍 Check the $left left"
+                    else -> "🔍 Check all 4K channels"
+                },
+                { if (scan != null) onStop() else onCheck(some) },
+                compact = true,
             )
+            if (scan != null) Text(scan, color = Color.White, fontSize = 14.sp, maxLines = 2)
+            else if (some) PillButton("Check all again", { onCheck(false) }, compact = true)
         }
-        if (vm.fourKScan == null) Text(
-            "Checking opens each channel for a few seconds, one at a time, while nothing's playing or recording here.",
+        if (scan == null) Text(
+            "✓ Real 4K · ✗ not really 4K · ? not checked yet. Checking opens each channel for a few seconds, " +
+                "while nothing's playing or recording here. Watching a channel checks it too.",
             color = TunerColors.TextSecondary,
             fontSize = 12.sp,
+            lineHeight = 16.sp,
             modifier = Modifier.padding(top = 4.dp),
         )
     }

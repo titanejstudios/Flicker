@@ -19,7 +19,7 @@ fun TunerViewModel.qualityBadge(channel: Channel): String? {
     val q = qualityOf(channel)
     val claims = ChannelQuality.claims4k(channel.name, channel.group)
     return when {
-        claims -> ChannelQuality.label(q)
+        claims -> ChannelQuality.label(q, fourKMisses[ChannelQuality.key(channel.name)])
         ChannelQuality.verdict(q) == ChannelQuality.Verdict.REAL -> "✓ 4K"
         else -> null
     }
@@ -41,6 +41,7 @@ internal fun TunerViewModel.recordQuality(channel: Channel, w: Int, h: Int, mbps
     val q = ChannelQuality.Q(w, h, mbps, System.currentTimeMillis())
     channelQuality = channelQuality + (ChannelQuality.key(channel.name) to q)
     store.channelQualityJson = ChannelQuality.encode(channelQuality)
+    fourKMisses = fourKMisses - ChannelQuality.key(channel.name)
     markChanged(LinkSync.QUALITY)
 }
 
@@ -80,18 +81,27 @@ internal fun TunerViewModel.startQualityWatch() {
     }
 }
 
+/** How many 4K channels have no answer yet (never checked, off air, or the check didn't work). */
+internal fun TunerViewModel.fourKLeft(): Int = fourKChannels().count { ChannelQuality.verdict(qualityOf(it)) == ChannelQuality.Verdict.UNKNOWN }
+
+/** Something's using this device's stream, and the account has none to spare. */
+private fun TunerViewModel.streamBusy(): Boolean =
+    (mode != null || recordings.any { it.status == com.titanejstudios.tuner.data.RecStatus.RECORDING }) && !spareStream()
+
 /**
- * Check all 4K channels: opens each one in turn for a few seconds – without playing it – to read
- * its real picture size and data rate. Only while nothing's playing or recording on this device
- * (most accounts allow one or two streams at once), and it stops if you start watching something.
+ * Check the 4K channels ([onlyLeft]: just those without an answer yet): opens each one in turn for a
+ * few seconds – without playing it – to read its real picture size and data rate. Ones that didn't
+ * answer get a second try at the end, with longer between them. Only while nothing's playing or
+ * recording on this device (most accounts allow one or two streams at once), and it stops if you
+ * start watching something.
  */
-fun TunerViewModel.checkFourKChannels() {
+fun TunerViewModel.checkFourKChannels(onlyLeft: Boolean = false) {
     if (fourKScanJob?.isActive == true) return
-    if ((mode != null || recordings.any { it.status == com.titanejstudios.tuner.data.RecStatus.RECORDING }) && !spareStream()) {
+    if (streamBusy()) {
         showNotice("Stop what's playing or recording first – checking uses one of your account's streams")
         return
     }
-    val list = fourKChannels()
+    val list = fourKChannels().filter { !onlyLeft || ChannelQuality.verdict(qualityOf(it)) == ChannelQuality.Verdict.UNKNOWN }
     if (list.isEmpty()) {
         showNotice("No 4K channels to check")
         return
@@ -99,29 +109,46 @@ fun TunerViewModel.checkFourKChannels() {
     fourKScanJob = viewModelScope.launch {
         var real = 0
         var notReal = 0
-        var failed = 0
+        var missed = emptyList<Channel>()
+        var stopped = false
         try {
-            for ((i, ch) in list.withIndex()) {
-                // Something started playing (or recording): stop, so it doesn't take their stream.
-                if (i > 0 && (mode != null || recordings.any { it.status == com.titanejstudios.tuner.data.RecStatus.RECORDING }) && !spareStream()) {
-                    showNotice("Stopped checking 4K channels – something started playing")
-                    break
+            for (again in listOf(false, true)) {
+                val now = if (again) missed else list
+                missed = emptyList()
+                for ((i, ch) in now.withIndex()) {
+                    // A moment between channels, so the provider sees one stream closed before the next.
+                    if (again) delay(6_000) else if (i > 0) delay(2_000)
+                    // Something started playing (or recording): stop, so it doesn't take their stream.
+                    if (streamBusy()) {
+                        stopped = true
+                        break
+                    }
+                    fourKScan = (if (again) "Trying again… " else "Checking 4K channels… ") + "${i + 1} of ${now.size}: ${ch.name}"
+                    val r = withContext(Dispatchers.IO) {
+                        runCatching { com.titanejstudios.tuner.data.StreamProbe.probe(ch.url, com.titanejstudios.tuner.data.Http.USER_AGENT) }
+                    }
+                    val q = r.getOrNull()
+                    if (q != null) {
+                        recordQuality(ch, q.w, q.h, q.mbps)
+                        if (ChannelQuality.verdict(qualityOf(ch)) == ChannelQuality.Verdict.REAL) real++ else notReal++
+                    } else {
+                        missed = missed + ch
+                        val e = r.exceptionOrNull() as? com.titanejstudios.tuner.data.StreamProbe.Failed
+                        fourKMisses = fourKMisses + (ChannelQuality.key(ch.name) to if (e?.offAir == true) ChannelQuality.Miss.OFF_AIR else ChannelQuality.Miss.FAILED)
+                        // Only our own words go in the log: other errors can have the channel's link in them.
+                        if (again) AppLog.info("4K check: ${ch.name} – ${e?.message ?: r.exceptionOrNull()?.javaClass?.simpleName}")
+                    }
                 }
-                fourKScan = "Checking 4K channels… ${i + 1} of ${list.size}: ${ch.name}"
-                val r = withContext(Dispatchers.IO) {
-                    runCatching { com.titanejstudios.tuner.data.StreamProbe.probe(ch.url, com.titanejstudios.tuner.data.Http.USER_AGENT) }.getOrNull()
-                }
-                if (r == null) failed++ else {
-                    recordQuality(ch, r.w, r.h, r.mbps)
-                    if (ChannelQuality.verdict(qualityOf(ch)) == ChannelQuality.Verdict.REAL) real++ else notReal++
-                }
-                // A moment between channels, so the provider sees one stream closed before the next.
-                delay(1_500)
+                if (stopped) break
             }
         } finally {
             fourKScan = null
         }
-        val msg = "4K check: $real real 4K, $notReal not really 4K" + if (failed > 0) ", $failed couldn't be checked" else ""
+        val offAir = missed.count { fourKMisses[ChannelQuality.key(it.name)] == ChannelQuality.Miss.OFF_AIR }
+        val failed = missed.size - offAir
+        val msg = (if (stopped) "Stopped checking – something started playing. So far: " else "4K check: ") +
+            "$real real 4K, $notReal not really 4K" +
+            (if (offAir > 0) ", $offAir off air" else "") + (if (failed > 0) ", $failed couldn't be checked" else "")
         AppLog.info(msg)
         showNotice(msg)
     }

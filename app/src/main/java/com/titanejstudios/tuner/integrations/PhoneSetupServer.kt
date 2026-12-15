@@ -288,7 +288,7 @@ class PhoneSetupServer(
                     form["epg"].orEmpty().trim().ifEmpty { null },
                 )
                 post(Event.SourceAdded(src))
-                respond(out, 200, "text/html", page("Added ✓", "<p><b>${esc(src.name)}</b> is loading on the TV now.</p>" + back()))
+                respond(out, 200, "text/html", page("Added ✓", "<p><b>${esc(src.name)}</b> is on the TV now.</p>" + added()))
             }
             "POST /xtream" -> {
                 val server = form["server"].orEmpty().trim()
@@ -302,7 +302,7 @@ class PhoneSetupServer(
                     form["hls"] == "on", form["epg"].orEmpty().trim().ifEmpty { null },
                 )
                 post(Event.SourceAdded(src))
-                respond(out, 200, "text/html", page("Added ✓", "<p><b>${esc(src.name)}</b> is loading on the TV now.</p>" + back()))
+                respond(out, 200, "text/html", page("Added ✓", "<p><b>${esc(src.name)}</b> is on the TV now.</p>" + added()))
             }
             "POST /settings" -> {
                 store.webhookUrl = form["webhook"].orEmpty().trim().ifEmpty { null }
@@ -481,6 +481,9 @@ state();setInterval(state,4000);
     // ---------------- Pages ----------------
 
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+    /** The TV has left the set-up screen, so this page's code has finished with. */
+    private fun added() = "<p>To add another, open <b>Set up from your phone</b> on the TV again and scan the new code.</p>"
 
     private fun back() = "<p><a href=\"/?t=$setupToken\">← Back</a></p>"
 

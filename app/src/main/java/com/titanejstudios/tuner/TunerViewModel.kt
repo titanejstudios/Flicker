@@ -219,6 +219,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** "Checking 4K channels… 3 of 12" while it runs. */
     var fourKScan by mutableStateOf<String?>(null); internal set
     internal var fourKScanJob: Job? = null
+    /** 4K channels that were tried without an answer (until Flicker closes: they may work next time). */
+    var fourKMisses by mutableStateOf<Map<String, com.titanejstudios.tuner.data.ChannelQuality.Miss>>(emptyMap()); internal set
     val multi = MultiViewController(app)
 
     // ---------------- Navigation ----------------
