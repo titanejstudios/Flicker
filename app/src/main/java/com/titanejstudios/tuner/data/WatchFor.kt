@@ -18,13 +18,10 @@ object WatchFor {
 
     class Match(val channel: Channel, val programme: Programme, val item: Item)
 
-    private fun pattern(words: String): Regex =
-        Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(words.trim().lowercase(Locale.ROOT)) + "(?![\\p{L}\\p{N}])")
-
     /** Whether [p] mentions [words] (whole words, in its title or description). */
     fun mentions(p: Programme, words: String): Boolean {
-        val r = pattern(words)
-        return r.containsMatchIn(p.title.lowercase(Locale.ROOT)) || (p.desc?.lowercase(Locale.ROOT)?.let { r.containsMatchIn(it) } ?: false)
+        val w = words.trim()
+        return PlainText.mentions(p.title, w) || p.desc?.let { PlainText.mentions(it, w) } == true
     }
 
     /**
@@ -42,15 +39,13 @@ object WatchFor {
     ): List<Match> {
         if (items.isEmpty()) return emptyList()
         val until = now + hours * 3_600_000L
-        val regexes = items.map { it to pattern(it.words) }
         val best = LinkedHashMap<String, Match>()
         for (c in channels) {
             val list = epg[c.id] ?: continue
             for (p in list) {
                 if (p.stop <= now || p.start > until) continue
                 val title = p.title.lowercase(Locale.ROOT)
-                val desc = p.desc?.lowercase(Locale.ROOT)
-                val hit = regexes.firstOrNull { (_, r) -> r.containsMatchIn(title) || (desc != null && r.containsMatchIn(desc)) }?.first ?: continue
+                val hit = items.firstOrNull { mentions(p, it.words) } ?: continue
                 val key = title.trim() + "|" + p.start
                 val have = best[key]
                 if (have == null || (c.id in favourites && have.channel.id !in favourites)) best[key] = Match(c, p, hit)

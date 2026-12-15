@@ -29,7 +29,7 @@ object SportFollow {
     fun mentions(title: String, team: String): Boolean {
         val t = team.trim()
         if (t.length < 3) return false
-        return Regex("(^|[^\\p{L}])" + Regex.escape(t) + "($|[^\\p{L}])", RegexOption.IGNORE_CASE).containsMatchIn(title)
+        return PlainText.mentions(title, t, digitsCount = false)
     }
 
     /**

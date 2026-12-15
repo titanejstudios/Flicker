@@ -10,7 +10,9 @@ import com.titanejstudios.tuner.integrations.Tmdb
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -40,22 +42,28 @@ internal suspend fun TunerViewModel.moreLikeThis(info: Tmdb.Info, isSeries: Bool
 }
 
 /** Each of [parts] with where you can watch it: your films or series, or on TV in the next week. */
-internal suspend fun TunerViewModel.matchParts(parts: List<Tmdb.Part>, isSeries: Boolean, loadPlex: Boolean = true): List<LikePick> {
-    if (parts.isEmpty()) return emptyList()
-    if (hasVod) {
-        if (!isSeries && movies == null) loadMovies()
-        if (isSeries && series == null) loadSeries()
+internal suspend fun TunerViewModel.matchParts(parts: List<Tmdb.Part>, isSeries: Boolean, loadPlex: Boolean = true): List<LikePick> =
+    if (isSeries) matchParts(emptyList(), parts, loadPlex).second else matchParts(parts, emptyList(), loadPlex).first
+
+/** The same for films and series together: one look through the guide for both. */
+internal suspend fun TunerViewModel.matchParts(films: List<Tmdb.Part>, shows: List<Tmdb.Part>, loadPlex: Boolean, startLoading: Boolean = true): Pair<List<LikePick>, List<LikePick>> {
+    if (films.isEmpty() && shows.isEmpty()) return emptyList<LikePick>() to emptyList()
+    if (hasVod && startLoading) {
+        if (films.isNotEmpty() && movies == null) loadMovies()
+        if (shows.isNotEmpty() && series == null) loadSeries()
     }
-    val shows = series.orEmpty()
-    val plexIndex = plexIndex(isSeries, load = loadPlex)
+    val myShows = series.orEmpty()
+    val plexFilms = if (films.isEmpty()) emptyMap() else plexIndex(false, load = loadPlex)
+    val plexShows = if (shows.isEmpty()) emptyMap() else plexIndex(true, load = loadPlex)
     val guide = epg
     val chans = allChannels.filter { isAllowed(it) }.associateBy { it.id }
     val now = System.currentTimeMillis()
     return withContext(Dispatchers.Default) {
         // Upcoming programmes by tidied title (the next week of the guide that's loaded).
-        val wanted = parts.map { norm(it.title) }.toSet()
+        val wanted = (films + shows).map { norm(it.title) }.filter { it.isNotEmpty() }.toSet()
         val tv = HashMap<String, Pair<Channel, Programme>>()
         for ((id, list) in guide) {
+            ensureActive()
             val c = chans[id] ?: continue
             for (p in list) {
                 if (p.stop <= now || p.start > now + 7 * 86_400_000L) continue
@@ -66,15 +74,20 @@ internal suspend fun TunerViewModel.matchParts(parts: List<Tmdb.Part>, isSeries:
                 }
             }
         }
-        val showIndex = shows.groupBy { norm(com.titanejstudios.tuner.data.FilmName.parse(it.name).first) }
-        parts.map { part ->
+        val index = if (shows.isEmpty()) emptyMap() else showIndex(myShows)
+        films.map { part ->
             val n = norm(part.title)
             LikePick(
-                part, isSeries,
-                film = if (isSeries) null else findFilmFor(part.title, part.year),
-                show = if (isSeries) showIndex[n]?.let { c -> sameYear(c, part.year) { com.titanejstudios.tuner.data.FilmName.parse(it.name).second } } else null,
+                part, false, film = findFilmFor(part.title, part.year), show = null, onTv = tv[n],
+                plex = plexFilms[n]?.let { c -> sameYear(c, part.year) { it.year } },
+            )
+        } to shows.map { part ->
+            val n = norm(part.title)
+            LikePick(
+                part, true, film = null,
+                show = index[n]?.let { c -> sameYear(c, part.year) { com.titanejstudios.tuner.data.FilmName.parse(it.name).second } },
                 onTv = tv[n],
-                plex = plexIndex[n]?.let { c -> sameYear(c, part.year) { it.year } },
+                plex = plexShows[n]?.let { c -> sameYear(c, part.year) { it.year } },
             )
         }
     }
@@ -222,7 +235,8 @@ private suspend fun TunerViewModel.plexIndex(shows: Boolean, load: Boolean = tru
     fresh()?.let { return it }
     if (!load) return plexIndexCache[k]?.second.orEmpty()
     return plexIndexLock.withLock {
-        fresh() ?: run {
+        // Once started it's finished and kept, even if what asked has been closed (it'd only start again).
+        fresh() ?: withContext(NonCancellable) {
             // Slim copies: a whole library with every description ran a Fire TV Stick out of memory (FLICKER-8).
             val list = runCatching { plexFeature.allOf(shows, slim = true) }.getOrDefault(emptyList())
             val m = withContext(Dispatchers.Default) {
@@ -234,6 +248,10 @@ private suspend fun TunerViewModel.plexIndex(shows: Boolean, load: Boolean = tru
         }
     }
 }
+
+/** Plex has been read in the last hour (or isn't used here), so asking for it takes no time. */
+internal fun TunerViewModel.plexReady(shows: Boolean): Boolean = !plexLinked || activeProfile.kids ||
+    plexIndexCache[if (shows) 1 else 0]?.let { (at, _) -> System.currentTimeMillis() - at < 3_600_000L } == true
 
 /** Every Plex film (or show) you have, for Films & TV's categories (read at most hourly; empty without Plex). */
 internal suspend fun TunerViewModel.plexCatalogue(shows: Boolean): List<com.titanejstudios.tuner.integrations.Plex.Entry> =

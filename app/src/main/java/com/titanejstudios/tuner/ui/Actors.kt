@@ -23,12 +23,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -41,6 +46,7 @@ import com.titanejstudios.tuner.ActorPage
 import com.titanejstudios.tuner.LikePick
 import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.closeActor
+import com.titanejstudios.tuner.keepOrder
 import com.titanejstudios.tuner.pickFromActor
 import kotlinx.coroutines.delay
 
@@ -80,43 +86,53 @@ fun ActorDialog(vm: TunerViewModel, page: ActorPage) {
         runCatching { close.requestFocus() }
     }
     ModalLayer(onDismiss = { vm.closeActor() }) {
-        Column(
-            Modifier.fillMaxWidth(0.94f).widthIn(max = 900.dp).fillMaxHeight(0.94f).wrapContentHeight(Alignment.CenterVertically)
-                .clip(RoundedCornerShape(16.dp)).background(TunerColors.Panel)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 28.dp, vertical = 20.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Headshot(page.name, page.photo, 96.dp)
-                Spacer(Modifier.width(18.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(page.name, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        when {
-                            page.failed -> "Couldn't reach TMDB – try again in a moment"
-                            page.films == null -> "Finding what else they've been in…"
-                            page.films.isEmpty() && page.shows.isNullOrEmpty() -> "Nothing else found"
-                            else -> "Also in – ▶ YOURS first"
-                        },
-                        color = TunerColors.TextSecondary, fontSize = 15.sp,
-                    )
-                }
-                PillButton("Close", { vm.closeActor() }, Modifier.focusRequester(close))
-            }
-            page.films?.takeIf { it.isNotEmpty() }?.let { CreditRow("Films", it) { p -> vm.pickFromActor(p) } }
-            page.shows?.takeIf { it.isNotEmpty() }?.let { CreditRow("Series", it) { p -> vm.pickFromActor(p) } }
-            Spacer(Modifier.height(10.dp))
-            Text("From TMDB", color = TunerColors.TextSecondary, fontSize = 12.sp)
-        }
+        ActorCard(page, close, { vm.closeActor() }) { vm.pickFromActor(it) }
     }
 }
 
 @Composable
-private fun CreditRow(title: String, picks: List<LikePick>, onPick: (LikePick) -> Unit) {
+internal fun ActorCard(page: ActorPage, close: FocusRequester, onClose: () -> Unit, onPick: (LikePick) -> Unit) {
+    Column(
+        Modifier.fillMaxWidth(0.94f).widthIn(max = 900.dp).fillMaxHeight(0.94f).wrapContentHeight(Alignment.CenterVertically)
+            .clip(RoundedCornerShape(16.dp)).background(TunerColors.Panel)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 28.dp, vertical = 20.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Headshot(page.name, page.photo, 96.dp)
+            Spacer(Modifier.width(18.dp))
+            Column(Modifier.weight(1f)) {
+                Text(page.name, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    when {
+                        page.failed -> "Couldn't reach TMDB – try again in a moment"
+                        page.films == null -> "Finding what else they've been in…"
+                        page.films.isEmpty() && page.shows.isNullOrEmpty() -> "Nothing else found"
+                        page.checking -> "Also in – checking which ones you can watch…"
+                        else -> "Also in – ▶ YOURS first"
+                    },
+                    color = TunerColors.TextSecondary, fontSize = 15.sp,
+                )
+            }
+            PillButton("Close", onClose, Modifier.focusRequester(close))
+        }
+        page.films?.takeIf { it.isNotEmpty() }?.let { key(page.id) { CreditRow("Films", it, page.checking, onPick) } }
+        page.shows?.takeIf { it.isNotEmpty() }?.let { key(page.id) { CreditRow("Series", it, page.checking, onPick) } }
+        Spacer(Modifier.height(10.dp))
+        Text("From TMDB", color = TunerColors.TextSecondary, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun CreditRow(title: String, picks: List<LikePick>, checking: Boolean, onPick: (LikePick) -> Unit) {
+    // Yours come to the front as they're found – until you're in the row, then it stays as it is.
+    var touched by remember { mutableStateOf(false) }
+    val last = remember { arrayOf(picks) }
+    val shown = remember(picks, touched) { (if (touched) keepOrder(last[0], picks) else picks).also { last[0] = it } }
     Spacer(Modifier.height(16.dp))
     Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(6.dp))
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(picks.size) { i -> LikeTile(picks[i]) { onPick(picks[i]) } }
+    LazyRow(Modifier.onFocusChanged { if (it.hasFocus) touched = true }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(shown.size) { i -> LikeTile(shown[i], checking = checking) { onPick(shown[i]) } }
     }
 }

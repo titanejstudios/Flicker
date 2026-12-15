@@ -223,7 +223,7 @@ private fun CatchupList(vm: TunerViewModel, ch: Channel, channels: List<Channel>
 }
 
 /** Normalised for matching: lower case, no punctuation, single spaces. */
-private fun plain(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
+private fun plain(s: String) = com.titanejstudios.tuner.data.PlainText.words(s)
 
 /**
  * Searches catch-up on every channel. Every word has to be there (in any order) in the title,

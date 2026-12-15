@@ -1525,6 +1525,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var filmInfoSeries by mutableStateOf(false); private set
     /** An actor's page (opened from the info card's cast): what else they've been in. */
     var actorPage by mutableStateOf<ActorPage?>(null); internal set
+    internal var actorJob: Job? = null
     /** Where Back from the info card goes: back to the actor page (and the card) you came from. */
     internal val infoBack = ArrayList<() -> Unit>()
 
@@ -6736,7 +6737,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     fun closeFilmInfo() {
-        actorPage = null
+        closeActor()
         infoBack.clear()
         filmInfoOpen = false
         filmInfoFromPlex = false
@@ -6777,7 +6778,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** The series the film on the info card belongs to ("Harry Potter Collection" → its films in order). */
     var filmCollection by mutableStateOf<Pair<String, List<SeriesPart>>?>(null); private set
 
-    internal fun norm(t: String) = t.lowercase().replace("&", "and").replace(Regex("[^a-z0-9]"), "")
+    internal fun norm(t: String) = com.titanejstudios.tuner.data.PlainText.letters(t)
 
     /** Your copy of a film called [title] from [year] (a year either side, as releases differ). */
     internal fun findFilmFor(title: String, year: String?): VodItem? = findFilm(title, year)
@@ -6790,6 +6791,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** Your films by tidied-up title (built once per film list – thousands of names). */
     @Volatile private var filmIndexCache: Pair<List<VodItem>, Map<String, List<Pair<VodItem, Int?>>>>? = null
 
+    @Synchronized
     private fun filmIndex(): Map<String, List<Pair<VodItem, Int?>>> {
         val list = movies.orEmpty()
         filmIndexCache?.let { (l, map) -> if (l === list) return map }
@@ -6799,6 +6801,17 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             map.getOrPut(norm(t)) { ArrayList() } += m to y?.toIntOrNull()
         }
         filmIndexCache = list to map
+        return map
+    }
+
+    /** Your series by tidied-up title (built once per series list, like [filmIndex]). */
+    @Volatile private var showIndexCache: Pair<List<SeriesItem>, Map<String, List<SeriesItem>>>? = null
+
+    @Synchronized
+    internal fun showIndex(list: List<SeriesItem>): Map<String, List<SeriesItem>> {
+        showIndexCache?.let { (l, map) -> if (l === list) return map }
+        val map = list.groupBy { norm(FilmName.parse(it.name).first) }
+        showIndexCache = list to map
         return map
     }
 

@@ -18,7 +18,7 @@ object ChannelSearch {
     /** Lower case, prefix gone, number words as digits, words split on anything that isn't a letter or digit. */
     fun words(s: String): List<String> {
         val t = s.lowercase(Locale.ROOT).replace(prefix, "")
-        return t.split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }.map { numberWords[it] ?: it }
+        return PlainText.asciiWords(t).split(' ').filter { it.isNotEmpty() }.map { numberWords[it] ?: it }
     }
 
     /** Just the letters and digits, joined up: "UK | BBC One HD" → "bbc1hd". */

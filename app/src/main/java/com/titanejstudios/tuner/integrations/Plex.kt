@@ -581,11 +581,7 @@ class Plex(private val clientId: String) {
         return System.currentTimeMillis() - t
     }
 
-    private fun norm(s: String) = s.lowercase()
-        .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
-        .replace(Regex("^(the|a|an) "), "")
-        .replace(Regex("\\s+"), " ")
-        .trim()
+    private fun norm(s: String) = com.titanejstudios.tuner.data.PlainText.run { withoutArticle(words(s)) }
 
     private fun entries(md: org.json.JSONArray, s: Server, poster: Boolean): List<Entry> {
         val out = ArrayList<Entry>(md.length())

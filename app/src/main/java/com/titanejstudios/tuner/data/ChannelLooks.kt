@@ -29,6 +29,8 @@ object ChannelLooks {
     private val prefix = Regex("^\\s*(\\[[^]]*]|\\([^)]*\\)|[A-Z]{2,4}\\s*[|:\\-–»]+)\\s*")
     private val tags = Regex("(?i)\\b(fhd|uhd|4k|hd|sd|hevc|h\\.?265|raw|backup|vip|50fps|60fps)\\b|[ᴬ-ᵡ]+|[|]+")
 
+    private val spaces = Regex("\\s{2,}")
+
     private val acronyms = setOf(
         "BBC", "ITV", "TNT", "BT", "CNN", "MTV", "HBO", "AMC", "TLC", "ESPN", "RTE", "RTÉ", "STV", "UTV", "S4C", "NBA", "NFL",
         "UFC", "WWE", "PBS", "ABC", "CBS", "NBC", "CBBC", "GB", "UK", "US", "USA", "TV", "DAZN", "LFC", "MUTV", "QVC", "RT", "TCM",
@@ -38,7 +40,7 @@ object ChannelLooks {
     fun tidy(name: String): String {
         var s = name
         repeat(2) { s = s.replace(prefix, "") }
-        s = s.replace(tags, " ").replace(Regex("\\s{2,}"), " ").trim(' ', '-', '–', ':', '|')
+        s = s.replace(tags, " ").replace(spaces, " ").trim(' ', '-', '–', ':', '|')
         if (s.isEmpty()) return name.trim()
         // Shouting in capitals: make it Title Case (but leave BBC, ITV, TNT and anything with a number alone).
         if (s == s.uppercase() && s.any { it.isLetter() }) {

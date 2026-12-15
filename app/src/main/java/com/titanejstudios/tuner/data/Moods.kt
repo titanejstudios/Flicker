@@ -44,7 +44,7 @@ object Moods {
         if (!wanting) return null
         // The longest phrase that fits wins ("feel good" over "good").
         return all.flatMap { m -> m.spoken.map { m to it } }
-            .filter { (_, phrase) -> Regex("\\b" + Regex.escape(phrase) + "\\b").containsMatchIn(t) }
+            .filter { (_, phrase) -> PlainText.mentions(t, phrase) }
             .maxByOrNull { it.second.length }?.first
     }
 
@@ -56,6 +56,6 @@ object Moods {
         if (mood.maxMinutes > 0) return minutes != null && minutes in 1..mood.maxMinutes
         val text = labels.joinToString(" | ").lowercase(Locale.ROOT)
         if (mood.not.any { it in text }) return false
-        return mood.genres.any { g -> Regex("\\b" + Regex.escape(g) + "\\b").containsMatchIn(text) }
+        return mood.genres.any { g -> PlainText.mentions(text, g) }
     }
 }

@@ -390,12 +390,19 @@ fun UpdateDialog(vm: TunerViewModel, release: com.titanejstudios.tuner.apps.Upda
 
 /** A "More like this" poster: where it is (yours, on TV) or dimmed when it's nowhere yet. */
 @Composable
-fun LikeTile(p: com.titanejstudios.tuner.LikePick, width: androidx.compose.ui.unit.Dp = 96.dp, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+fun LikeTile(
+    p: com.titanejstudios.tuner.LikePick,
+    width: androidx.compose.ui.unit.Dp = 96.dp,
+    onLongClick: (() -> Unit)? = null,
+    /** Not known yet whether you can watch it: not dimmed as if you can't. */
+    checking: Boolean = false,
+    onClick: () -> Unit,
+) {
     FocusSurface(onClick = onClick, onLongClick = onLongClick, baseColor = TunerColors.PanelLight, modifier = Modifier.width(width)) { _ ->
         Column {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
                 AsyncImage(model = p.part.poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                if (!p.available) Box(Modifier.fillMaxSize().background(Color(0x88000000)))
+                if (!p.available && !checking) Box(Modifier.fillMaxSize().background(Color(0x88000000)))
                 val tag = when {
                     p.yours -> "▶ YOURS"
                     p.onTv != null -> "📺 " + hhmm(p.onTv.second.start).let { t -> dayLabel(p.onTv.second.start).take(3).uppercase() + " " + t }
@@ -411,7 +418,7 @@ fun LikeTile(p: com.titanejstudios.tuner.LikePick, width: androidx.compose.ui.un
             }
             Text(
                 p.part.title + (p.part.year?.let { " ($it)" } ?: ""),
-                color = if (p.available) Color.White else TunerColors.TextSecondary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = if (p.available || checking) Color.White else TunerColors.TextSecondary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(4.dp),
             )
         }

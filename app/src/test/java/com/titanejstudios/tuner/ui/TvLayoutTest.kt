@@ -171,6 +171,20 @@ class TvLayoutTest {
     }
 
     @Test
+    fun actorPageListsFilmsWhileStillChecking() {
+        val films = listOf("First Film", "Second Film").map { com.titanejstudios.tuner.LikePick(Tmdb.Part(it, "2024", null), false, null, null, null) }
+        compose.setContent {
+            ActorCard(com.titanejstudios.tuner.ActorPage(1, "Some Actor", null, films, emptyList(), checking = true), androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }, {}) {}
+        }
+        compose.waitForIdle()
+        shot("actor_page")
+        fullyOnScreen("Some Actor")
+        fullyOnScreen("checking which ones you can watch")
+        fullyOnScreen("First Film")
+        fullyOnScreen("Close")
+    }
+
+    @Test
     fun phoneSetupFitsATv() {
         compose.setContent { PhoneSetupContent("http://192.168.100.120:8765/?t=abcdefgh", isPhone = false) {} }
         compose.waitForIdle()

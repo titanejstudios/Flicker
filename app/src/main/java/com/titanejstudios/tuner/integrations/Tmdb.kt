@@ -305,7 +305,7 @@ object Tmdb {
      * ("Dr. Seuss' The Grinch" is the 2018 film, not "The Grinch Musical!"), else TMDB's first.
      */
     internal fun bestMatch(results: org.json.JSONArray, title: String, isSeries: Boolean, year: Int? = null): JSONObject? {
-        fun n(s: String) = s.lowercase().replace("&", "and").replace(Regex("[^a-z0-9]"), "")
+        fun n(s: String) = com.titanejstudios.tuner.data.PlainText.letters(s)
         val want = n(title)
         val top = (0 until minOf(6, results.length())).mapNotNull { results.optJSONObject(it) }
         if (top.isEmpty() || want.isEmpty()) return top.firstOrNull()
@@ -328,7 +328,7 @@ object Tmdb {
      * the better-known 1995 one. Null when there's no recent one (then [bestMatch] picks).
      */
     internal fun newestMatch(results: org.json.JSONArray, title: String, isSeries: Boolean, nowYear: Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)): JSONObject? {
-        fun n(s: String) = s.lowercase().replace("&", "and").replace(Regex("[^a-z0-9]"), "")
+        fun n(s: String) = com.titanejstudios.tuner.data.PlainText.letters(s)
         val want = n(title)
         if (want.isEmpty()) return null
         val dateKey = if (isSeries) "first_air_date" else "release_date"

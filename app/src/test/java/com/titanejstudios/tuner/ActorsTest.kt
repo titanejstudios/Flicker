@@ -35,6 +35,22 @@ class ActorsTest {
     }
 
     @Test
+    fun yoursComeFirstUntilYoureInTheRow() {
+        val parts = listOf("New", "Middle", "Old").map { Tmdb.Part(it, "2020", null) }
+        fun picks(mine: String?) = parts.map { p ->
+            LikePick(p, false, if (p.title == mine) com.titanejstudios.tuner.data.VodItem("1", p.title, null, "Films", "", null) else null, null, null)
+        }
+        val before = picks(null).yoursFirst()
+        assertEquals(listOf("New", "Middle", "Old"), before.map { it.part.title })
+        val after = picks("Old").yoursFirst()
+        assertEquals(listOf("Old", "New", "Middle"), after.map { it.part.title })
+        // Already in the row: the same places, with the label added.
+        val kept = keepOrder(before, after)
+        assertEquals(listOf("New", "Middle", "Old"), kept.map { it.part.title })
+        assertTrue(kept.last().yours)
+    }
+
+    @Test
     fun playingThemselves() {
         assertTrue(Tmdb.playsThemselves("Himself"))
         assertTrue(Tmdb.playsThemselves("Self - Guest"))

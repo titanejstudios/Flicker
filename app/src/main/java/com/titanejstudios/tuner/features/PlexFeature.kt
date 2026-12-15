@@ -347,7 +347,7 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
 
     /** Your Plex copy of a film or show called [title] (its year preferred), found by searching Plex. */
     suspend fun findTitle(title: String, year: String?, shows: Boolean, kidsOnly: Boolean = false): Plex.Entry? = withContext(Dispatchers.IO) {
-        fun n(s: String) = com.titanejstudios.tuner.data.FilmName.parse(s).first.lowercase().replace("&", "and").replace(Regex("[^a-z0-9]"), "")
+        fun n(s: String) = com.titanejstudios.tuner.data.PlainText.letters(com.titanejstudios.tuner.data.FilmName.parse(s).first)
         runCatching {
             if (servers.isEmpty()) activeToken()?.let { servers = client().servers(it) }
             val want = n(title)
