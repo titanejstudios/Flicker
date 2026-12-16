@@ -457,7 +457,7 @@ private fun Shell(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Un
                 }
             }
         }
-        app.actor?.let { (name, films) -> ActorFilms(app, name, films) }
+        app.actor?.let { ActorPage(app, it) }
         if (app.saverOn) Screensaver(app)
         app.pinPrompt?.let { (why, _) -> PinPrompt(app, why) }
         if (app.askWhoIsWatching && app.config.profiles.size > 1) WhoIsWatching(app)
@@ -743,32 +743,6 @@ private fun SubtitlePicker(app: AppState, hits: List<com.titanejstudios.tuner.in
                 Text("${h.language} · ${h.downloads} downloads", color = Soft, fontSize = 11.sp)
             }
             Pill("Cancel") { app.subtitleHits = null }
-        }
-    }
-}
-
-
-/** What else an actor's in (the films you have can be played). */
-@Composable
-private fun ActorFilms(app: AppState, name: String, films: List<Pair<com.titanejstudios.tuner.integrations.Tmdb.Part, com.titanejstudios.tuner.data.VodItem?>>) {
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).clickable { app.actor = null }, contentAlignment = Alignment.Center) {
-        Column(Modifier.fillMaxWidth(0.8f).clip(RoundedCornerShape(16.dp)).background(Panel).clickable(enabled = false) {}.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("$name's films", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Pill("Close") { app.actor = null }
-            }
-            Text("The ones you have are first – click to play.", color = Soft, fontSize = 13.sp)
-            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(films.size) { i ->
-                    val (p, mine) = films[i]
-                    PosterTile(p.title, p.poster, if (mine != null) "In library" else p.year, width = 130.dp) {
-                        if (mine != null) {
-                            app.actor = null
-                            app.playFilm(mine)
-                        } else app.say("${p.title} isn't in your films")
-                    }
-                }
-            }
         }
     }
 }
