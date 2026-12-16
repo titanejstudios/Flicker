@@ -1,5 +1,9 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.data.CatIndex
+import com.titanejstudios.tuner.data.Cell
+import com.titanejstudios.tuner.data.browseRows
+import com.titanejstudios.tuner.data.tidyEpisodeTitle
 import com.titanejstudios.tuner.openPlexItemInfo
 import com.titanejstudios.tuner.openMovieInfo
 import com.titanejstudios.tuner.openLikePickInfo
@@ -779,22 +783,6 @@ val paneA: @Composable (Modifier) -> Unit = { pane ->
             onDismiss = { resumeAsk = null },
         )
     }
-}
-
-private val episodeCode = Regex("^(?:[Ss]\\d{1,2}\\s*[Ee]\\d{1,3}|\\d{1,2}x\\d{1,3}|[Ee]\\d{1,3})")
-
-/**
- * "History 101 - S01E03 - The Rise of China" → "The Rise of China": the series' name and the
- * episode code off the front (the number's already shown). Falls back to "Episode 3".
- */
-internal fun tidyEpisodeTitle(title: String, seriesName: String, number: Int): String {
-    var t = title.trim()
-    val name = com.titanejstudios.tuner.data.SmartCategories.parse(seriesName).first.trim()
-    if (name.isNotEmpty() && t.startsWith(name, ignoreCase = true)) t = t.substring(name.length)
-    t = t.trimStart(' ', '-', '–', ':', '|', '.')
-    episodeCode.find(t)?.let { t = t.substring(it.range.last + 1) }
-    t = t.trimStart(' ', '-', '–', ':', '|', '.').trim()
-    return t.ifEmpty { "Episode $number" }
 }
 
 /** The series page's buttons: My list, ⭐ Follow, ✓ Watched…, and ℹ About it (the info card). */

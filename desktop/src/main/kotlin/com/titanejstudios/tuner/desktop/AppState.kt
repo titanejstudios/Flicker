@@ -737,22 +737,59 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         }
     }
 
-    /** "What else are they in?": an actor's films, the ones you have first. */
-    var actor by mutableStateOf<Pair<String, List<Pair<com.titanejstudios.tuner.integrations.Tmdb.Part, VodItem?>>>?>(null)
+    /** "What else are they in?": an actor's films and series, the ones in your library first. */
+    var actor by mutableStateOf<PcActor?>(null)
 
-    fun openActor(id: Long, name: String) {
+    fun openActor(id: Long, name: String, photo: String? = null) {
         val key = Keys.TMDB_KEY.ifBlank { return say("Film info needs the TMDB key") }
         val films = movies.orEmpty()
+        val shows = series.orEmpty()
+        actor = PcActor(name, photo, null, null)
         scope.launch {
-            val list = withContext(Dispatchers.IO) {
-                fun norm(s: String) = com.titanejstudios.tuner.data.FilmName.parse(s).first.lowercase().filter { it.isLetterOrDigit() }
-                val by = films.groupBy { norm(it.name) }
-                runCatching { com.titanejstudios.tuner.integrations.Tmdb.personFilms(key, id) }.getOrDefault(emptyList())
-                    .map { p -> p to by[norm(p.title)]?.firstOrNull() }
-                    .sortedBy { if (it.second != null) 0 else 1 }
+            val c = withContext(Dispatchers.IO) { runCatching { com.titanejstudios.tuner.integrations.Tmdb.personCredits(key, id) }.getOrNull() }
+            if (actor?.name != name) return@launch
+            val (f, sh) = withContext(Dispatchers.Default) {
+                matchParts(c?.films.orEmpty(), films) { it.name } to matchParts(c?.shows.orEmpty(), shows) { it.name }
             }
-            actor = name to list
+            actor = PcActor(name, photo, f, sh)
         }
+    }
+
+    /** Flicker's own categories: TMDB details for each title, looked up in the background. */
+    val titleFacts by lazy { PcTitleFacts(java.io.File(System.getProperty("user.home"), ".tuner"), scope) }
+
+    /** Netflix's UK Top 10 this week (null until it's in). */
+    var top10 by mutableStateOf<com.titanejstudios.tuner.integrations.NetflixTop10.Chart?>(null)
+    private var top10Asked = false
+
+    fun loadTop10() {
+        if (top10Asked) return
+        top10Asked = true
+        scope.launch {
+            top10 = withContext(Dispatchers.IO) {
+                runCatching { com.titanejstudios.tuner.integrations.NetflixTop10.uk(java.io.File(System.getProperty("user.home"), ".tuner")) }.getOrNull()
+            }
+        }
+    }
+
+    /** Opens a film's page on Films. */
+    fun showFilm(m: VodItem) {
+        openFilmId = m.id
+        page = Page.Films
+    }
+
+    /** Opens a series' page on Series. */
+    fun showSeries(s: SeriesItem) {
+        openSeriesId = s.id
+        page = Page.Series
+    }
+
+    /** Marks these episodes watched. */
+    fun markEpisodesWatched(ids: List<String>) {
+        val t = System.currentTimeMillis()
+        config.resume = config.resume - ids.toSet()
+        config.done = config.done + ids.associateWith { t }
+        changed()
     }
 
     // ---------------- Plex extras ----------------

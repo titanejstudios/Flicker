@@ -1,8 +1,8 @@
 package com.titanejstudios.tuner
 
 import com.titanejstudios.tuner.integrations.Tmdb
-import com.titanejstudios.tuner.ui.CatIndex
-import com.titanejstudios.tuner.ui.buildCatIndex
+import com.titanejstudios.tuner.data.CatIndex
+import com.titanejstudios.tuner.data.buildCatIndex
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -64,7 +64,7 @@ class ActorsTest {
         val all = listOf("Train to Busan - 2016", "F1 - 2025", "F1 - 2025", "F1 4K - 2025")
         val cat = mapOf(0 to "Action", 1 to "Action", 2 to "Recently added", 3 to "4K Films")
         val ix = buildCatIndex(all.indices.toList(), emptyList(), false, { all[it] }, { cat.getValue(it) }, emptySet(), emptySet(), emptySet()) { null }
-        val names = ix.cells(CatIndex.ALL_ID, all.indices.toList()).map { c -> all[(c as com.titanejstudios.tuner.ui.Cell.Own<Int>).v] }
+        val names = ix.cells(CatIndex.ALL_ID, all.indices.toList()).map { c -> all[(c as com.titanejstudios.tuner.data.Cell.Own<Int>).v] }
         assertEquals(listOf("Train to Busan - 2016", "F1 - 2025", "F1 4K - 2025"), names)
         // Still in the provider's own categories it was listed in.
         assertEquals(listOf(2), ix.own["p:Recently added"])

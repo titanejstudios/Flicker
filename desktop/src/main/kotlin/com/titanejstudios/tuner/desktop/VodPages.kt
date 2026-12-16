@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,7 +42,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.titanejstudios.tuner.data.CatIndex
+import com.titanejstudios.tuner.data.Cell
 import com.titanejstudios.tuner.data.Episode
+import com.titanejstudios.tuner.data.buildCatIndex
+import com.titanejstudios.tuner.data.tidyEpisodeTitle
 import com.titanejstudios.tuner.data.FilmName
 import com.titanejstudios.tuner.data.SeriesItem
 import com.titanejstudios.tuner.data.VodItem
@@ -52,14 +57,18 @@ import kotlinx.coroutines.withContext
 
 private const val ALL_CATS = "All"
 private const val MY_LIST = "★ My list"
+private const val TOP10 = "top10"
 
 /** Film and series names without the provider's clutter ("EN - ", "[4K]"). */
 private fun tidy(name: String): String = runCatching { FilmName.parse(name).first }.getOrDefault(name).ifBlank { name }
 
+/** A line in the category list: a category, or a section's heading. */
+private class CatRow(val id: String, val label: String, val header: Boolean = false)
+
 @Composable
 private fun CatalogueLayout(
     title: String,
-    categories: List<String>,
+    categories: List<CatRow>,
     category: String,
     onCategory: (String) -> Unit,
     search: String,
@@ -68,16 +77,20 @@ private fun CatalogueLayout(
     content: @Composable () -> Unit,
 ) {
     Row(Modifier.fillMaxSize().padding(top = 14.dp)) {
-        Column(Modifier.width(220.dp).fillMaxHeight().padding(start = 12.dp)) {
+        Column(Modifier.width(230.dp).fillMaxHeight().padding(start = 12.dp)) {
             Text(title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
             OutlinedTextField(search, onSearch, singleLine = true, placeholder = { Text("Search") }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                items(categories, key = { it }) { g ->
-                    val sel = g == category && search.isBlank()
+                items(categories, key = { it.id }) { g ->
+                    if (g.header) {
+                        Text(g.label, color = Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 2.dp))
+                        return@items
+                    }
+                    val sel = g.id == category && search.isBlank()
                     Text(
-                        g, color = if (sel) Color.White else Soft, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        g.label, color = if (sel) Color.White else Soft, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (sel) Sky.copy(alpha = 0.35f) else Color.Transparent)
-                            .clickable { onCategory(g) }.padding(horizontal = 12.dp, vertical = 9.dp),
+                            .clickable { onCategory(g.id) }.padding(horizontal = 12.dp, vertical = 9.dp),
                     )
                 }
             }
@@ -88,15 +101,67 @@ private fun CatalogueLayout(
     }
 }
 
+/**
+ * The category list: All, My list, Netflix's Top 10, then Flicker's own categories by section
+ * (worked out like the TV's – genres, new, by decade, languages, 4K, Christmas…) and your
+ * provider's own lists last. Before they're worked out, your provider's.
+ */
+private fun <T> catRows(index: CatIndex<T>?, all: List<T>, categoryOf: (T) -> String, myList: Boolean, top10: Boolean): List<CatRow> = buildList {
+    add(CatRow(ALL_CATS, "All"))
+    if (myList) add(CatRow(MY_LIST, MY_LIST))
+    if (top10) add(CatRow(TOP10, "🔥 Netflix Top 10"))
+    if (index == null) {
+        all.map(categoryOf).distinct().forEach { add(CatRow(it, it)) }
+        return@buildList
+    }
+    index.cats.groupBy { it.section }.forEach { (section, cats) ->
+        if (section.isNotEmpty()) add(CatRow("§$section", section, header = true))
+        cats.forEach { add(CatRow(it.id, it.label + "  ·  " + it.count)) }
+    }
+}
+
+/** Flicker's categories for [all], worked out in the background (again now and then as TMDB details arrive). */
+@Composable
+private fun <T> rememberIndex(app: AppState, all: List<T>, isSeries: Boolean, nameOf: (T) -> String, categoryOf: (T) -> String): CatIndex<T>? {
+    val facts = app.titleFacts
+    LaunchedEffect(all) { if (all.isNotEmpty()) facts.start(all.map(nameOf), isSeries) }
+    val step = facts.version / 25
+    val index by produceState<CatIndex<T>?>(null, all, step, facts.progress == null) {
+        if (all.isEmpty()) return@produceState
+        value = withContext(Dispatchers.Default) {
+            runCatching { buildCatIndex(all, emptyList(), isSeries, nameOf, categoryOf, emptySet(), emptySet(), emptySet()) { facts.byKey(it) } }.getOrNull()
+        } ?: value
+    }
+    return index
+}
+
+/** The sort buttons, and how far the TMDB look-ups have got. */
+@Composable
+private fun SortBar(app: AppState, sort: PcSort, onSort: (PcSort) -> Unit, trailing: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PcSort.entries.forEach { o -> Pill(o.label, selected = o == sort) { onSort(o) } }
+        app.titleFacts.progress?.let { (done, of) ->
+            Text(String.format(java.util.Locale.UK, "Sorting into categories… %,d of %,d", done, of), color = Soft, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
+        }
+        Spacer(Modifier.weight(1f))
+        trailing()
+    }
+}
+
 @Composable
 fun FilmsPage(app: AppState) {
-    LaunchedEffect(Unit) { app.loadVod() }
+    LaunchedEffect(Unit) {
+        app.loadVod()
+        app.loadTop10()
+    }
     var category by remember { mutableStateOf(ALL_CATS) }
     var search by remember { mutableStateOf("") }
+    var sort by remember { mutableStateOf(PcSort.Usual) }
     var open by remember { mutableStateOf<VodItem?>(null) }
     var showEverything by remember { mutableStateOf(false) }
     val films = app.movies.orEmpty()
-    // Opened from the player's "Go to film page".
+    val facts = app.titleFacts
+    // Opened from the player's "Go to film page", an actor's page or More like this.
     LaunchedEffect(app.openFilmId, films) {
         val id = app.openFilmId
         if (id != null && films.isNotEmpty()) {
@@ -104,52 +169,61 @@ fun FilmsPage(app: AppState) {
             app.openFilmId = null
         }
     }
+    val index = rememberIndex(app, films, false, { it.name }, { it.category })
     val myList = remember(app.listsVersion) { app.watchlist.filter { !it.isSeries }.map { it.id }.toSet() }
-    val categories = remember(films, myList) { listOf(ALL_CATS) + (if (myList.isNotEmpty()) listOf(MY_LIST) else emptyList()) + films.map { it.category }.distinct() }
-    val shown = remember(films, category, search, myList) {
+    val top = remember(app.top10, films) { app.top10?.films?.let { pcTop10(it, films) { f -> f.name } }.orEmpty() }
+    val ranks = remember(top) { top.associate { (r, m) -> m.id to r } }
+    val categories = remember(index, films, myList, top) { catRows(index, films, { it.category }, myList.isNotEmpty(), top.isNotEmpty()) }
+    val shown = remember(films, index, category, search, myList, top, sort, facts.version / 25) {
         val q = search.trim().lowercase()
-        when {
+        val base = when {
             q.isNotEmpty() -> films.filter { it.name.lowercase().contains(q) }
             category == MY_LIST -> films.filter { it.id in myList }
+            category == TOP10 -> top.map { it.second }
+            index != null -> index.cells(category, films).mapNotNull { (it as? Cell.Own<VodItem>)?.v }
             category == ALL_CATS -> films
             else -> films.filter { it.category == category }
-        }.take(3000)
+        }
+        (if (category == TOP10 && q.isEmpty()) base else pcSorted(base, sort, false, facts, { it.name }) { it.rating?.toDoubleOrNull() ?: 0.0 }).take(3000)
     }
     CatalogueLayout("Films", categories, category, { category = it; search = "" }, search, { search = it }, app.movies == null) {
         if (films.isEmpty()) Text("No films from your provider (films need an Xtream login).", color = Soft, fontSize = 15.sp, modifier = Modifier.padding(12.dp))
-        LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(shown, key = { it.id }) { m ->
-                val r = app.config.resume[m.id]
-                WithMenu(
-                    listOfNotNull(
-                        "▶ Play" to { app.playFilm(m) },
-                        if (r != null) "⏮ Play from the start" to { app.playFilm(m, fromStart = true) } else null,
-                        (if (app.inWatchlist(m.id)) "✓ Remove from My list" else "+ Add to My list") to { app.toggleWatchlist(WatchItem.of(m, System.currentTimeMillis())) },
-                        if (app.downloadFor(m.id) == null) "⤓ Download" to { app.download(m.id, tidy(m.name), m.category, m.poster, m.url) } else null,
-                        "ⓘ Details" to { open = m },
-                        "📚 Add to a collection…" to { app.collectingItem = WatchItem.of(m, System.currentTimeMillis()) },
-                    ),
-                ) {
-                    PosterTile(tidy(m.name), m.poster, m.rating?.let { "★ $it" }, progress = r?.let { if (it.dur > 0) it.pos.toFloat() / it.dur else null }) { open = m }
+        else Column {
+            SortBar(app, sort, { sort = it }) {
+                if (app.plexLinked) Pill("Plex + provider") { showEverything = true }
+                // 🎲 Surprise me: a well-rated film you haven't watched.
+                Pill("🎲 Surprise me", selected = true) {
+                    val pool = films.filter { ((facts.get(it.name, false)?.score ?: it.rating?.toDoubleOrNull()) ?: 0.0) >= 7.0 && it.id !in app.config.done && it.id !in app.config.resume && app.thumbOf(it.name) >= 0 }
+                        .ifEmpty { films.filter { it.id !in app.config.done } }
+                    pool.randomOrNull()?.let { open = it }
+                }
+            }
+            LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                items(shown, key = { it.id }) { m ->
+                    val r = app.config.resume[m.id]
+                    WithMenu(
+                        listOfNotNull(
+                            "▶ Play" to { app.playFilm(m) },
+                            if (r != null) "⏮ Play from the start" to { app.playFilm(m, fromStart = true) } else null,
+                            (if (app.inWatchlist(m.id)) "✓ Remove from My list" else "+ Add to My list") to { app.toggleWatchlist(WatchItem.of(m, System.currentTimeMillis())) },
+                            if (app.downloadFor(m.id) == null) "⤓ Download" to { app.download(m.id, tidy(m.name), m.category, m.poster, m.url) } else null,
+                            "ⓘ Details" to { open = m },
+                            "📚 Add to a collection…" to { app.collectingItem = WatchItem.of(m, System.currentTimeMillis()) },
+                        ),
+                    ) {
+                        val caption = ranks[m.id]?.takeIf { category == TOP10 }?.let { "#$it in the UK" } ?: pcRating(facts, m.name, false, m.rating)
+                        PosterTile(tidy(m.name), m.poster, caption, progress = r?.let { if (it.dur > 0) it.pos.toFloat() / it.dur else null }) { open = m }
+                    }
                 }
             }
         }
-        // 🎲 Surprise me: a well-rated film you haven't watched.
-        if (films.isNotEmpty()) Box(Modifier.fillMaxSize()) {
-            if (app.plexLinked) Pill("Plex + provider", modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 150.dp)) { showEverything = true }
-            Pill("🎲 Surprise me", selected = true, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
-                val pool = films.filter { (it.rating?.toDoubleOrNull() ?: 0.0) >= 7.0 && it.id !in app.config.done && it.id !in app.config.resume && app.thumbOf(it.name) >= 0 }
-                    .ifEmpty { films.filter { it.id !in app.config.done } }
-                pool.randomOrNull()?.let { open = it }
-            }
-        }
     }
-    open?.let { m -> FilmDetail(app, m) { open = null } }
+    open?.let { m -> FilmDetail(app, m, onOpen = { open = it }) { open = null } }
     if (showEverything) Everything(app, onOpen = { open = it }) { showEverything = false }
 }
 
 @Composable
-private fun FilmDetail(app: AppState, m: VodItem, onClose: () -> Unit) {
+private fun FilmDetail(app: AppState, m: VodItem, onOpen: (VodItem) -> Unit, onClose: () -> Unit) {
     var info by remember(m.id) { mutableStateOf<Tmdb.Info?>(null) }
     LaunchedEffect(m.id) {
         if (Keys.TMDB_KEY.isNotBlank()) info = withContext(Dispatchers.IO) { runCatching { Tmdb.lookup(Keys.TMDB_KEY, m.name, false) }.getOrNull() }
@@ -173,15 +247,7 @@ private fun FilmDetail(app: AppState, m: VodItem, onClose: () -> Unit) {
                     color = Gold, fontSize = 14.sp,
                 )
                 info?.overview?.let { Text(it, color = Soft, fontSize = 15.sp) }
-                // The cast: click a name for what else they're in.
-                val castIds = info?.castIds.orEmpty()
-                if (castIds.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item { Text("With", color = Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
-                    items(castIds.size) { i ->
-                        val (id, name) = castIds[i]
-                        Pill(name) { app.openActor(id, name) }
-                    }
-                } else info?.cast?.take(6)?.takeIf { it.isNotEmpty() }?.let { Text("With " + it.joinToString(", "), color = Soft, fontSize = 13.sp) }
+                if (info?.castIds.isNullOrEmpty()) info?.cast?.take(6)?.takeIf { it.isNotEmpty() }?.let { Text("With " + it.joinToString(", "), color = Soft, fontSize = 13.sp) }
                 // The rest of its film series, in order (the ones you have can be played).
                 val inf = info
                 var parts by remember(m.id) { mutableStateOf<List<Pair<Tmdb.Part, VodItem?>>>(emptyList()) }
@@ -230,6 +296,8 @@ private fun FilmDetail(app: AppState, m: VodItem, onClose: () -> Unit) {
                     if (!app.kids) Pill("👪 Recommend to the family") { app.recommendToFamily(WatchItem.of(m, System.currentTimeMillis())) }
                     Pill("📚 Collection…") { app.collectingItem = WatchItem.of(m, System.currentTimeMillis()) }
                 }
+                // More like this, and the cast (click someone for what else they've been in).
+                info?.let { TmdbExtras(app, it, isSeries = false, onOpenFilm = onOpen) }
             }
         }
     }
@@ -251,11 +319,16 @@ fun DetailOverlay(onClose: () -> Unit, content: @Composable () -> Unit) {
 
 @Composable
 fun SeriesPage(app: AppState) {
-    LaunchedEffect(Unit) { app.loadVod() }
+    LaunchedEffect(Unit) {
+        app.loadVod()
+        app.loadTop10()
+    }
     var category by remember { mutableStateOf(ALL_CATS) }
     var search by remember { mutableStateOf("") }
+    var sort by remember { mutableStateOf(PcSort.Usual) }
     val all = app.series.orEmpty()
-    // Opened from Home's My list.
+    val facts = app.titleFacts
+    // Opened from Home's My list, an actor's page or More like this.
     val requested = app.openSeriesId
     var open by remember { mutableStateOf<SeriesItem?>(null) }
     LaunchedEffect(requested, all) {
@@ -264,16 +337,22 @@ fun SeriesPage(app: AppState) {
             app.openSeriesId = null
         }
     }
+    val index = rememberIndex(app, all, true, { it.name }, { it.category })
     val myList = remember(app.listsVersion) { app.watchlist.filter { it.isSeries }.map { it.id }.toSet() }
-    val categories = remember(all, myList) { listOf(ALL_CATS) + (if (myList.isNotEmpty()) listOf(MY_LIST) else emptyList()) + all.map { it.category }.distinct() }
-    val shown = remember(all, category, search, myList) {
+    val top = remember(app.top10, all) { app.top10?.tv?.let { pcTop10(it, all) { s -> s.name } }.orEmpty() }
+    val ranks = remember(top) { top.associate { (r, s) -> s.id to r } }
+    val categories = remember(index, all, myList, top) { catRows(index, all, { it.category }, myList.isNotEmpty(), top.isNotEmpty()) }
+    val shown = remember(all, index, category, search, myList, top, sort, facts.version / 25) {
         val q = search.trim().lowercase()
-        when {
+        val base = when {
             q.isNotEmpty() -> all.filter { it.name.lowercase().contains(q) }
             category == MY_LIST -> all.filter { it.id in myList }
+            category == TOP10 -> top.map { it.second }
+            index != null -> index.cells(category, all).mapNotNull { (it as? Cell.Own<SeriesItem>)?.v }
             category == ALL_CATS -> all
             else -> all.filter { it.category == category }
-        }.take(3000)
+        }
+        (if (category == TOP10 && q.isEmpty()) base else pcSorted(base, sort, true, facts, { it.name }) { it.rating?.toDoubleOrNull() ?: 0.0 }).take(3000)
     }
     val o = open
     if (o != null) {
@@ -282,8 +361,14 @@ fun SeriesPage(app: AppState) {
     }
     CatalogueLayout("Series", categories, category, { category = it; search = "" }, search, { search = it }, app.series == null) {
         if (all.isEmpty()) Text("No series from your provider (series need an Xtream login).", color = Soft, fontSize = 15.sp, modifier = Modifier.padding(12.dp))
-        LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(shown, key = { it.id }) { s -> PosterTile(tidy(s.name), s.cover, s.rating?.let { "★ $it" }) { open = s } }
+        else Column {
+            SortBar(app, sort, { sort = it }) {}
+            LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                items(shown, key = { it.id }) { s ->
+                    val caption = ranks[s.id]?.takeIf { category == TOP10 }?.let { "#$it in the UK" } ?: pcRating(facts, s.name, true, s.rating)
+                    PosterTile(tidy(s.name), s.cover, caption) { open = s }
+                }
+            }
         }
     }
 }
@@ -301,6 +386,13 @@ private fun SeriesDetail(app: AppState, s: SeriesItem, onBack: () -> Unit) {
     }
     val inList = remember(app.listsVersion) { app.inWatchlist(s.id) }
     val list = episodes
+    // TMDB's details: the cast and More like this, under ℹ About it.
+    var info by remember(s.id) { mutableStateOf<Tmdb.Info?>(null) }
+    var about by remember(s.id) { mutableStateOf(false) }
+    LaunchedEffect(s.id) {
+        if (Keys.TMDB_KEY.isNotBlank()) info = withContext(Dispatchers.IO) { runCatching { Tmdb.lookup(Keys.TMDB_KEY, s.name, true) }.getOrNull() }
+    }
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().padding(24.dp)) {
         Row(verticalAlignment = Alignment.Top) {
             Box(Modifier.width(160.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(PanelLight)) {
@@ -318,6 +410,17 @@ private fun SeriesDetail(app: AppState, s: SeriesItem, onBack: () -> Unit) {
                     if (list != null && last != null) Pill("▶ Carry on: S${last.season} E${last.number}", selected = true) { app.playEpisode(s, list, list.indexOf(last)) }
                     else if (!list.isNullOrEmpty()) Pill("▶ Play from the start", selected = true) { app.playEpisode(s, list, 0, fromStart = true) }
                     Pill(if (inList) "✓ In My list" else "+ My list") { app.toggleWatchlist(WatchItem.of(s, System.currentTimeMillis())) }
+                    if (!list.isNullOrEmpty()) {
+                        Pill("✓ Season $season watched") {
+                            app.markEpisodesWatched(list.filter { it.season == season }.map { it.id })
+                            app.say("Season $season marked watched")
+                        }
+                        Pill("✓ Whole series watched") {
+                            app.markEpisodesWatched(list.map { it.id })
+                            app.say("${tidy(s.name)} marked watched")
+                        }
+                    }
+                    if (info != null) Pill("ℹ About it") { about = true }
                 }
             }
         }
@@ -339,7 +442,7 @@ private fun SeriesDetail(app: AppState, s: SeriesItem, onBack: () -> Unit) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(eps, key = { it.id }) { e ->
                 val r = app.config.resume[e.id]
-                val done = (app.config.done[e.id] ?: 0L) > 0L
+                val done = (app.config.done[e.id] ?: 0L) > 0L || (r != null && r.dur > 0 && r.pos >= r.dur * 9 / 10)
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Panel).clickable { app.playEpisode(s, list, list.indexOf(e)) }.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -350,7 +453,7 @@ private fun SeriesDetail(app: AppState, s: SeriesItem, onBack: () -> Unit) {
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("${e.number}. ${e.title}" + if (done) "  ✓" else "", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text((if (done) "✓ " else "") + "${e.number}. ${tidyEpisodeTitle(e.title, s.name, e.number)}", color = if (done) Soft else Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         e.plot?.let { Text(it, color = Soft, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                         if (e.durationSecs > 0) Text("${e.durationSecs / 60} min", color = Soft, fontSize = 12.sp)
                     }
@@ -358,6 +461,22 @@ private fun SeriesDetail(app: AppState, s: SeriesItem, onBack: () -> Unit) {
                 }
             }
         }
+    }
+    val inf = info
+    if (about && inf != null) DetailOverlay({ about = false }) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(inf.title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+            Text(
+                listOfNotNull(
+                    inf.year, inf.seasons?.let { if (it == 1) "1 season" else "$it seasons" }, inf.episodes?.let { "$it episodes" },
+                    inf.rating?.let { String.format(java.util.Locale.UK, "★ %.1f", it) }, inf.genres.take(3).joinToString(", ").ifEmpty { null },
+                ).joinToString("  ·  "),
+                color = Gold, fontSize = 14.sp,
+            )
+            inf.overview?.let { Text(it, color = Soft, fontSize = 15.sp) }
+            TmdbExtras(app, inf, isSeries = true, onOpenFilm = { about = false; app.showFilm(it) })
+        }
+    }
     }
 }
 
