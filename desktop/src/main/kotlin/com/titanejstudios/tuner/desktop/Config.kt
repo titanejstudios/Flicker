@@ -148,6 +148,14 @@ class Config {
     var vodHidden: Set<String> get() = moreList("vodHidden").toSet(); set(v) { more.put("vodHidden", JSONArray(v.toList())) }
     var vodHiddenAt: Long get() = more.optLong("vodHiddenAt"); set(v) { more.put("vodHiddenAt", v) }
 
+    /** 🔎 Watch for: words to look out for in the guide ("words" or "words\t1" to record too), shared with the TVs. */
+    var watchFor: List<String> get() = moreList("watchFor"); set(v) { more.put("watchFor", JSONArray(v)) }
+    /** Spoiler shield: your teams' started matches lose their score until watched (shared with the TVs). */
+    var spoilerShield: Boolean get() = more.optBoolean("spoilerShield", true); set(v) { more.put("spoilerShield", v) }
+    var spoilerSeen: Set<String> get() = moreList("spoilerSeen").toSet(); set(v) { more.put("spoilerSeen", JSONArray(v.toList().takeLast(200))) }
+    /** What each "4K" channel really sends (ChannelQuality), from the TVs and this PC's own checks. */
+    var channelQualityJson: String get() = moreStr("chanq", "{}"); set(v) { more.put("chanq", v) }
+
     /** A setting shared with the TVs: when it last changed (0: never sent), and its value as last seen. */
     fun prefStamp(k: String): Long = more.optLong("ps_$k")
     fun setPrefStamp(k: String, at: Long) { more.put("ps_$k", at) }

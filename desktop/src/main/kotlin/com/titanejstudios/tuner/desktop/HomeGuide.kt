@@ -100,6 +100,7 @@ fun HomePage(app: AppState) {
         com.titanejstudios.tuner.data.Recommend.yourShowsTonight(app.visibleChannels, app.guide, app.taste, now)
     }
     val missed = remember(minute / 10, app.guide, tv, app.profileId) { app.missed(now) }
+    val watchFor = remember(minute / 10, app.guide, app.listsVersion) { if (app.config.watchFor.isEmpty()) emptyList() else app.watchForMatches() }
     val because = remember(app.movies, version) { if (app.kids) null else app.becauseFilms() }
     LaunchedEffect(app.movies, app.series) { app.loadTrending() }
     val trending = if (app.kids) emptyList() else app.trending
@@ -126,8 +127,8 @@ fun HomePage(app: AppState) {
                     action = "▶ Carry on",
                 ) { app.watch(Watching(heroResume.id, heroResume.title, heroResume.sub, heroResume.poster, heroResume.url, heroResume.series, resumable = true)) }
                 heroLive != null -> Hero(
-                    image = heroLive.programme.image ?: heroLive.channel.logo, kicker = "ON NOW · ${heroLive.channel.name}", title = heroLive.programme.title,
-                    line = "${time(heroLive.programme.start)} – ${time(heroLive.programme.stop)}" + (heroLive.programme.desc?.let { "  ·  $it" } ?: ""),
+                    image = app.safe(heroLive.programme).image ?: heroLive.channel.logo, kicker = "ON NOW · ${heroLive.channel.name}", title = app.safe(heroLive.programme).title,
+                    line = "${time(heroLive.programme.start)} – ${time(heroLive.programme.stop)}" + (app.safe(heroLive.programme).desc?.let { "  ·  $it" } ?: ""),
                     progress = ((now - heroLive.programme.start).toFloat() / (heroLive.programme.stop - heroLive.programme.start)).coerceIn(0f, 1f),
                     action = "▶ Watch",
                 ) { app.playChannel(heroLive.channel) }
@@ -282,8 +283,12 @@ fun HomePage(app: AppState) {
                 "yourshows" -> if (yourShows.isNotEmpty()) row(app, "Your shows tonight") {
                     items(yourShows, key = { "ys" + it.channel.id + it.programme.start }) { pk -> ProgrammeTile(app, OnNow(pk.channel, pk.programme, 0), pk.reason) }
                 }
+                "watchfor" -> if (watchFor.isNotEmpty()) row(app, "🔎 Watch for") {
+                    items(watchFor, key = { "wf" + it.channel.id + it.programme.start }) { m -> ProgrammeTile(app, OnNow(m.channel, m.programme, 0), "🔎 " + m.item.words) }
+                }
                 "missed" -> if (missed.isNotEmpty()) row(app, "Missed it?") {
-                    items(missed, key = { "m" + it.first.id + it.second.start }) { (c, p) ->
+                    items(missed, key = { "m" + it.first.id + it.second.start }) { (c, raw) ->
+                        val p = app.safe(raw)
                         WideTile(p.title, p.image ?: c.logo, "↺ ${c.name} · ${time(p.start)}", width = 260.dp) { app.playCatchup(c, p) }
                     }
                 }
@@ -350,7 +355,7 @@ private fun Hero(image: String?, kicker: String, title: String, line: String, pr
 @Composable
 private fun ProgrammeTile(app: AppState, o: OnNow, reason: String? = null) {
     val now = app.now
-    val p = o.programme
+    val p = app.safe(o.programme)
     val on = p.start <= now
     Column(Modifier.width(260.dp).clip(RoundedCornerShape(10.dp)).clickable { if (on) app.playChannel(o.channel) else app.toggleReminder(o.channel, p) }) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(PanelLight), contentAlignment = Alignment.Center) {
@@ -562,7 +567,8 @@ private const val GUIDE_ALL = "All channels"
 private fun GuideRow(app: AppState, c: Channel, origin: Long, end: Long, now: Long, scrollX: Int, highlight: String = "", onClick: (Programme) -> Unit) {
     val progs = app.guide[c.id].orEmpty().filter { it.stop > origin && it.start < end }
     Box(Modifier.fillMaxWidth().height(54.dp).padding(vertical = 2.dp)) {
-        for (p in progs) {
+        for (raw in progs) {
+            val p = app.safe(raw)
             val from = maxOf(p.start, origin)
             val x = NAME_W + (from - origin) / 60_000L * MIN_DP
             val w = ((minOf(p.stop, end) - from) / 60_000L * MIN_DP).coerceAtLeast(6f)
@@ -601,8 +607,9 @@ private fun GuideRow(app: AppState, c: Channel, origin: Long, end: Long, now: Lo
 }
 
 @Composable
-private fun ProgrammeMenu(app: AppState, c: Channel, p: Programme, onDismiss: () -> Unit) {
+private fun ProgrammeMenu(app: AppState, c: Channel, raw: Programme, onDismiss: () -> Unit) {
     val now = app.now
+    val p = app.safe(raw)
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
         Column(
             Modifier.width(680.dp).clip(RoundedCornerShape(16.dp)).background(Panel).clickable(enabled = false) {}.padding(24.dp),

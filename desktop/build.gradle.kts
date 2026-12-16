@@ -18,7 +18,7 @@ val sharedFiles = listOf(
     "data/Languages.kt", "data/FilmName.kt", "data/SmartCategories.kt", "data/Taste.kt", "data/Recommend.kt", "data/SportFollow.kt",
     "data/Watchlist.kt", "integrations/Plex.kt", "integrations/Tmdb.kt", "integrations/YouTube.kt", "integrations/GoogleDrive.kt", "integrations/Espn.kt", "integrations/OpenSubtitles.kt",
     "data/PlainText.kt", "data/Fuzzy.kt", "data/ChannelSearch.kt", "data/SyncCrypto.kt", "integrations/Trakt.kt", "data/PlexPrivate.kt", "data/SpeedTest.kt", "data/Scrub.kt", "data/PlexQuality.kt", "integrations/MediaServer.kt",
-    "ui/Glyphs.kt", "data/CatIndex.kt", "integrations/NetflixTop10.kt",
+    "ui/Glyphs.kt", "data/CatIndex.kt", "integrations/NetflixTop10.kt", "data/Spoilers.kt", "data/WatchFor.kt", "data/ChannelQuality.kt", "data/StreamProbe.kt", "features/FixturesFeature.kt",
 )
 
 // Keys built in from GitHub's secrets (the same ones as the TV app): Google sign-in for sync,

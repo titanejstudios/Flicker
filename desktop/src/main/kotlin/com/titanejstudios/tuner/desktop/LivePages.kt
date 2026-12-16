@@ -148,8 +148,10 @@ fun LivePage(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Unit) {
                         Box(Modifier.size(width = 58.dp, height = 34.dp), contentAlignment = Alignment.Center) { NetImage(c.logo, Modifier.fillMaxSize()) }
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(c.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(cur?.title ?: "", color = Soft, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // A "4K" channel: whether it really is (from the 4K check here or on your TVs).
+                            val badge = remember(c.id, app.sport.qualityVersion, app.listsVersion) { app.fourKBadge(c) }
+                            Text(c.name + (badge?.let { "  ·  $it" } ?: ""), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(cur?.let { app.safe(it).title } ?: "", color = Soft, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (cur != null) LinearProgressIndicator(
                                 progress = { ((now - cur.start).toFloat() / (cur.stop - cur.start)).coerceIn(0f, 1f) },
                                 modifier = Modifier.fillMaxWidth().height(3.dp).padding(top = 2.dp), color = Sky, trackColor = PanelLight,
@@ -178,8 +180,8 @@ fun LivePage(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Unit) {
                     Text("Click a channel to watch (or rest the pointer on one for a silent preview). F11 or double-click for full screen · Page Up/Down change channel · Space pause · Ctrl+M mute", color = Soft, fontSize = 14.sp)
                 } else {
                     val list = guide[c.id].orEmpty()
-                    val cur = app.catchupOf ?: list.firstOrNull { it.start <= now && it.stop > now }
-                    val next = list.firstOrNull { it.start >= (cur?.stop ?: now) }
+                    val cur = (app.catchupOf ?: list.firstOrNull { it.start <= now && it.stop > now })?.let { app.safe(it) }
+                    val next = list.firstOrNull { it.start >= (cur?.stop ?: now) }?.let { app.safe(it) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         NetImage(c.logo, Modifier.size(width = 72.dp, height = 40.dp))
                         Spacer(Modifier.width(12.dp))
@@ -232,7 +234,7 @@ fun LivePage(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Unit) {
                             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 items(earlier, key = { it.start }) { p ->
                                     Text(
-                                        "${time(p.start)}  ${p.title}", color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        "${time(p.start)}  ${app.safe(p).title}", color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Panel)
                                             .clickable { app.playCatchup(c, p) }.padding(horizontal = 10.dp, vertical = 6.dp),
                                     )

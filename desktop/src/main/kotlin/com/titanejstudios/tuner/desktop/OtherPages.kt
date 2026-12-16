@@ -333,7 +333,10 @@ fun SettingsPage(app: AppState) {
                         app.syncSoon()
                     }
                     Pill("↻ Reload channels and guide") { app.reload() }
+                    // Which "4K" channels really are (shared with your TVs, which check them too).
+                    Pill(app.sport.fourKProgress ?: "Check 4K channels") { app.checkFourK() }
                 }
+                WatchForSettings(app)
                 // Backup guide (remove with the module) – personal use.
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -496,6 +496,9 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         playingChannel = c
         catchupOf = null
         page = Page.Live
+        // Watching your team's match: its score shows from now on.
+        val t = System.currentTimeMillis()
+        markSpoilerSeen(guide[c.id]?.firstOrNull { it.start <= t && it.stop > t })
         PcSpeed.begin(PcSpeed.ZAP)
         player.play(c.url)
         player.setVolume(config.volume)
@@ -535,6 +538,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
 
     fun playCatchup(c: Channel, p: Programme) {
         if (blockedForKids()) return
+        markSpoilerSeen(p)
         endTimeshift()
         val url = Catchup.url(c, p, System.currentTimeMillis()) ?: return say("Catch-up isn't available for that")
         stopWatching(save = true)
@@ -782,6 +786,15 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     fun showSeries(s: SeriesItem) {
         openSeriesId = s.id
         page = Page.Series
+    }
+
+    /** All fixtures, Watch for, spoiler shield and the 4K check (PcSport.kt). */
+    val sport = PcSportState()
+    val fixtures by lazy { com.titanejstudios.tuner.features.FixturesFeature(scope) }
+
+    /** Runs [block] in the app's background (for the extension functions in other files). */
+    fun launchBackground(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+        scope.launch(Dispatchers.Default, block = block)
     }
 
     /** Every film and every show in your Plex libraries, for Flicker's categories (empty until read). */
@@ -2197,7 +2210,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     // ---------------- Home rows ----------------
 
     val homeRowNames = linkedMapOf(
-        "continue" to "Continue watching", "channels" to "Your channels", "picks" to "Top picks for you", "yourshows" to "Your shows tonight",
+        "continue" to "Continue watching", "channels" to "Your channels", "picks" to "Top picks for you", "yourshows" to "Your shows tonight", "watchfor" to "🔎 Watch for",
         "onnow" to "On now", "missed" to "Missed it?", "sport" to "Sport", "filmstv" to "Films on TV today", "mylist" to "My list",
         "family" to "Family picks", "coming" to "Coming soon", "plexdeck" to "Continue on Plex", "because" to "Because you watched",
         "trending" to "Trending this week", "tonight" to "Tonight", "topfilms" to "Top rated films", "plexnew" to "New on Plex",
