@@ -7002,7 +7002,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                         .filter { it.id !in seen && it.id !in shown }
                         .map { it to (ratings[ratingKey(it.name, false)]?.value ?: if (noKey) com.titanejstudios.tuner.data.Num.parse(it.rating) ?: 0.0 else 0.0) }
                         .filter { it.second >= 6.8 }
-                        .filter { !com.titanejstudios.tuner.ui.isAdultTitle(it.first.name, it.first.category) }
+                        .filter { !com.titanejstudios.tuner.data.isAdultTitle(it.first.name, it.first.category) }
                         .mapNotNull { (m, r) ->
                             val title = FilmName.parse(m.name).first
                             // 👎 films are left out.

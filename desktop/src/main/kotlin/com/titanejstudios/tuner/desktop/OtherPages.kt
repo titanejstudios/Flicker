@@ -325,6 +325,13 @@ fun SettingsPage(app: AppState) {
                         app.listsVersion++
                         app.reload()
                     }
+                    // Adult films and series (by title or category) – shared with your TVs; always hidden for kids.
+                    Pill(if (app.config.hideAdult) "✓ Hide adult films and series" else "Hide adult films and series") {
+                        app.config.hideAdult = !app.config.hideAdult
+                        app.config.save()
+                        app.listsVersion++
+                        app.syncSoon()
+                    }
                     Pill("↻ Reload channels and guide") { app.reload() }
                 }
                 // Backup guide (remove with the module) – personal use.

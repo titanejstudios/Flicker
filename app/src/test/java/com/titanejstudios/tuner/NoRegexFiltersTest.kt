@@ -1,7 +1,7 @@
 package com.titanejstudios.tuner
 
 import com.titanejstudios.tuner.data.Languages
-import com.titanejstudios.tuner.ui.isAdultTitle
+import com.titanejstudios.tuner.data.isAdultTitle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

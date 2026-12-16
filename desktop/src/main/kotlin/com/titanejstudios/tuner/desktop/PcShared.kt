@@ -8,7 +8,7 @@ import kotlin.math.roundToInt
 
 /**
  * Settings the PC shares with Flicker on your TVs and phone (their "prefs" section: the newest
- * change to each one wins): reminders, subtitle size, merging channel versions and your
+ * change to each one wins): reminders, subtitle size, merging channel versions, Hide adult and your
  * OpenSubtitles key (sent encrypted with your Google account).
  *
  * The PC notices its own changes when it syncs: a setting that's different from how it was last
@@ -21,6 +21,7 @@ object PcPrefs {
         // The TV keeps it as 1.0 = normal; the PC as a percentage.
         P("subtitle_scale", { it.subtitleScale / 100.0 }, { c, v -> (v as? Number)?.let { c.subtitleScale = (it.toDouble() * 100).roundToInt().coerceIn(50, 300) } }),
         P("merge_versions", { it.mergeVersions }, { c, v -> (v as? Boolean)?.let { c.mergeVersions = it } }),
+        P("hide_adult", { it.hideAdult }, { c, v -> (v as? Boolean)?.let { c.hideAdult = it } }),
         P("opensubtitles_key", { it.openSubtitlesKey }, { c, v -> c.openSubtitlesKey = (v as? String)?.ifBlank { null } }, secret = true),
         P("reminders", { remindersJson(it.reminders) }, { c, v -> (v as? String)?.let { c.reminders = remindersFrom(it) } }),
     )

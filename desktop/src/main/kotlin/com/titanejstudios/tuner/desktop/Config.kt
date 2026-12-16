@@ -142,6 +142,12 @@ class Config {
     private var more = JSONObject()
     private fun moreStr(k: String, d: String) = more.optString(k, d)
 
+    /** Adult films and series hidden (like the TV's Settings › Hide adult). */
+    var hideAdult: Boolean get() = more.optBoolean("hideAdult", true); set(v) { more.put("hideAdult", v) }
+    /** Flicker categories you've hidden in Films and Series (shared with the TVs), and when they last changed. */
+    var vodHidden: Set<String> get() = moreList("vodHidden").toSet(); set(v) { more.put("vodHidden", JSONArray(v.toList())) }
+    var vodHiddenAt: Long get() = more.optLong("vodHiddenAt"); set(v) { more.put("vodHiddenAt", v) }
+
     /** A setting shared with the TVs: when it last changed (0: never sent), and its value as last seen. */
     fun prefStamp(k: String): Long = more.optLong("ps_$k")
     fun setPrefStamp(k: String, at: Long) { more.put("ps_$k", at) }

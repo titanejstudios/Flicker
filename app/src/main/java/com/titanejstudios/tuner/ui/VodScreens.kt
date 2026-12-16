@@ -4,6 +4,7 @@ import com.titanejstudios.tuner.data.CatIndex
 import com.titanejstudios.tuner.data.Cell
 import com.titanejstudios.tuner.data.browseRows
 import com.titanejstudios.tuner.data.tidyEpisodeTitle
+import com.titanejstudios.tuner.data.isAdultTitle
 import com.titanejstudios.tuner.openPlexItemInfo
 import com.titanejstudios.tuner.openMovieInfo
 import com.titanejstudios.tuner.openLikePickInfo
@@ -89,27 +90,6 @@ internal fun <T> byKey(list: List<T>, key: (T) -> Double): List<T> {
 
 /** The provider's number for an item ("…/m12345" → 12345): bigger is newer, so it sorts by recently added. */
 internal fun addedOrder(id: String): Long = id.substringAfterLast('/').trimStart('m', 's').toLongOrNull() ?: 0L
-
-private val adultWords = setOf("xxx", "porn", "erotic", "erotica", "adult", "sex", "nude", "naked", "playboy", "hentai", "upskirt", "uncensored", "softcore", "hardcore")
-private val adultCats = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
-
-/** Whole words only ("Essex" isn't "sex"), read by hand – no regex for each of thousands of titles. */
-private fun hasAdultWord(text: String): Boolean {
-    val lower = text.lowercase()
-    if ("18+" in lower) return true
-    var i = 0
-    while (i < lower.length) {
-        while (i < lower.length && !lower[i].isLetterOrDigit()) i++
-        val start = i
-        while (i < lower.length && lower[i].isLetterOrDigit()) i++
-        if (i > start && lower.substring(start, i) in adultWords) return true
-    }
-    return false
-}
-
-/** Adult titles (by name or category) – hidden on phones unless you turn it off, always for kids. */
-internal fun isAdultTitle(name: String, category: String): Boolean =
-    adultCats.getOrPut(category) { hasAdultWord(category) } || hasAdultWord(name)
 
 /** Sort choices on the film and series pages (the ⇅ button cycles through them). */
 internal val VOD_SORTS = listOf("default" to "Usual order", "new" to "Recently added", "rating" to "Highest rated", "year" to "Newest", "az" to "A–Z")
