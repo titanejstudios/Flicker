@@ -784,6 +784,54 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         page = Page.Series
     }
 
+    /** Every film and every show in your Plex libraries, for Flicker's categories (empty until read). */
+    var plexFilms by mutableStateOf<List<Plex.Entry>>(emptyList())
+    var plexShows by mutableStateOf<List<Plex.Entry>>(emptyList())
+    private var plexLibrariesRead = false
+
+    /** Reads your Plex libraries once (after Plex has found its servers). */
+    fun loadPlexLibraries() {
+        if (!plexLinked || plexLibrariesRead || plexSections.isEmpty()) return
+        plexLibrariesRead = true
+        scope.launch {
+            val secs = plexSectionsForMe
+            plexFilms = withContext(Dispatchers.IO) { secs.filter { !it.isShows }.flatMap { s -> runCatching { plex.sectionItems(s) }.getOrDefault(emptyList()) } }
+            plexShows = withContext(Dispatchers.IO) { secs.filter { it.isShows }.flatMap { s -> runCatching { plex.sectionItems(s) }.getOrDefault(emptyList()) } }
+        }
+    }
+
+    /** A Plex film or show from Flicker's categories: films play, shows open on the Plex page. */
+    fun openPlexEntry(e: Plex.Entry) {
+        if (e.isShow) {
+            plexShowRequest = e
+            page = Page.Plex
+        } else playPlex(e.ratingKey, e.title, e.year, e.image, e.playUrl, e.server, e.viewOffsetMs)
+    }
+
+    /** ⭐ Follow: new episodes show on Home (shared with the TVs' followed series). */
+    fun isFollowing(s: SeriesItem): Boolean =
+        com.titanejstudios.tuner.data.Watchlist.decodeFollowed(config.followedJson).any { it.series.id == s.id }
+
+    fun toggleFollow(s: SeriesItem) {
+        val now = System.currentTimeMillis()
+        val list = com.titanejstudios.tuner.data.Watchlist.decodeFollowed(config.followedJson)
+        val following = list.any { it.series.id == s.id }
+        val next = if (following) list.filterNot { it.series.id == s.id }
+        else (listOf(com.titanejstudios.tuner.data.FollowedSeries(WatchItem.of(s, now), 0, 0, now)) + list).take(com.titanejstudios.tuner.data.Watchlist.MAX_FOLLOWED)
+        config.followedJson = com.titanejstudios.tuner.data.Watchlist.encodeFollowed(next)
+        config.followedAt = now
+        say(if (following) "Stopped following ${s.name}" else "Following ${s.name} – new episodes show on Home")
+        changed()
+    }
+
+    /** Hides a Flicker category in Films and Series (on your TVs too); null shows them all again. */
+    fun hideVodCategory(id: String?) {
+        config.vodHidden = if (id == null) emptySet() else config.vodHidden + id
+        config.vodHiddenAt = System.currentTimeMillis()
+        listsVersion++
+        changed()
+    }
+
     /** Marks these episodes watched. */
     fun markEpisodesWatched(ids: List<String>) {
         val t = System.currentTimeMillis()

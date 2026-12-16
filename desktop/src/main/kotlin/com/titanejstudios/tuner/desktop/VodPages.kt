@@ -47,6 +47,7 @@ import com.titanejstudios.tuner.data.Cell
 import com.titanejstudios.tuner.data.Episode
 import com.titanejstudios.tuner.data.buildCatIndex
 import com.titanejstudios.tuner.data.tidyEpisodeTitle
+import com.titanejstudios.tuner.data.isAdultTitle
 import com.titanejstudios.tuner.data.FilmName
 import com.titanejstudios.tuner.data.SeriesItem
 import com.titanejstudios.tuner.data.VodItem
@@ -58,6 +59,7 @@ import kotlinx.coroutines.withContext
 private const val ALL_CATS = "All"
 private const val MY_LIST = "★ My list"
 private const val TOP10 = "top10"
+private const val SHOW_HIDDEN = "show-hidden"
 
 /** Film and series names without the provider's clutter ("EN - ", "[4K]"). */
 private fun tidy(name: String): String = runCatching { FilmName.parse(name).first }.getOrDefault(name).ifBlank { name }
@@ -106,7 +108,7 @@ private fun CatalogueLayout(
  * (worked out like the TV's – genres, new, by decade, languages, 4K, Christmas…) and your
  * provider's own lists last. Before they're worked out, your provider's.
  */
-private fun <T> catRows(index: CatIndex<T>?, all: List<T>, categoryOf: (T) -> String, myList: Boolean, top10: Boolean): List<CatRow> = buildList {
+private fun <T> catRows(index: CatIndex<T>?, all: List<T>, categoryOf: (T) -> String, myList: Boolean, top10: Boolean, hidden: Int): List<CatRow> = buildList {
     add(CatRow(ALL_CATS, "All"))
     if (myList) add(CatRow(MY_LIST, MY_LIST))
     if (top10) add(CatRow(TOP10, "🔥 Netflix Top 10"))
@@ -118,21 +120,53 @@ private fun <T> catRows(index: CatIndex<T>?, all: List<T>, categoryOf: (T) -> St
         if (section.isNotEmpty()) add(CatRow("§$section", section, header = true))
         cats.forEach { add(CatRow(it.id, it.label + "  ·  " + it.count)) }
     }
+    if (hidden > 0) add(CatRow(SHOW_HIDDEN, "↺ Show $hidden hidden " + if (hidden == 1) "category" else "categories"))
 }
 
 /** Flicker's categories for [all], worked out in the background (again now and then as TMDB details arrive). */
 @Composable
-private fun <T> rememberIndex(app: AppState, all: List<T>, isSeries: Boolean, nameOf: (T) -> String, categoryOf: (T) -> String): CatIndex<T>? {
+private fun <T> rememberIndex(app: AppState, all: List<T>, plex: List<com.titanejstudios.tuner.integrations.Plex.Entry>, isSeries: Boolean, nameOf: (T) -> String, categoryOf: (T) -> String): CatIndex<T>? {
     val facts = app.titleFacts
-    LaunchedEffect(all) { if (all.isNotEmpty()) facts.start(all.map(nameOf), isSeries) }
+    LaunchedEffect(all, plex) {
+        val names = all.map(nameOf) + plex.map { e -> e.title + (e.year?.let { " ($it)" } ?: "") }
+        if (names.isNotEmpty()) facts.start(names, isSeries)
+    }
     val step = facts.version / 25
-    val index by produceState<CatIndex<T>?>(null, all, step, facts.progress == null) {
-        if (all.isEmpty()) return@produceState
+    val hidden = app.config.vodHidden
+    val index by produceState<CatIndex<T>?>(null, all, plex, step, facts.progress == null, hidden) {
+        if (all.isEmpty() && plex.isEmpty()) return@produceState
         value = withContext(Dispatchers.Default) {
-            runCatching { buildCatIndex(all, emptyList(), isSeries, nameOf, categoryOf, emptySet(), emptySet(), emptySet()) { facts.byKey(it) } }.getOrNull()
+            runCatching { buildCatIndex(all, plex, isSeries, nameOf, categoryOf, hidden, emptySet(), emptySet()) { facts.byKey(it) } }.getOrNull()
         } ?: value
     }
     return index
+}
+
+/** A cell's name, for sorting and the TMDB look-ups. */
+private fun <T> cellName(c: Cell<T>, nameOf: (T) -> String): String = when (c) {
+    is Cell.Own -> nameOf(c.v)
+    is Cell.Px -> c.e.title + (c.e.year?.let { " ($it)" } ?: "")
+}
+
+private fun <T> cellKey(c: Cell<T>, idOf: (T) -> String): String = when (c) {
+    is Cell.Own -> "o" + idOf(c.v)
+    is Cell.Px -> "p" + c.e.server.machineId + c.e.ratingKey
+}
+
+/** A Plex film or show in Flicker's categories: says it's on Plex, opens there. */
+@Composable
+private fun PlexCell(app: AppState, e: com.titanejstudios.tuner.integrations.Plex.Entry, isSeries: Boolean, facts: PcTitleFacts) {
+    val name = e.title + (e.year?.let { " ($it)" } ?: "")
+    PosterTile(e.title, e.image, "Plex" + (pcRating(facts, name, isSeries, null)?.let { "  ·  $it" } ?: "")) { app.openPlexEntry(e) }
+}
+
+/** "🙈 Hide this category" for Flicker's own categories (not All, My list or the Top 10). */
+@Composable
+private fun <T> HideCategory(app: AppState, index: CatIndex<T>?, category: String, onHidden: () -> Unit) {
+    if (index?.cats?.any { it.id == category } == true && category != ALL_CATS) Pill("🙈 Hide this category") {
+        app.hideVodCategory(category)
+        onHidden()
+    }
 }
 
 /** The sort buttons, and how far the TMDB look-ups have got. */
@@ -159,8 +193,11 @@ fun FilmsPage(app: AppState) {
     var sort by remember { mutableStateOf(PcSort.Usual) }
     var open by remember { mutableStateOf<VodItem?>(null) }
     var showEverything by remember { mutableStateOf(false) }
-    val films = app.movies.orEmpty()
+    // Adult titles stay out unless Hide adult is off (and always for kids).
+    val hideAdult = app.config.hideAdult || app.kids
+    val films = remember(app.movies, hideAdult) { app.movies.orEmpty().let { l -> if (hideAdult) l.filter { !isAdultTitle(it.name, it.category) } else l } }
     val facts = app.titleFacts
+    LaunchedEffect(app.plexSections) { app.loadPlexLibraries() }
     // Opened from the player's "Go to film page", an actor's page or More like this.
     LaunchedEffect(app.openFilmId, films) {
         val id = app.openFilmId
@@ -169,27 +206,33 @@ fun FilmsPage(app: AppState) {
             app.openFilmId = null
         }
     }
-    val index = rememberIndex(app, films, false, { it.name }, { it.category })
+    val index = rememberIndex(app, films, app.plexFilms, false, { it.name }, { it.category })
     val myList = remember(app.listsVersion) { app.watchlist.filter { !it.isSeries }.map { it.id }.toSet() }
     val top = remember(app.top10, films) { app.top10?.films?.let { pcTop10(it, films) { f -> f.name } }.orEmpty() }
     val ranks = remember(top) { top.associate { (r, m) -> m.id to r } }
-    val categories = remember(index, films, myList, top) { catRows(index, films, { it.category }, myList.isNotEmpty(), top.isNotEmpty()) }
-    val shown = remember(films, index, category, search, myList, top, sort, facts.version / 25) {
+    val categories = remember(index, films, myList, top, app.listsVersion) { catRows(index, films, { it.category }, myList.isNotEmpty(), top.isNotEmpty(), app.config.vodHidden.size) }
+    val shown: List<Cell<VodItem>> = remember(films, index, category, search, myList, top, sort, facts.version / 25) {
         val q = search.trim().lowercase()
-        val base = when {
-            q.isNotEmpty() -> films.filter { it.name.lowercase().contains(q) }
-            category == MY_LIST -> films.filter { it.id in myList }
-            category == TOP10 -> top.map { it.second }
-            index != null -> index.cells(category, films).mapNotNull { (it as? Cell.Own<VodItem>)?.v }
-            category == ALL_CATS -> films
-            else -> films.filter { it.category == category }
+        val base: List<Cell<VodItem>> = when {
+            q.isNotEmpty() -> films.filter { it.name.lowercase().contains(q) }.map { Cell.Own(it) } +
+                app.plexFilms.filter { it.title.lowercase().contains(q) }.map { Cell.Px(it) }
+            category == MY_LIST -> films.filter { it.id in myList }.map { Cell.Own(it) }
+            category == TOP10 -> top.map { Cell.Own(it.second) }
+            index != null -> index.cells(category, films)
+            category == ALL_CATS -> films.map { Cell.Own(it) }
+            else -> films.filter { it.category == category }.map { Cell.Own(it) }
         }
-        (if (category == TOP10 && q.isEmpty()) base else pcSorted(base, sort, false, facts, { it.name }) { it.rating?.toDoubleOrNull() ?: 0.0 }).take(3000)
+        (if (category == TOP10 && q.isEmpty()) base else pcSorted(base, sort, false, facts, { c -> cellName(c) { it.name } }) { c -> (c as? Cell.Own)?.v?.rating?.toDoubleOrNull() ?: 0.0 }).take(3000)
     }
-    CatalogueLayout("Films", categories, category, { category = it; search = "" }, search, { search = it }, app.movies == null) {
+    val pick: (String) -> Unit = { id ->
+        if (id == SHOW_HIDDEN) app.hideVodCategory(null) else category = id
+        search = ""
+    }
+    CatalogueLayout("Films", categories, category, pick, search, { search = it }, app.movies == null) {
         if (films.isEmpty()) Text("No films from your provider (films need an Xtream login).", color = Soft, fontSize = 15.sp, modifier = Modifier.padding(12.dp))
         else Column {
             SortBar(app, sort, { sort = it }) {
+                HideCategory(app, index, category) { category = ALL_CATS }
                 if (app.plexLinked) Pill("Plex + provider") { showEverything = true }
                 // 🎲 Surprise me: a well-rated film you haven't watched.
                 Pill("🎲 Surprise me", selected = true) {
@@ -199,7 +242,12 @@ fun FilmsPage(app: AppState) {
                 }
             }
             LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                items(shown, key = { it.id }) { m ->
+                items(shown, key = { cellKey(it) { m -> m.id } }) { c ->
+                    if (c is Cell.Px) {
+                        PlexCell(app, c.e, false, facts)
+                        return@items
+                    }
+                    val m = (c as Cell.Own<VodItem>).v
                     val r = app.config.resume[m.id]
                     WithMenu(
                         listOfNotNull(
@@ -326,8 +374,10 @@ fun SeriesPage(app: AppState) {
     var category by remember { mutableStateOf(ALL_CATS) }
     var search by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf(PcSort.Usual) }
-    val all = app.series.orEmpty()
+    val hideAdult = app.config.hideAdult || app.kids
+    val all = remember(app.series, hideAdult) { app.series.orEmpty().let { l -> if (hideAdult) l.filter { !isAdultTitle(it.name, it.category) } else l } }
     val facts = app.titleFacts
+    LaunchedEffect(app.plexSections) { app.loadPlexLibraries() }
     // Opened from Home's My list, an actor's page or More like this.
     val requested = app.openSeriesId
     var open by remember { mutableStateOf<SeriesItem?>(null) }
@@ -337,34 +387,44 @@ fun SeriesPage(app: AppState) {
             app.openSeriesId = null
         }
     }
-    val index = rememberIndex(app, all, true, { it.name }, { it.category })
+    val index = rememberIndex(app, all, app.plexShows, true, { it.name }, { it.category })
     val myList = remember(app.listsVersion) { app.watchlist.filter { it.isSeries }.map { it.id }.toSet() }
     val top = remember(app.top10, all) { app.top10?.tv?.let { pcTop10(it, all) { s -> s.name } }.orEmpty() }
     val ranks = remember(top) { top.associate { (r, s) -> s.id to r } }
-    val categories = remember(index, all, myList, top) { catRows(index, all, { it.category }, myList.isNotEmpty(), top.isNotEmpty()) }
-    val shown = remember(all, index, category, search, myList, top, sort, facts.version / 25) {
+    val categories = remember(index, all, myList, top, app.listsVersion) { catRows(index, all, { it.category }, myList.isNotEmpty(), top.isNotEmpty(), app.config.vodHidden.size) }
+    val shown: List<Cell<SeriesItem>> = remember(all, index, category, search, myList, top, sort, facts.version / 25) {
         val q = search.trim().lowercase()
-        val base = when {
-            q.isNotEmpty() -> all.filter { it.name.lowercase().contains(q) }
-            category == MY_LIST -> all.filter { it.id in myList }
-            category == TOP10 -> top.map { it.second }
-            index != null -> index.cells(category, all).mapNotNull { (it as? Cell.Own<SeriesItem>)?.v }
-            category == ALL_CATS -> all
-            else -> all.filter { it.category == category }
+        val base: List<Cell<SeriesItem>> = when {
+            q.isNotEmpty() -> all.filter { it.name.lowercase().contains(q) }.map { Cell.Own(it) } +
+                app.plexShows.filter { it.title.lowercase().contains(q) }.map { Cell.Px(it) }
+            category == MY_LIST -> all.filter { it.id in myList }.map { Cell.Own(it) }
+            category == TOP10 -> top.map { Cell.Own(it.second) }
+            index != null -> index.cells(category, all)
+            category == ALL_CATS -> all.map { Cell.Own(it) }
+            else -> all.filter { it.category == category }.map { Cell.Own(it) }
         }
-        (if (category == TOP10 && q.isEmpty()) base else pcSorted(base, sort, true, facts, { it.name }) { it.rating?.toDoubleOrNull() ?: 0.0 }).take(3000)
+        (if (category == TOP10 && q.isEmpty()) base else pcSorted(base, sort, true, facts, { c -> cellName(c) { it.name } }) { c -> (c as? Cell.Own)?.v?.rating?.toDoubleOrNull() ?: 0.0 }).take(3000)
+    }
+    val pick: (String) -> Unit = { id ->
+        if (id == SHOW_HIDDEN) app.hideVodCategory(null) else category = id
+        search = ""
     }
     val o = open
     if (o != null) {
         SeriesDetail(app, o) { open = null }
         return
     }
-    CatalogueLayout("Series", categories, category, { category = it; search = "" }, search, { search = it }, app.series == null) {
+    CatalogueLayout("Series", categories, category, pick, search, { search = it }, app.series == null) {
         if (all.isEmpty()) Text("No series from your provider (series need an Xtream login).", color = Soft, fontSize = 15.sp, modifier = Modifier.padding(12.dp))
         else Column {
-            SortBar(app, sort, { sort = it }) {}
+            SortBar(app, sort, { sort = it }) { HideCategory(app, index, category) { category = ALL_CATS } }
             LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                items(shown, key = { it.id }) { s ->
+                items(shown, key = { cellKey(it) { x -> x.id } }) { c ->
+                    if (c is Cell.Px) {
+                        PlexCell(app, c.e, true, facts)
+                        return@items
+                    }
+                    val s = (c as Cell.Own<SeriesItem>).v
                     val caption = ranks[s.id]?.takeIf { category == TOP10 }?.let { "#$it in the UK" } ?: pcRating(facts, s.name, true, s.rating)
                     PosterTile(tidy(s.name), s.cover, caption) { open = s }
                 }
@@ -420,6 +480,8 @@ private fun SeriesDetail(app: AppState, s: SeriesItem, onBack: () -> Unit) {
                             app.say("${tidy(s.name)} marked watched")
                         }
                     }
+                    val following = remember(app.listsVersion, s.id) { app.isFollowing(s) }
+                    Pill(if (following) "⭐ Following" else "⭐ Follow", selected = following) { app.toggleFollow(s) }
                     if (info != null) Pill("ℹ About it") { about = true }
                 }
             }

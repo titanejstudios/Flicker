@@ -55,6 +55,8 @@ class Sync(private val config: Config) {
             .put("offline", JSONObject().put("at", config.offlineChangedAt).put("checked", config.offlineCheckedAt).put("ids", JSONArray(config.offline.toList())))
             // Each profile's own Plex progress (profiles that don't report to the Plex account).
             .put("plexpriv", config.plexPrivateAll)
+        // Hidden Flicker categories in Films and Series (the TV's "vodcats").
+        if (config.vodHiddenAt > 0) sections.put("vodcats", JSONObject().put("at", config.vodHiddenAt).put("ids", JSONArray(config.vodHidden.toList())))
         // Shared settings (reminders, subtitle size…): see PcPrefs.
         PcPrefs.json(config).takeIf { it.length() > 0 }?.let { sections.put("prefs", it) }
         // How the channel list is arranged (category order, hidden, renamed…), shared in the house.
@@ -132,6 +134,19 @@ class Sync(private val config: Config) {
 
             // Settings and IMDb ratings from your TVs and phone.
             sections.optJSONObject("prefs")?.let { if (PcPrefs.apply(config, it)) prefsChanged = true }
+            sections.optJSONObject("vodcats")?.let { o ->
+                val at = o.optLong("at")
+                val a = o.optJSONArray("ids")
+                if (at > config.vodHiddenAt && a != null) {
+                    // Your provider's own lists ("p:…") only from a TV using the same playlists.
+                    val theirHouse = d.optString("house")
+                    var ids = (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() }.toSet()
+                    if (theirHouse != (bestHouse ?: config.house)) ids = ids.filterNot { it.startsWith("p:") }.toSet() + config.vodHidden.filter { it.startsWith("p:") }
+                    config.vodHidden = ids
+                    config.vodHiddenAt = at
+                    prefsChanged = true
+                }
+            }
             sections.optJSONObject("ratings")?.optString("data")?.takeIf { it.length > 2 }?.let { if (PcRatings.merge(it)) ratingsChanged = true }
             sections.optJSONObject("intros")?.let { o ->
                 val merged = HashMap(config.intros)
