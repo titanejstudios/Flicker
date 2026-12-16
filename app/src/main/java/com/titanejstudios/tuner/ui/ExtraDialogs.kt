@@ -29,6 +29,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.verticalScroll
+import kotlinx.coroutines.launch
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -172,12 +175,14 @@ fun FilmInfoCard(
         delay(60)
         runCatching { first.requestFocus() }
     }
+    val cardScroll = androidx.compose.foundation.rememberScrollState()
+    val cardScope = androidx.compose.runtime.rememberCoroutineScope()
     ModalLayer(onDismiss = onClose) {
         Column(
             // Never taller than the screen: it scrolls instead of squashing the bottom rows.
             Modifier.fillMaxWidth(0.94f).widthIn(max = 900.dp).fillMaxHeight(0.94f).wrapContentHeight(Alignment.CenterVertically)
                 .clip(RoundedCornerShape(16.dp)).background(TunerColors.Panel)
-                .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .verticalScroll(cardScroll)
         ) {
             if (info == null) {
                 Column(Modifier.fillMaxWidth().padding(32.dp)) {
@@ -231,7 +236,24 @@ fun FilmInfoCard(
                     Text(it, color = TunerColors.Accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
                 }
-                info.overview?.let { Text(it, color = Color(0xFFD5DCF2), fontSize = 16.sp, maxLines = 4, overflow = TextOverflow.Ellipsis) }
+                // Up from the buttons: the description, all of it, with the card back at the top (with
+                // More like this and the cast below, the card scrolls, and nothing above the buttons
+                // could be reached to bring the top back).
+                info.overview?.let { plot ->
+                    var reading by remember(plot) { mutableStateOf(false) }
+                    Text(
+                        plot, color = Color(0xFFD5DCF2), fontSize = 16.sp,
+                        maxLines = if (reading) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                            .background(if (reading) Color(0x26FFFFFF) else Color.Transparent)
+                            .onFocusChanged { f ->
+                                reading = f.isFocused
+                                if (f.isFocused) cardScope.launch { cardScroll.animateScrollTo(0) }
+                            }
+                            .focusable()
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                }
                 if (info.cast.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     Text("With " + info.cast.joinToString(", "), color = TunerColors.TextSecondary, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
