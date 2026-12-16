@@ -397,6 +397,7 @@ fun UpdateDialog(vm: TunerViewModel, release: com.titanejstudios.tuner.apps.Upda
                     },
                     color = Color.White, fontSize = 16.sp,
                 )
+                vm.updates.progressText?.let { Text(it, color = Color(0xFFD5DCF2), fontSize = 13.sp) }
                 Spacer(Modifier.height(8.dp))
                 if (p != null && p >= 0f) {
                     androidx.compose.material3.LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth(0.8f), color = TunerColors.Accent)

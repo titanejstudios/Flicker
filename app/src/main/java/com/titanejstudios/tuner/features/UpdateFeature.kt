@@ -10,6 +10,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.asCoroutineDispatcher
+import com.titanejstudios.tuner.data.AppLog
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -24,6 +26,17 @@ class UpdateFeature(private val context: Context, private val store: Store, priv
 
     /** While the update downloads: 0–1, or -1 when its size isn't known. Null otherwise. */
     var progress by mutableStateOf<Float?>(null); private set
+    /** "12.3 of 28.7 MB · 13 Mbps" while it downloads. */
+    var progressText by mutableStateOf<String?>(null); private set
+
+    /**
+     * The update downloads on a thread of its own. On the shared background threads it could wait
+     * minutes behind the guide and film look-ups on a Fire Stick before it even started.
+     */
+    private val lane by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "flicker-update").apply { isDaemon = true } }
+            .asCoroutineDispatcher()
+    }
 
     /** Install pressed: downloading (if it isn't already here) and handing it to Android. */
     var installing by mutableStateOf(false); private set
@@ -40,18 +53,48 @@ class UpdateFeature(private val context: Context, private val store: Store, priv
             if (v == rel.version && !(d.isCompleted && d.getCompleted().isFailure)) return d
         }
         val f = apkFile(rel.version)
-        val d = scope.async(Dispatchers.IO) {
+        val asked = System.currentTimeMillis()
+        val d = scope.async(lane) {
             runCatching {
                 // Older downloads (and the old single "update.apk") aren't needed.
                 context.cacheDir.listFiles()?.filter { it.name.startsWith("update") && it.name != f.name && it.name != f.name + ".part" }?.forEach { it.delete() }
                 if (!f.exists() || f.length() == 0L) {
-                    Updater.download(rel.apkUrl, f) { got, total -> progress = if (total > 0) got.toFloat() / total else -1f }
+                    val start = System.currentTimeMillis()
+                    val waited = start - asked
+                    AppLog.info("Downloading update ${rel.version}" + if (waited > 2_000) " (started after ${waited / 1000} s)" else "")
+                    var lastShown = 0L
+                    Updater.download(rel.apkUrl, f) { got, total ->
+                        progress = if (total > 0) got.toFloat() / total else -1f
+                        val now = System.currentTimeMillis()
+                        if (now - lastShown >= 500 || got == total) {
+                            lastShown = now
+                            progressText = sizeAndSpeed(got, total, now - start)
+                        }
+                    }
+                    val secs = (System.currentTimeMillis() - start).coerceAtLeast(1) / 1000.0
+                    AppLog.info(
+                        String.format(
+                            java.util.Locale.UK, "Update downloaded: %.0f MB in %.0f s (%.1f Mbps)",
+                            f.length() / 1_048_576.0, secs, f.length() * 8 / 1_000_000.0 / secs,
+                        ),
+                    )
                 }
                 f
-            }.also { progress = null }
+            }.onFailure { AppLog.warn("Update download failed: ${it.message}") }
+                .also {
+                    progress = null
+                    progressText = null
+                }
         }
         fetch = rel.version to d
         return d
+    }
+
+    private fun sizeAndSpeed(got: Long, total: Long, ms: Long): String {
+        val mb = got / 1_048_576.0
+        val mbps = if (ms > 0) got * 8 / 1_000_000.0 / (ms / 1000.0) else 0.0
+        return if (total > 0) String.format(java.util.Locale.UK, "%.1f of %.1f MB · %.0f Mbps", mb, total / 1_048_576.0, mbps)
+        else String.format(java.util.Locale.UK, "%.1f MB · %.0f Mbps", mb, mbps)
     }
 
     /** Fetches [rel] ahead of time – not over mobile data (it's around 30 MB). */
@@ -100,8 +143,9 @@ class UpdateFeature(private val context: Context, private val store: Store, priv
         if (now - store.updateCheckedAt < 20 * 3_600_000L) return
         store.updateCheckedAt = now
         scope.launch {
-            val rel = withContext(Dispatchers.IO) { runCatching { Updater.latest(r) }.getOrNull() } ?: return@launch
+            val rel = withContext(lane) { runCatching { Updater.latest(r) }.getOrNull() } ?: return@launch
             if (!Updater.newer(rel.version, installedVersion)) return@launch
+            AppLog.info("Update ${rel.version} found")
             available = rel
             status = "Version ${rel.version} is available – press Install"
             offered = rel
@@ -144,7 +188,7 @@ class UpdateFeature(private val context: Context, private val store: Store, priv
         val r = repo ?: return
         status = "Checking GitHub…"
         scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { Updater.latest(r) } }
+            val result = withContext(lane) { runCatching { Updater.latest(r) } }
             result.onSuccess { rel ->
                 available = rel?.takeIf { Updater.newer(it.version, installedVersion) }
                 status = when {
@@ -168,7 +212,7 @@ class UpdateFeature(private val context: Context, private val store: Store, priv
         status = "Downloading ${rel.version}…"
         scope.launch {
             val got = prefetch(rel).await()
-            val err = got.exceptionOrNull() ?: withContext(Dispatchers.IO) {
+            val err = got.exceptionOrNull() ?: withContext(lane) {
                 runCatching { Updater.install(context, got.getOrThrow()) }.exceptionOrNull()
             }
             if (err != null) {
