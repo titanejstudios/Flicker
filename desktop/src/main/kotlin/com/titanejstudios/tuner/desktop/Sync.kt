@@ -31,7 +31,10 @@ class Sync(private val config: Config) {
     }
 
     /** What changed, so the screens can reload. */
-    class Result(val playlistsChanged: Boolean, val listsChanged: Boolean, val devices: List<String>, val linkKeyChanged: Boolean = false, val guideChanged: Boolean = false, val layoutChanged: Boolean = false)
+    class Result(
+        val playlistsChanged: Boolean, val listsChanged: Boolean, val devices: List<String>, val linkKeyChanged: Boolean = false,
+        val guideChanged: Boolean = false, val layoutChanged: Boolean = false, val prefsChanged: Boolean = false, val ratingsChanged: Boolean = false,
+    )
 
     private fun deviceName(): String =
         "PC – " + (runCatching { InetAddress.getLocalHost().hostName }.getOrNull() ?: System.getenv("COMPUTERNAME") ?: "Windows")
@@ -52,6 +55,8 @@ class Sync(private val config: Config) {
             .put("offline", JSONObject().put("at", config.offlineChangedAt).put("checked", config.offlineCheckedAt).put("ids", JSONArray(config.offline.toList())))
             // Each profile's own Plex progress (profiles that don't report to the Plex account).
             .put("plexpriv", config.plexPrivateAll)
+        // Shared settings (reminders, subtitle size…): see PcPrefs.
+        PcPrefs.json(config).takeIf { it.length() > 0 }?.let { sections.put("prefs", it) }
         // How the channel list is arranged (category order, hidden, renamed…), shared in the house.
         if (config.syncLayout && config.layoutAt > 0) sections.put("layout", config.layoutJson())
         // Profiles changed on this PC go back to the TV (the newest change wins there).
@@ -76,7 +81,11 @@ class Sync(private val config: Config) {
         var listsChanged = false
         var linkKeyChanged = false
         var layoutChanged = false
+        var prefsChanged = false
+        var ratingsChanged = false
         var teamsAt = -1L
+        // What's changed here since last time (so the newest change wins between devices).
+        PcPrefs.noteLocalChanges(config)
         val names = ArrayList<String>()
 
         // The TV whose playlists we use: the most recently seen one that has some.
@@ -121,6 +130,9 @@ class Sync(private val config: Config) {
             }
             val sections = d.optJSONObject("snapshot")?.optJSONObject("sections") ?: continue
 
+            // Settings and IMDb ratings from your TVs and phone.
+            sections.optJSONObject("prefs")?.let { if (PcPrefs.apply(config, it)) prefsChanged = true }
+            sections.optJSONObject("ratings")?.optString("data")?.takeIf { it.length > 2 }?.let { if (PcRatings.merge(it)) ratingsChanged = true }
             sections.optJSONObject("intros")?.let { o ->
                 val merged = HashMap(config.intros)
                 for (k in o.keys()) o.optString(k).toLongOrNull()?.let { merged[k] = it }
@@ -332,6 +344,6 @@ class Sync(private val config: Config) {
         config.driveFileId = drive.write(token, found?.first ?: config.driveFileId, root.toString())
         config.lastSync = System.currentTimeMillis()
         config.save()
-        return Result(playlistsChanged, listsChanged, names, linkKeyChanged, guideChanged, layoutChanged)
+        return Result(playlistsChanged, listsChanged, names, linkKeyChanged, guideChanged, layoutChanged, prefsChanged, ratingsChanged)
     }
 }

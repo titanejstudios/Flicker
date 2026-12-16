@@ -94,6 +94,11 @@ class PcTitleFacts(dir: File, private val scope: CoroutineScope) {
         private set
 
     fun byKey(key: String): TitleFacts? = facts[key]
+
+    /** IMDb ratings came in from the TVs: posters and Highest rated update. */
+    fun ratingsArrived() {
+        version += 25
+    }
     fun get(name: String, isSeries: Boolean): TitleFacts? = facts[SmartCategories.key(name, isSeries)]
 
     private fun load() {
@@ -292,7 +297,7 @@ fun <T> pcSorted(items: List<T>, sort: PcSort, isSeries: Boolean, facts: PcTitle
         val (t, y) = SmartCategories.parse(name)
         val f = facts.get(name, isSeries)
         Triple(x, t.lowercase(), when (sort) {
-            PcSort.Rated -> SmartCategories.wellKnown(f?.score?.takeIf { it > 0 } ?: providerRating(x), f?.votes)
+            PcSort.Rated -> SmartCategories.wellKnown(PcRatings.imdb(name, isSeries) ?: f?.score?.takeIf { it > 0 } ?: providerRating(x), f?.votes)
             PcSort.Year -> (y?.toIntOrNull() ?: f?.year ?: 0).toDouble()
             else -> 0.0
         })
@@ -303,9 +308,9 @@ fun <T> pcSorted(items: List<T>, sort: PcSort, isSeries: Boolean, facts: PcTitle
     }.map { it.first }
 }
 
-/** A poster's caption: TMDB's score (or your provider's rating). */
+/** A poster's caption: the IMDb rating from your TVs, else TMDB's score (or your provider's rating). */
 fun pcRating(facts: PcTitleFacts, name: String, isSeries: Boolean, provider: String?): String? =
-    facts.get(name, isSeries)?.score?.takeIf { it > 0 }?.let { String.format(java.util.Locale.UK, "★ %.1f", it) } ?: provider?.let { "★ $it" }
+    PcRatings.imdb(name, isSeries)?.let { String.format(java.util.Locale.UK, "IMDb %.1f", it) } ?: facts.get(name, isSeries)?.score?.takeIf { it > 0 }?.let { String.format(java.util.Locale.UK, "★ %.1f", it) } ?: provider?.let { "★ $it" }
 
 /** Netflix's UK Top 10 matched to your titles, in chart order: (rank, yours). */
 fun <T> pcTop10(chart: List<com.titanejstudios.tuner.integrations.NetflixTop10.Entry>, yours: List<T>, nameOf: (T) -> String): List<Pair<Int, T>> {

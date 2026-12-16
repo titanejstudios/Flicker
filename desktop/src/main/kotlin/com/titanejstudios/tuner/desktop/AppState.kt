@@ -2785,7 +2785,9 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
             r.onSuccess { res ->
                 syncStatus = null
                 if (res.linkKeyChanged) startLink()
-                if (res.listsChanged) listsVersion++
+                if (res.listsChanged || res.prefsChanged) listsVersion++
+                if (res.prefsChanged) com.titanejstudios.tuner.data.AppLog.info("Settings from another device")
+                if (res.ratingsChanged) titleFacts.ratingsArrived()
                 if (res.layoutChanged) {
                     manageVersion++
                     com.titanejstudios.tuner.data.AppLog.info("Channel layout from another device")

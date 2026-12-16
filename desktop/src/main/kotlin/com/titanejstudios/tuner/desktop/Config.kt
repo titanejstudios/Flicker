@@ -141,6 +141,12 @@ class Config {
     /** Newer settings, kept together. */
     private var more = JSONObject()
     private fun moreStr(k: String, d: String) = more.optString(k, d)
+
+    /** A setting shared with the TVs: when it last changed (0: never sent), and its value as last seen. */
+    fun prefStamp(k: String): Long = more.optLong("ps_$k")
+    fun setPrefStamp(k: String, at: Long) { more.put("ps_$k", at) }
+    fun prefSeen(k: String): String? = if (more.has("pv_$k")) more.optString("pv_$k") else null
+    fun setPrefSeen(k: String, v: String) { more.put("pv_$k", v) }
     var familyPicksJson: String get() = moreStr("picks", "[]"); set(v) { more.put("picks", v) }
     /** Plex films away from home: "auto" (big ones converted to fit, like Plex's own app) or "original". */
     var plexQuality: String get() = moreStr("plexQuality", "auto"); set(v) { more.put("plexQuality", v) }
