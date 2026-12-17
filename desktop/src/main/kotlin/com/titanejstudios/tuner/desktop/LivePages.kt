@@ -378,6 +378,18 @@ fun PictureMenu(app: AppState, films: Boolean = false) {
                     add(MenuLine("Off", selected = cur < 0) { p.setSubtitleTrack(-1) })
                     for ((id, name) in subs) add(MenuLine(name, selected = id == cur) { p.setSubtitleTrack(id) })
                 }
+                if (films) {
+                    add(MenuLine("⬇ Get subtitles (best match)") { app.getSubtitles() })
+                    add(MenuLine("🔎 Choose from OpenSubtitles…") { app.findSubtitles() })
+                    add(MenuLine("📌 Always on for this", selected = app.subtitlesAlwaysOn) { app.toggleSubtitlesAlwaysOn() })
+                    add(MenuLine("🧹 Hide sound notes in downloaded subtitles", selected = app.config.subTidy) { app.toggleSubtitleTidy() })
+                }
+                if (films) {
+                    add(MenuLine("Subtitle timing: ${app.subtitleTimingLabel}", heading = true))
+                    add(MenuLine("◄ Earlier (half a second)") { app.nudgeSubtitles(-500L) })
+                    add(MenuLine("Later (half a second) ►") { app.nudgeSubtitles(500L) })
+                    add(MenuLine("On time") { app.nudgeSubtitles(0L) })
+                }
                 add(MenuLine("Picture", heading = true))
                 add(MenuLine("Fit") { p.setShape(null) })
                 add(MenuLine("Fill the window") { p.setShape("Fill") })
@@ -396,6 +408,10 @@ fun PictureMenu(app: AppState, films: Boolean = false) {
                 }
                 add(MenuLine("More", heading = true))
                 add(MenuLine("Subtitle size: ${app.subtitleSizeLabel} (press to change)") { app.cycleSubtitleSize() })
+                add(MenuLine("Subtitle style: ${app.subtitleStyleLabel} (press to change)") { app.cycleSubtitleStyle() })
+                add(MenuLine("Yellow subtitles", selected = app.config.subYellow) { app.toggleSubtitleYellow() })
+                add(MenuLine("Bold subtitles", selected = app.config.subBold) { app.toggleSubtitleBold() })
+                add(MenuLine("Raise subtitles", selected = app.config.subRaised) { app.toggleSubtitleRaised() })
                 add(MenuLine("ℹ Stream info", selected = app.showStreamInfo) { app.showStreamInfo = !app.showStreamInfo })
             }
             for (l in lines) {

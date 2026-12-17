@@ -64,6 +64,51 @@ class Plex(private val clientId: String) {
         else AppLog.warn("Plex: search failed on $server", e)
     }
 
+    /** One of a film's or episode's subtitles on the server. [key] is set for separate files (.srt). */
+    class SubStream(
+        val id: Long,
+        val key: String?,
+        val codec: String,
+        /** ISO 639-1/2 code ("en", "eng"), if Plex knows it. */
+        val language: String?,
+        val label: String,
+        val forced: Boolean,
+        val hearingImpaired: Boolean,
+    ) {
+        /** A text file Flicker can add itself (pictures – PGS, VobSub – can't be). */
+        val usable: Boolean get() = key != null && codec.lowercase() in setOf("srt", "subrip", "vtt", "webvtt", "ass", "ssa")
+    }
+
+    /** The subtitles Plex has for [ratingKey]: separate files and ones inside the film. */
+    fun subtitleStreams(server: Server, ratingKey: String): List<SubStream> {
+        val root = JSONObject(read(open("${server.uri}/library/metadata/$ratingKey", token = server.token, timeoutMs = 10_000)))
+        val m = root.optJSONObject("MediaContainer")?.optJSONArray("Metadata")?.optJSONObject(0) ?: return emptyList()
+        val streams = m.optJSONArray("Media")?.optJSONObject(0)?.optJSONArray("Part")?.optJSONObject(0)?.optJSONArray("Stream") ?: return emptyList()
+        return (0 until streams.length()).mapNotNull { streams.optJSONObject(it) }.filter { it.optInt("streamType") == 3 }.map { st ->
+            SubStream(
+                id = st.optLong("id"),
+                key = st.optString("key").takeIf { it.startsWith("/") },
+                codec = st.optString("codec"),
+                language = (st.optString("languageTag").ifBlank { st.optString("languageCode") }).takeIf { it.isNotBlank() },
+                label = st.optString("extendedDisplayTitle").ifBlank { st.optString("displayTitle") }.ifBlank { st.optString("language") }.ifBlank { "Subtitles" },
+                forced = st.optBoolean("forced") || st.optInt("forced") == 1,
+                hearingImpaired = st.optBoolean("hearingImpaired") || st.optInt("hearingImpaired") == 1,
+            )
+        }
+    }
+
+    /** A separate subtitle file's text (see [SubStream.usable]). */
+    fun subtitleText(server: Server, stream: SubStream): String {
+        val key = stream.key ?: throw java.io.IOException("That subtitle is inside the film")
+        val conn = open("${server.uri}$key?encoding=utf-8", token = server.token, timeoutMs = 20_000)
+        return try {
+            if (conn.responseCode != 200) throw java.io.IOException("Plex said ${conn.responseCode}")
+            conn.inputStream.use { String(it.readBytes(), Charsets.UTF_8) }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     /** A film or episode's file, and how demanding it is. */
     class PlayInfo(val originalUrl: String, val bitrateKbps: Int, val height: Int)
 

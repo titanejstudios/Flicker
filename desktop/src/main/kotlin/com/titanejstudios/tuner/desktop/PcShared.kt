@@ -20,6 +20,14 @@ object PcPrefs {
     private val shared = listOf(
         // The TV keeps it as 1.0 = normal; the PC as a percentage.
         P("subtitle_scale", { it.subtitleScale / 100.0 }, { c, v -> (v as? Number)?.let { c.subtitleScale = (it.toDouble() * 100).roundToInt().coerceIn(50, 300) } }),
+        P("subtitle_box", { it.subBox }, { c, v -> (v as? Boolean)?.let { c.subBox = it } }),
+        P("subtitle_light", { it.subLight }, { c, v -> (v as? Boolean)?.let { c.subLight = it } }),
+        P("subtitle_yellow", { it.subYellow }, { c, v -> (v as? Boolean)?.let { c.subYellow = it } }),
+        P("subtitle_bold", { it.subBold }, { c, v -> (v as? Boolean)?.let { c.subBold = it } }),
+        P("subtitle_raised", { it.subRaised }, { c, v -> (v as? Boolean)?.let { c.subRaised = it } }),
+        P("subtitle_tidy", { it.subTidy }, { c, v -> (v as? Boolean)?.let { c.subTidy = it } }),
+        // The TV keeps them one per line.
+        P("subs_shows", { it.subShows.sorted().joinToString("\n") }, { c, v -> (v as? String)?.let { s -> c.subShows = s.split('\n').filter { it.isNotBlank() }.toSet() } }),
         P("merge_versions", { it.mergeVersions }, { c, v -> (v as? Boolean)?.let { c.mergeVersions = it } }),
         P("hide_adult", { it.hideAdult }, { c, v -> (v as? Boolean)?.let { c.hideAdult = it } }),
         P("spoiler_shield", { it.spoilerShield }, { c, v -> (v as? Boolean)?.let { c.spoilerShield = it } }),
