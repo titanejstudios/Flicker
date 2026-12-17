@@ -756,6 +756,11 @@ class Store(context: Context) {
     var subtitleBox: Boolean
         get() = prefs.getBoolean("subtitle_box", false)
         set(value) = prefs.edit().putBoolean("subtitle_box", value).apply()
+
+    /** With [subtitleBox]: a pale box with dark text instead of the dark one. */
+    var subtitleLight: Boolean
+        get() = prefs.getBoolean("subtitle_light", false)
+        set(value) = prefs.edit().putBoolean("subtitle_light", value).apply()
     var nightMode: Boolean
         get() = prefs.getBoolean("night_mode", false)
         set(value) = prefs.edit().putBoolean("night_mode", value).apply()
@@ -1460,7 +1465,7 @@ class Store(context: Context) {
          */
         val SYNCED_PREFS = setOf(
             "reminders", "watch_for", "epg_shift", "preferred_copy", "preferred_versions", "merge_versions",
-            "home_row_order", "home_rows_hidden", "audio_lang", "sub_lang", "subtitle_scale", "subtitle_box",
+            "home_row_order", "home_rows_hidden", "audio_lang", "sub_lang", "subtitle_scale", "subtitle_box", "subtitle_light",
             "spoiler_shield", "trailer_autoplay", "hide_adult", "tmdb_key", "opensubtitles_key",
             "prof_rows_order", "prof_rows_hidden",
         )

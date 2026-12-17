@@ -111,6 +111,8 @@ fun FilmInfoDialog(vm: TunerViewModel) {
         onWhereToWatch = { info?.let { vm.whereToWatch(it.title) } },
         onPart = { vm.playSeriesPart(it) },
         like = vm.filmLike,
+        likeChecking = vm.filmLikeChecking,
+        isSeries = vm.filmInfoSeries,
         onLike = { vm.chooseLikePick(it) },
         // Something you have doesn't need "Watch for".
         onWatchFor = if (vm.filmInfoPlay == null) ({ info?.let { vm.addWatchFor(it.title) } ?: Unit }) else null,
@@ -156,6 +158,8 @@ fun FilmInfoCard(
     onWhereToWatch: () -> Unit,
     onPart: (TunerViewModel.SeriesPart) -> Unit,
     like: List<com.titanejstudios.tuner.LikePick>? = null,
+    /** Your Plex copies are still being looked for (the row's listed already). */
+    likeChecking: Boolean = false,
     onLike: (com.titanejstudios.tuner.LikePick) -> Unit = {},
     onWatchFor: (() -> Unit)? = null,
     /** Something you have: ▶ Play / Resume (and from the start) first, highlighted. */
@@ -168,6 +172,8 @@ fun FilmInfoCard(
     extras: com.titanejstudios.tuner.SeriesExtras? = null,
     /** The cast row under More like this: OK on someone for what else they've been in (null: no row). */
     onActor: ((Long, String) -> Unit)? = null,
+    /** Opened as a series (its label says "Series info" before its extras are in). */
+    isSeries: Boolean = false,
 ) {
     var watchedMenu by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
@@ -303,14 +309,8 @@ fun FilmInfoCard(
                     }
                 }
                 // More like this: TMDB's suggestions, the ones you can watch first.
-                if (!like.isNullOrEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    Text("More like this", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(6.dp))
-                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(like.size) { i -> LikeTile(like[i]) { onLike(like[i]) } }
-                    }
-                }
+                // (Your Plex copies come to the front as they're found – until you're in the row.)
+                if (!like.isNullOrEmpty()) CreditRow("More like this", like, likeChecking, onLike)
                 // The cast: OK on someone for their films and series.
                 if (onActor != null && info.castIds.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
@@ -324,7 +324,7 @@ fun FilmInfoCard(
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(if (extras != null) "Series info from TMDB" else "Film info from TMDB", color = TunerColors.TextSecondary, fontSize = 12.sp)
+                Text(if (extras != null || isSeries) "Series info from TMDB" else "Film info from TMDB", color = TunerColors.TextSecondary, fontSize = 12.sp)
             }
         }
     }

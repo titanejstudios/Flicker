@@ -907,6 +907,7 @@ fun VideoSurface(
 ) {
     val subSize = SubtitleLook.scale
     val subBox = SubtitleLook.background
+    val subLight = SubtitleLook.light
     AndroidView(
         factory = { ctx ->
             PlayerView(ctx).apply {
@@ -927,11 +928,18 @@ fun VideoSurface(
             if (view.player !== exo) view.player = exo
             if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
             view.setKeepContentOnPlayerReset(keepLastFrame)
-            if (showSubtitles) SubtitleLook.applyTo(view, subSize, subBox)
+            if (showSubtitles) SubtitleLook.applyTo(view, subSize, subBox, subLight)
         },
         onRelease = { view -> view.player = null },
         modifier = modifier,
     )
+}
+
+/** Subtitle style after (box, light): outline → dark box → light box → outline. */
+internal fun nextSubtitleStyle(box: Boolean, light: Boolean): Pair<Boolean, Boolean> = when {
+    !box -> true to false
+    !light -> true to true
+    else -> false to false
 }
 
 /** Subtitle size and background chosen in Settings (read by every video surface). */
@@ -939,16 +947,23 @@ fun VideoSurface(
 object SubtitleLook {
     var scale by mutableStateOf(1f)
     var background by mutableStateOf(false)
+    /** With [background]: a pale box and dark text. */
+    var light by mutableStateOf(false)
 
-    fun applyTo(view: PlayerView, scale: Float, box: Boolean) {
+    fun applyTo(view: PlayerView, scale: Float, box: Boolean, light: Boolean = false) {
+        val pale = box && light
         val sv = view.subtitleView ?: return
         sv.setApplyEmbeddedFontSizes(false)
         sv.setApplyEmbeddedStyles(!box)
         sv.setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
         sv.setStyle(
             androidx.media3.ui.CaptionStyleCompat(
-                android.graphics.Color.WHITE,
-                if (box) 0xCC000000.toInt() else android.graphics.Color.TRANSPARENT,
+                if (pale) 0xFF111111.toInt() else android.graphics.Color.WHITE,
+                when {
+                    pale -> 0xE6F0F0F0.toInt()
+                    box -> 0xCC000000.toInt()
+                    else -> android.graphics.Color.TRANSPARENT
+                },
                 android.graphics.Color.TRANSPARENT,
                 if (box) androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE else androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
                 android.graphics.Color.BLACK,
