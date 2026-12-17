@@ -48,8 +48,9 @@ class PlaybackController(private val context: Context) {
 
     private val primary: ExoPlayer = PlayerFactory.build(
         context,
-        // Lite mode (sticks short of memory): a smaller buffer – still ~10 s of a 4K film.
-        bufferBytes = if (com.titanejstudios.tuner.data.Lite.on) 48 * 1024 * 1024 else 128 * 1024 * 1024,
+        // Sized to the memory Android gives Flicker: a Fire Stick 4K's 384 MB couldn't also hold a
+        // 128 MB buffer (it ran out during a Plex episode). About a sixth of it, 24–128 MB; Lite mode 48 MB at most.
+        bufferBytes = bufferFor(Runtime.getRuntime().maxMemory(), com.titanejstudios.tuner.data.Lite.on),
         longPause = true,
     )
 
@@ -522,7 +523,7 @@ class PlaybackController(private val context: Context) {
             return
         }
         if (standbyUrl == nextUrl) return
-        val sb = standby ?: PlayerFactory.build(context, bufferBytes = if (com.titanejstudios.tuner.data.Lite.on) 16 * 1024 * 1024 else 32 * 1024 * 1024, longPause = false).also {
+        val sb = standby ?: PlayerFactory.build(context, bufferBytes = standbyBufferFor(Runtime.getRuntime().maxMemory(), com.titanejstudios.tuner.data.Lite.on), longPause = false).also {
             standby = it
             attach(it)
             if (seamlessFps) it.videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
@@ -688,10 +689,19 @@ class PlaybackController(private val context: Context) {
         }, delay)
     }
 
-    private companion object {
-        const val STALL_MS = 8_000L
+    companion object {
+        private const val STALL_MS = 8_000L
         /** A film "loading" this long, with a lower quality to try, steps down. */
-        const val FILM_STALL_MS = 20_000L
+        private const val FILM_STALL_MS = 20_000L
+        private const val MB = 1024 * 1024
+
+        /** The main player's buffer for a [heapBytes] Java heap: a sixth of it, 24–128 MB (Lite: 48 MB at most). */
+        fun bufferFor(heapBytes: Long, lite: Boolean): Int =
+            (heapBytes / 6).coerceIn(24L * MB, (if (lite) 48L else 128L) * MB).toInt()
+
+        /** The standby player's (the next channel, ready to swap in): a sixteenth, 8–32 MB (Lite: 16 MB at most). */
+        fun standbyBufferFor(heapBytes: Long, lite: Boolean): Int =
+            (heapBytes / 16).coerceIn(8L * MB, (if (lite) 16L else 32L) * MB).toInt()
     }
 
     // ---------------- Timeshift ----------------

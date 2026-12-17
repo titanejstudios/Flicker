@@ -58,7 +58,30 @@ object Sports {
      * @return the sport type, or null if this isn't sport. [channelGroup] (the channel's group)
      * helps rule out match-ups that aren't sport, like a cookery show called "Alex vs. America".
      */
+    /**
+     * The guide is checked for sport over and over (Home, the Sport page, your teams, auto-record…),
+     * and each programme took about a dozen regular expressions. On Android each one holds native
+     * memory until Java's clean-up gets round to it, and on the 32-bit Google TV Streamer that
+     * piled up past 1 GB during a film. So each answer is kept: same programme, same answer.
+     */
+    private val memo = object : LinkedHashMap<String, String>(4096, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 30_000
+    }
+    private const val NONE = "\u0000"
+
     fun classify(p: Programme, channelGroup: String? = null, channelName: String? = null): String? {
+        val key = buildString(p.title.length + 64) {
+            append(p.title).append('\u0001').append(p.category.orEmpty()).append('\u0001')
+            append(channelGroup.orEmpty()).append('\u0001').append(channelName.orEmpty()).append('\u0001')
+            append((p.desc ?: "").take(160).hashCode())
+        }
+        synchronized(memo) { memo[key] }?.let { return if (it == NONE) null else it }
+        val answer = classifyUncached(p, channelGroup, channelName)
+        synchronized(memo) { memo[key] = answer ?: NONE }
+        return answer
+    }
+
+    private fun classifyUncached(p: Programme, channelGroup: String?, channelName: String?): String? {
         val cat = p.category?.lowercase() ?: ""
         if ("news" in cat) return null
         val sportCategory0 = "sport" in cat

@@ -38,3 +38,29 @@ class YearMatchTest {
         assertFalse(LinkSync.mergeRatings(mine, JSONObject().put("f:Parasite", JSONArray(listOf(1.0, "TMDB", 10L, "")))))
     }
 }
+
+class MemorySizesTest {
+    private val mb = 1024L * 1024
+
+    @org.junit.Test
+    fun buffersFitTheHeap() {
+        // Fire Stick 4K (384 MB): 64 MB, not 128.
+        org.junit.Assert.assertEquals(64 * mb, com.titanejstudios.tuner.playback.PlaybackController.bufferFor(384 * mb, false).toLong())
+        // Google TV Streamer (512 MB): 85 MB.
+        org.junit.Assert.assertEquals(512 * mb / 6, com.titanejstudios.tuner.playback.PlaybackController.bufferFor(512 * mb, false).toLong())
+        // Phones with plenty: 128 MB at most; Lite 48 MB at most; never under 24 MB.
+        org.junit.Assert.assertEquals(128 * mb, com.titanejstudios.tuner.playback.PlaybackController.bufferFor(2048 * mb, false).toLong())
+        org.junit.Assert.assertEquals(48 * mb, com.titanejstudios.tuner.playback.PlaybackController.bufferFor(512 * mb, true).toLong())
+        org.junit.Assert.assertEquals(24 * mb, com.titanejstudios.tuner.playback.PlaybackController.bufferFor(96 * mb, false).toLong())
+        org.junit.Assert.assertEquals(24 * mb, com.titanejstudios.tuner.playback.PlaybackController.standbyBufferFor(384 * mb, false).toLong())
+    }
+
+    @org.junit.Test
+    fun sportAnswersAreKept() {
+        val p = com.titanejstudios.tuner.data.Programme(0L, 1L, "Newcastle v Arsenal", null)
+        val first = com.titanejstudios.tuner.data.Sports.classify(p, "UK Sports", "Sky Sports")
+        org.junit.Assert.assertEquals(first, com.titanejstudios.tuner.data.Sports.classify(p, "UK Sports", "Sky Sports"))
+        org.junit.Assert.assertEquals("Football", first)
+        org.junit.Assert.assertNull(com.titanejstudios.tuner.data.Sports.classify(com.titanejstudios.tuner.data.Programme(0L, 1L, "Countryfile", null)))
+    }
+}
