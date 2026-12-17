@@ -1,6 +1,15 @@
 package com.titanejstudios.tuner.ui
 
 import com.titanejstudios.tuner.whatDidTheySay
+import com.titanejstudios.tuner.toggleSubtitleYellow
+import com.titanejstudios.tuner.toggleSubtitleBold
+import com.titanejstudios.tuner.toggleSubtitleRaised
+import com.titanejstudios.tuner.usePlexSubtitle
+import com.titanejstudios.tuner.getSubtitlesNow
+import com.titanejstudios.tuner.subtitlesAlwaysOn
+import com.titanejstudios.tuner.toggleSubtitlesAlwaysOn
+import com.titanejstudios.tuner.toggleSubtitleTidy
+import com.titanejstudios.tuner.nudgeSubtitles
 import com.titanejstudios.tuner.spoilerSafe
 import com.titanejstudios.tuner.recordNow
 import com.titanejstudios.tuner.recordProgramme
@@ -74,7 +83,7 @@ import com.titanejstudios.tuner.data.Programme
 import kotlinx.coroutines.delay
 import android.view.KeyEvent as AndroidKey
 
-private enum class Overlay { None, Channels, Options, Audio, Subtitles, MiniGuide, Favourites, Sleep, LipSync, Versions, Send, Controls, PictureSound }
+private enum class Overlay { None, Channels, Options, Audio, Subtitles, MiniGuide, Favourites, Sleep, LipSync, Versions, Send, Controls, PictureSound, SubtitleTiming }
 
 @Composable
 fun PlayerScreen(vm: TunerViewModel) {
@@ -92,6 +101,9 @@ fun PlayerScreen(vm: TunerViewModel) {
     var showStats by remember { mutableStateOf(false) }
     var stats by remember { mutableStateOf<List<String>>(emptyList()) }
     var showInfo by remember { mutableStateOf(true) }
+    // Subtitles move up out of the way while the info bar's showing.
+    LaunchedEffect(showInfo) { SubtitleLook.lift = showInfo }
+    DisposableEffect(Unit) { onDispose { SubtitleLook.lift = false } }
     // After CH+/CH−: the channel strip instead of the full info bar, for a few seconds.
     var zapStrip by remember { mutableStateOf(false) }
     var infoToken by remember { mutableIntStateOf(0) }
@@ -729,6 +741,9 @@ fun PlayerScreen(vm: TunerViewModel) {
                         MenuItem("🗣 Clearer speech", if (vm.clearSpeech) "On" else "Off") { vm.toggleClearSpeech(); overlay = Overlay.PictureSound },
                         MenuItem("Subtitle size", vm.subtitleSizeLabel) { vm.cycleSubtitleSize(); overlay = Overlay.PictureSound },
                         MenuItem("Subtitle style", vm.subtitleStyleLabel) { vm.cycleSubtitleStyle(); overlay = Overlay.PictureSound },
+                        MenuItem("Subtitle colour", if (vm.subtitleYellow) "Yellow" else "White") { vm.toggleSubtitleYellow(); overlay = Overlay.PictureSound },
+                        MenuItem("Bold subtitles", if (vm.subtitleBold) "On" else "Off") { vm.toggleSubtitleBold(); overlay = Overlay.PictureSound },
+                        MenuItem("Raise subtitles", if (vm.subtitleRaised) "Always" else "When the bar's showing") { vm.toggleSubtitleRaised(); overlay = Overlay.PictureSound },
                         MenuItem("📐 Picture size", vm.pictureModeLabel) { vm.cyclePictureMode(); overlay = Overlay.PictureSound },
                         MenuItem("👄 Sound timing (lip sync)", vm.lipSyncLabel()) { overlay = Overlay.LipSync },
                         MenuItem("ℹ Stream info", if (showStats) "On" else "Off") { showStats = !showStats },
@@ -837,19 +852,80 @@ fun PlayerScreen(vm: TunerViewModel) {
                 Overlay.Subtitles -> {
                     val tracks = remember { playback.tracks(C.TRACK_TYPE_TEXT) }
                     val off = playback.subtitlesDisabled
+                    val vod = vm.mode is PlayMode.Vod
+                    val added = playback.hasSubtitleFile
                     MenuDialog(
                         title = "Subtitles",
-                        items = listOf(MenuItem("Off", if (off) "✓" else null) { playback.subtitlesOff() }) +
-                            tracks.map { t ->
-                                MenuItem(t.label, if (t.selected && !off) "✓" else null) {
-                                    playback.selectTrack(t, C.TRACK_TYPE_TEXT)
+                        subtitle = if (vod && tracks.isEmpty()) "None in this copy – Get subtitles finds some" else null,
+                        items = buildList {
+                            add(MenuItem("Off", if (off) "✓" else null) { playback.subtitlesOff() })
+                            tracks.forEach { t ->
+                                add(MenuItem(t.label, if (t.selected && !off) "✓" else null) { playback.selectTrack(t, C.TRACK_TYPE_TEXT) })
+                            }
+                            // Plex's own (separate files; ones inside the film are listed above when it plays as the original).
+                            vm.plexSubtitles?.filter { it.usable }?.forEach { st ->
+                                add(MenuItem("Plex: ${st.label}", if (st.hearingImpaired) "with sound notes" else null) { vm.usePlexSubtitle(st) })
+                            }
+                            if (vod) {
+                                add(MenuItem("⬇ Get subtitles", "the best match, in one press") { vm.getSubtitlesNow() })
+                                add(MenuItem("🔎 Choose from OpenSubtitles…", if (vm.openSubtitlesKey == null) "needs a key in Settings" else null) { vm.findSubtitles() })
+                                if (added) {
+                                    add(MenuItem("⏱ Subtitle timing", com.titanejstudios.tuner.data.SubtitleText.offsetLabel(vm.subtitleOffsetMs)) { overlay = Overlay.SubtitleTiming })
                                 }
-                            },
+                                vm.playingShowName?.let { name ->
+                                    add(MenuItem("📌 Always on for $name", if (vm.subtitlesAlwaysOn) "✓" else null) { vm.toggleSubtitlesAlwaysOn() })
+                                }
+                                add(MenuItem("🧹 Hide sound notes", if (vm.subtitleTidy) "On – [DOOR SLAMS], (laughs), JOHN:" else "Off") { vm.toggleSubtitleTidy(); overlay = Overlay.Subtitles })
+                            }
+                        },
                         onDismiss = { overlay = Overlay.None },
                     )
                 }
+                Overlay.SubtitleTiming -> SubtitleTimingPanel(vm) { overlay = Overlay.None }
             }
             SubtitleResults(vm)
+        }
+    }
+}
+
+/**
+ * Subtitle timing: ◄ earlier, ► later (half a second a press), ▼ back on time, OK done. At the top,
+ * so the subtitles can be seen moving.
+ */
+@Composable
+private fun SubtitleTimingPanel(vm: TunerViewModel, onClose: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(40)
+        runCatching { focus.requestFocus() }
+    }
+    ModalLayer(onClose) {
+        Column(
+            Modifier.align(Alignment.TopCenter).padding(top = 32.dp)
+                .clip(RoundedCornerShape(16.dp)).background(TunerColors.Panel).padding(horizontal = 28.dp, vertical = 18.dp)
+                .focusRequester(focus).focusable()
+                .onKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    when (e.nativeKeyEvent.keyCode) {
+                        AndroidKey.KEYCODE_DPAD_LEFT -> { vm.nudgeSubtitles(-500L); true }
+                        AndroidKey.KEYCODE_DPAD_RIGHT -> { vm.nudgeSubtitles(500L); true }
+                        AndroidKey.KEYCODE_DPAD_DOWN -> { vm.nudgeSubtitles(0L); true }
+                        AndroidKey.KEYCODE_DPAD_UP -> true
+                        AndroidKey.KEYCODE_DPAD_CENTER, AndroidKey.KEYCODE_ENTER -> { onClose(); true }
+                        else -> false
+                    }
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Subtitle timing", color = TunerColors.TextSecondary, fontSize = 15.sp)
+            Text(com.titanejstudios.tuner.data.SubtitleText.offsetLabel(vm.subtitleOffsetMs), color = TunerColors.TextPrimary, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            Text("◄ earlier    ► later    ▼ on time    OK done", color = TunerColors.TextSecondary, fontSize = 14.sp)
+            // On a phone: tap instead.
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PillButton("◄ Earlier", { vm.nudgeSubtitles(-500L) }, Modifier.focusProperties { canFocus = false }, compact = true)
+                PillButton("On time", { vm.nudgeSubtitles(0L) }, Modifier.focusProperties { canFocus = false }, compact = true)
+                PillButton("Later ►", { vm.nudgeSubtitles(500L) }, Modifier.focusProperties { canFocus = false }, compact = true)
+            }
         }
     }
 }
@@ -976,12 +1052,9 @@ private fun OptionsMenu(
         if (audio.size > 1 || (audio.isNotEmpty() && mode !is PlayMode.Live)) {
             add(MenuItem("🔈 Audio", audio.firstOrNull { it.selected }?.label ?: "${audio.size} tracks") { onOverlay(Overlay.Audio) })
         }
-        if (text.isNotEmpty()) {
+        if (text.isNotEmpty() || mode is PlayMode.Vod) {
             val detail = if (playback.subtitlesDisabled || text.isEmpty()) "Off" else text.firstOrNull { it.selected }?.label ?: "Auto"
-            add(MenuItem("Subtitles", detail) { onOverlay(Overlay.Subtitles) })
-        }
-        if (mode is PlayMode.Vod && !mode.contentId.startsWith("plex:")) {
-            add(MenuItem("🔎 Find subtitles online", if (vm.openSubtitlesKey == null) "needs a key in Settings" else null) { vm.findSubtitles() })
+            add(MenuItem("Subtitles", detail + if (mode is PlayMode.Vod) " · get, timing, always on" else "") { onOverlay(Overlay.Subtitles) })
         }
         if (mode is PlayMode.Vod && mode.seriesId != null) {
             val pos = playback.positionMs

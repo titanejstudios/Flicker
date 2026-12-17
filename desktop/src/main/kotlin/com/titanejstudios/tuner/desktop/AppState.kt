@@ -500,6 +500,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         val t = System.currentTimeMillis()
         markSpoilerSeen(guide[c.id]?.firstOrNull { it.start <= t && it.stop > t })
         PcSpeed.begin(PcSpeed.ZAP)
+        applySubtitleLooks()
         player.play(c.url)
         player.setVolume(config.volume)
         pickLanguages()
@@ -560,6 +561,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         endPreview()
         // Downloaded: play the copy on this PC.
         val local = config.downloads.firstOrNull { it.id == w.id && it.state == "done" && java.io.File(it.file).exists() }
+        applySubtitleLooks()
         player.play(local?.let { java.io.File(it.file).toURI().toString() } ?: w.url, start)
         player.setVolume(config.volume)
         pickLanguages()
@@ -1113,10 +1115,16 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
 
     /** A couple of seconds after something starts: its sound and subtitles in this profile's languages. */
     private fun pickLanguages() {
-        val (audio, subs, describe) = config.languagesOf(profileId)
-        if (audio == null && subs == null && !describe) return
+        val (audio, subsChosen, describe) = config.languagesOf(profileId)
+        val w = watching
+        val always = w != null && subtitleShowKey(w) in config.subShows
+        val subs = subsChosen ?: if (always) "en" else null
+        val offset = w?.let { config.subOffset(it.id) } ?: 0L
+        if (audio == null && subs == null && !describe && offset == 0L) return
         scope.launch {
             delay(2_500)
+            if (watching !== w) return@launch
+            if (offset != 0L) player.setSubtitleDelay(offset)
             fun matches(name: String, code: String) = languageNames[code].orEmpty().any { name.lowercase().contains(it) } || name.lowercase().contains("[$code]")
             val tracks = player.audioTracks().filter { it.first >= 0 }
             if (tracks.size > 1) {
@@ -1125,8 +1133,126 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
                 val pick = if (describe) ad ?: inLang.first() else inLang.firstOrNull { it != ad } ?: inLang.first()
                 player.setAudioTrack(pick.first)
             }
-            if (subs != null) player.subtitleTracks().firstOrNull { it.first >= 0 && matches(it.second, subs) }?.let { player.setSubtitleTrack(it.first) }
+            if (subs != null) {
+                val inLang = player.subtitleTracks().firstOrNull { it.first >= 0 && matches(it.second, subs) }
+                when {
+                    inLang != null -> player.setSubtitleTrack(inLang.first)
+                    // Always watched with subtitles: fetch some, else whatever it has.
+                    always && config.openSubtitlesKey != null -> getSubtitles(quiet = true)
+                    always -> player.subtitleTracks().firstOrNull { it.first >= 0 }?.let { player.setSubtitleTrack(it.first) }
+                }
+            }
         }
+    }
+
+    // ---------------- Subtitles: one press, timing, always on, tidying, looks ----------------
+
+    /** The film's or show's name for "always on" (tidied as on the TV, so the lists match). */
+    private fun subtitleShowKey(w: Watching): String =
+        com.titanejstudios.tuner.data.PlainText.letters(com.titanejstudios.tuner.data.FilmName.parse(w.title).first)
+
+    val subtitlesAlwaysOn: Boolean get() = watching?.let { subtitleShowKey(it) in config.subShows } == true
+
+    fun toggleSubtitlesAlwaysOn() {
+        val w = watching ?: return
+        val key = subtitleShowKey(w)
+        val on = key !in config.subShows
+        config.subShows = if (on) config.subShows + key else config.subShows - key
+        changed(sync = false)
+        if (on && player.subtitleTrack < 0) player.subtitleTracks().firstOrNull { it.first >= 0 }?.let { player.setSubtitleTrack(it.first) }
+        say(if (on) "Subtitles will always be on for ${w.title}" else "Subtitles no longer always on for ${w.title}")
+    }
+
+    /** One press: the best match on OpenSubtitles, tidied if chosen. */
+    fun getSubtitles(quiet: Boolean = false) {
+        val key = config.openSubtitlesKey ?: return run { if (!quiet) say("Add your free OpenSubtitles key in Settings › This PC first") }
+        val w = watching ?: return run { if (!quiet) say("Subtitles online are for films and episodes") }
+        val lang = config.languagesOf(profileId).second ?: "en"
+        val se = com.titanejstudios.tuner.integrations.OpenSubtitles.seasonEpisode(w.subtitle)
+        val (title, year) = com.titanejstudios.tuner.data.FilmName.parse(w.title)
+        if (!quiet) say("Finding subtitles…")
+        scope.launch {
+            val hits = withContext(Dispatchers.IO) {
+                runCatching { com.titanejstudios.tuner.integrations.OpenSubtitles.search(key, title, lang, if (se == null) year?.toIntOrNull() else null, se?.first, se?.second) }
+                    .onFailure { com.titanejstudios.tuner.data.AppLog.warn("OpenSubtitles search failed", it) }.getOrNull()
+            }
+            val best = com.titanejstudios.tuner.integrations.OpenSubtitles.best(hits.orEmpty())
+            if (watching !== w) return@launch
+            if (best == null) { if (!quiet) say("No subtitles found"); return@launch }
+            addOpenSubtitle(key, best)
+        }
+    }
+
+    private suspend fun addOpenSubtitle(key: String, hit: com.titanejstudios.tuner.integrations.OpenSubtitles.Hit) {
+        val tidy = config.subTidy
+        val file = withContext(Dispatchers.IO) {
+            runCatching {
+                val dir = java.io.File(System.getProperty("java.io.tmpdir"), "flicker-subs").apply { mkdirs() }
+                val f = com.titanejstudios.tuner.integrations.OpenSubtitles.download(key, hit, dir)
+                if (!tidy) f else {
+                    val cues = com.titanejstudios.tuner.data.SubtitleText.parse(f.readText())
+                    if (cues.isEmpty()) f
+                    else java.io.File(dir, "tidy_${hit.fileId}.srt").also {
+                        it.writeText(com.titanejstudios.tuner.data.SubtitleText.toSrt(com.titanejstudios.tuner.data.SubtitleText.tidy(cues)))
+                    }
+                }
+            }.onFailure { com.titanejstudios.tuner.data.AppLog.warn("Subtitle download failed", it) }.getOrNull()
+        }
+        say(if (file != null && player.addSubtitleFile(file)) "Subtitles on ✓ ${hit.release.take(50)}" else "Couldn't add those subtitles")
+    }
+
+    /** Subtitle timing for what's playing: [deltaMs] later (0: back on time). Remembered for it. */
+    fun nudgeSubtitles(deltaMs: Long) {
+        val w = watching ?: return
+        val now = if (deltaMs == 0L) 0L else (config.subOffset(w.id) + deltaMs).coerceIn(-30_000L, 30_000L)
+        config.setSubOffset(w.id, now)
+        player.setSubtitleDelay(now)
+        changed(sync = false)
+        say("Subtitle timing: " + com.titanejstudios.tuner.data.SubtitleText.offsetLabel(now))
+    }
+
+    val subtitleTimingLabel: String get() = com.titanejstudios.tuner.data.SubtitleText.offsetLabel(watching?.let { config.subOffset(it.id) } ?: 0L)
+
+    /** The looks chosen (here or on the TV) for the next thing that starts. */
+    private fun applySubtitleLooks() {
+        player.subtitleScale = config.subtitleScale
+        player.subBox = config.subBox
+        player.subLight = config.subLight
+        player.subYellow = config.subYellow
+        player.subBold = config.subBold
+        player.subRaised = config.subRaised
+    }
+
+    val subtitleStyleLabel: String get() = when {
+        !config.subBox -> "Outline"
+        config.subLight -> "Light box"
+        else -> "Dark box"
+    }
+
+    /** Outline → dark box → light box → outline. */
+    fun cycleSubtitleStyle() {
+        when {
+            !config.subBox -> { config.subBox = true; config.subLight = false }
+            !config.subLight -> config.subLight = true
+            else -> { config.subBox = false; config.subLight = false }
+        }
+        subtitleLooksChanged("Subtitles: $subtitleStyleLabel")
+    }
+
+    fun toggleSubtitleYellow() { config.subYellow = !config.subYellow; subtitleLooksChanged(if (config.subYellow) "Yellow subtitles" else "White subtitles") }
+    fun toggleSubtitleBold() { config.subBold = !config.subBold; subtitleLooksChanged(if (config.subBold) "Bold subtitles" else "Normal subtitles") }
+    fun toggleSubtitleRaised() { config.subRaised = !config.subRaised; subtitleLooksChanged(if (config.subRaised) "Subtitles higher up" else "Subtitles at the bottom") }
+
+    /** VLC takes text looks when something starts: start it again where it was. */
+    private fun subtitleLooksChanged(message: String) {
+        applySubtitleLooks()
+        player.restart()
+        soundChanged(message)
+    }
+    fun toggleSubtitleTidy() {
+        config.subTidy = !config.subTidy
+        changed(sync = false)
+        say(if (config.subTidy) "Sound notes will be taken out of downloaded subtitles" else "Downloaded subtitles shown as they come")
     }
 
     fun setLanguages(audio: String?, subs: String?, describe: Boolean) {
@@ -1985,14 +2111,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     fun useSubtitle(hit: com.titanejstudios.tuner.integrations.OpenSubtitles.Hit) {
         val key = config.openSubtitlesKey ?: return
         subtitleHits = null
-        scope.launch {
-            val file = withContext(Dispatchers.IO) {
-                runCatching {
-                    com.titanejstudios.tuner.integrations.OpenSubtitles.download(key, hit, java.io.File(System.getProperty("java.io.tmpdir"), "flicker-subs").apply { mkdirs() })
-                }.onFailure { com.titanejstudios.tuner.data.AppLog.warn("Subtitle download failed", it) }.getOrNull()
-            }
-            say(if (file != null && player.addSubtitleFile(file)) "Subtitles on ✓" else "Couldn't add those subtitles")
-        }
+        scope.launch { addOpenSubtitle(key, hit) }
     }
 
     fun setOpenSubtitlesKey(key: String?) {

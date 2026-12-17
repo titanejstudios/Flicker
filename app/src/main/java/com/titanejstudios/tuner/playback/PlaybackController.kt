@@ -910,6 +910,17 @@ class PlaybackController(private val context: Context) {
             .build()
     }
 
+    /** Subtitles on, in [language] if there's a choice (for a series you always watch with them). */
+    fun subtitlesOn(language: String?) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setPreferredTextLanguage(language)
+            .build()
+    }
+
+    /** A subtitle file has been added to what's playing (it goes when something else starts). */
+    val hasSubtitleFile: Boolean get() = extraSubtitle != null
+
     fun subtitlesOff() {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -1040,11 +1051,16 @@ class PlaybackController(private val context: Context) {
         listOfNotNull(primary, standby).forEach { it.videoChangeFrameRateStrategy = strategy }
     }
 
-    /** Adds a downloaded subtitle file (.srt) to the film/episode on screen and switches it on. */
+    /** Adds a subtitle file (.srt, .vtt or .ass) to the film/episode on screen and switches it on. */
     fun addSubtitleFile(file: File, language: String) {
         if (url == null || live) return
+        val mime = when (file.extension.lowercase()) {
+            "vtt" -> MimeTypes.TEXT_VTT
+            "ass", "ssa" -> MimeTypes.TEXT_SSA
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
         extraSubtitle = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
-            .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+            .setMimeType(mime)
             .setLanguage(language)
             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
             .build()

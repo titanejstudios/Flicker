@@ -13,7 +13,28 @@ import java.net.URLEncoder
  * allows a handful of downloads a day.
  */
 object OpenSubtitles {
-    class Hit(val fileId: Long, val release: String, val language: String, val downloads: Int)
+    class Hit(
+        val fileId: Long,
+        val release: String,
+        val language: String,
+        val downloads: Int,
+        /** Has sound notes and speaker names ("[DOOR SLAMS]"). */
+        val hearingImpaired: Boolean = false,
+        /** Translated by a machine (often poor). */
+        val machine: Boolean = false,
+        /** From one of OpenSubtitles' trusted uploaders. */
+        val trusted: Boolean = false,
+    )
+
+    /**
+     * The one to use without asking: not machine-translated if there's a choice, a trusted uploader
+     * if there's one, without sound notes if there's one, then the most downloaded.
+     */
+    fun best(hits: List<Hit>): Hit? {
+        if (hits.isEmpty()) return null
+        val human = hits.filter { !it.machine }.ifEmpty { hits }
+        return human.maxWithOrNull(compareBy<Hit>({ it.trusted }, { !it.hearingImpaired }, { it.downloads }))
+    }
 
     private const val API = "https://api.opensubtitles.com/api/v1"
     private const val AGENT = "Tuner v5.4"
@@ -43,6 +64,9 @@ object OpenSubtitles {
                 release = a.optString("release").ifBlank { file.optString("file_name") }.ifBlank { "Subtitles" },
                 language = a.optString("language").ifBlank { language },
                 downloads = a.optInt("download_count"),
+                hearingImpaired = a.optBoolean("hearing_impaired"),
+                machine = a.optBoolean("machine_translated") || a.optBoolean("ai_translated"),
+                trusted = a.optBoolean("from_trusted"),
             )
         }
         return out.sortedByDescending { it.downloads }.take(20)

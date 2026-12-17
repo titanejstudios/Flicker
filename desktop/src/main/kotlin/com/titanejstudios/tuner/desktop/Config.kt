@@ -293,6 +293,23 @@ class Config {
     var clearSpeech: Boolean get() = more.optBoolean("clearSpeech"); set(v) { more.put("clearSpeech", v) }
     var subtitleScale: Int get() = more.optInt("subScale", 100); set(v) { more.put("subScale", v) }
     var lipSyncMs: Long get() = more.optLong("lipSync"); set(v) { more.put("lipSync", v) }
+    // Subtitle looks (shared with the TVs) and timing.
+    var subBox: Boolean get() = more.optBoolean("subBox"); set(v) { more.put("subBox", v) }
+    var subLight: Boolean get() = more.optBoolean("subLight"); set(v) { more.put("subLight", v) }
+    var subYellow: Boolean get() = more.optBoolean("subYellow"); set(v) { more.put("subYellow", v) }
+    var subBold: Boolean get() = more.optBoolean("subBold"); set(v) { more.put("subBold", v) }
+    var subRaised: Boolean get() = more.optBoolean("subRaised"); set(v) { more.put("subRaised", v) }
+    var subTidy: Boolean get() = more.optBoolean("subTidy"); set(v) { more.put("subTidy", v) }
+    /** Shows and films always watched with subtitles (tidied names, as on the TV). */
+    var subShows: Set<String> get() = moreList("subShows").toSet(); set(v) { more.put("subShows", JSONArray(v.sorted())) }
+    /** Subtitle timing by film or episode (ms, + = later). */
+    fun subOffset(id: String): Long = more.optJSONObject("subOffsets")?.optLong(id, 0L) ?: 0L
+    fun setSubOffset(id: String, ms: Long) {
+        val o = more.optJSONObject("subOffsets") ?: JSONObject()
+        if (ms == 0L) o.remove(id) else o.put(id, ms)
+        while (o.length() > 300) o.remove(o.keys().next())
+        more.put("subOffsets", o)
+    }
     var openSubtitlesKey: String? get() = moreStr("osKey", "").ifBlank { null }; set(v) { more.put("osKey", v ?: "") }
     // Recordings.
     /** Series links: "channelId<TAB>title" – every showing records. */

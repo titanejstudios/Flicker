@@ -908,6 +908,8 @@ fun VideoSurface(
     val subSize = SubtitleLook.scale
     val subBox = SubtitleLook.background
     val subLight = SubtitleLook.light
+    // (Read here so a change redraws the subtitles.)
+    val subExtras = listOf(SubtitleLook.yellow, SubtitleLook.bold, SubtitleLook.raised || SubtitleLook.lift)
     AndroidView(
         factory = { ctx ->
             PlayerView(ctx).apply {
@@ -928,7 +930,7 @@ fun VideoSurface(
             if (view.player !== exo) view.player = exo
             if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
             view.setKeepContentOnPlayerReset(keepLastFrame)
-            if (showSubtitles) SubtitleLook.applyTo(view, subSize, subBox, subLight)
+            if (showSubtitles) SubtitleLook.applyTo(view, subSize, subBox, subLight, subExtras[0], subExtras[1], subExtras[2])
         },
         onRelease = { view -> view.player = null },
         modifier = modifier,
@@ -949,16 +951,37 @@ object SubtitleLook {
     var background by mutableStateOf(false)
     /** With [background]: a pale box and dark text. */
     var light by mutableStateOf(false)
+    /** Yellow text (not with the light box). */
+    var yellow by mutableStateOf(false)
+    var bold by mutableStateOf(false)
+    /** Always higher up the picture. */
+    var raised by mutableStateOf(false)
+    /** Lifted while the player's bar is showing, so it doesn't cover them. */
+    var lift by mutableStateOf(false)
 
-    fun applyTo(view: PlayerView, scale: Float, box: Boolean, light: Boolean = false) {
+    fun applyTo(
+        view: PlayerView,
+        scale: Float,
+        box: Boolean,
+        light: Boolean = false,
+        yellow: Boolean = false,
+        bold: Boolean = false,
+        high: Boolean = false,
+    ) {
         val pale = box && light
         val sv = view.subtitleView ?: return
+        sv.setBottomPaddingFraction(if (high) 0.26f else androidx.media3.ui.SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION)
         sv.setApplyEmbeddedFontSizes(false)
-        sv.setApplyEmbeddedStyles(!box)
+        // The file's own colours would undo a box or yellow text.
+        sv.setApplyEmbeddedStyles(!box && !yellow)
         sv.setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
         sv.setStyle(
             androidx.media3.ui.CaptionStyleCompat(
-                if (pale) 0xFF111111.toInt() else android.graphics.Color.WHITE,
+                when {
+                    pale -> 0xFF111111.toInt()
+                    yellow -> 0xFFFFE14D.toInt()
+                    else -> android.graphics.Color.WHITE
+                },
                 when {
                     pale -> 0xE6F0F0F0.toInt()
                     box -> 0xCC000000.toInt()
@@ -967,7 +990,7 @@ object SubtitleLook {
                 android.graphics.Color.TRANSPARENT,
                 if (box) androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE else androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
                 android.graphics.Color.BLACK,
-                null,
+                if (bold) android.graphics.Typeface.DEFAULT_BOLD else null,
             )
         )
     }

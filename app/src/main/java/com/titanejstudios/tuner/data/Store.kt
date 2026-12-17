@@ -757,6 +757,48 @@ class Store(context: Context) {
         get() = prefs.getBoolean("subtitle_box", false)
         set(value) = prefs.edit().putBoolean("subtitle_box", value).apply()
 
+    /** Yellow subtitle text (instead of white; not with the light box). */
+    var subtitleYellow: Boolean
+        get() = prefs.getBoolean("subtitle_yellow", false)
+        set(value) = prefs.edit().putBoolean("subtitle_yellow", value).apply()
+    /** Bold subtitle text (a heavier outline round it too). */
+    var subtitleBold: Boolean
+        get() = prefs.getBoolean("subtitle_bold", false)
+        set(value) = prefs.edit().putBoolean("subtitle_bold", value).apply()
+    /** Subtitles higher up the picture (above text the channel or film has at the bottom). */
+    var subtitleRaised: Boolean
+        get() = prefs.getBoolean("subtitle_raised", false)
+        set(value) = prefs.edit().putBoolean("subtitle_raised", value).apply()
+    /** Take "[DOOR SLAMS]", "(laughs)" and "JOHN:" out of downloaded and Plex subtitles. */
+    var subtitleTidy: Boolean
+        get() = prefs.getBoolean("subtitle_tidy", false)
+        set(value) = prefs.edit().putBoolean("subtitle_tidy", value).apply()
+    /** Shows and films always watched with subtitles (tidied names, see PlainText.letters). */
+    var subtitleShows: Set<String>
+        get() = prefs.getString("subs_shows", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
+        set(value) = prefs.edit().putString("subs_shows", value.sorted().joinToString("\n")).apply()
+
+    /** Subtitle timing for a film or episode (ms; + = later), for added subtitle files. */
+    fun subtitleOffset(contentId: String): Long =
+        runCatching { org.json.JSONObject(prefs.getString("sub_offsets", "{}")!!).optLong(contentId, 0L) }.getOrDefault(0L)
+    fun saveSubtitleOffset(contentId: String, ms: Long) {
+        val o = runCatching { org.json.JSONObject(prefs.getString("sub_offsets", "{}")!!) }.getOrDefault(org.json.JSONObject())
+        if (ms == 0L) o.remove(contentId) else o.put(contentId, ms)
+        // The most recent few hundred are plenty.
+        while (o.length() > 300) o.remove(o.keys().next())
+        prefs.edit().putString("sub_offsets", o.toString()).apply()
+    }
+
+    /** Each profile's subtitle size (the shared one until a profile picks its own). */
+    fun subtitleScaleOf(profileId: String): Float =
+        if (prefs.contains("sub_scale_$profileId")) prefs.getFloat("sub_scale_$profileId", 1f) else subtitleScale
+    fun saveSubtitleScale(profileId: String, value: Float) {
+        val e = prefs.edit().putFloat("sub_scale_$profileId", value)
+        // The main profile's is the shared one too (the Windows app uses it).
+        if (profileId == MAIN_PROFILE) e.putFloat("subtitle_scale", value)
+        e.apply()
+    }
+
     /** With [subtitleBox]: a pale box with dark text instead of the dark one. */
     var subtitleLight: Boolean
         get() = prefs.getBoolean("subtitle_light", false)
@@ -1466,11 +1508,12 @@ class Store(context: Context) {
         val SYNCED_PREFS = setOf(
             "reminders", "watch_for", "epg_shift", "preferred_copy", "preferred_versions", "merge_versions",
             "home_row_order", "home_rows_hidden", "audio_lang", "sub_lang", "subtitle_scale", "subtitle_box", "subtitle_light",
+            "subtitle_yellow", "subtitle_bold", "subtitle_raised", "subtitle_tidy", "subs_shows",
             "spoiler_shield", "trailer_autoplay", "hide_adult", "tmdb_key", "opensubtitles_key",
             "prof_rows_order", "prof_rows_hidden",
         )
         /** Per profile ("audio_lang_<profile id>"), matched by profile name between devices. */
-        val SYNCED_PROFILE_PREFS = listOf("audio_lang", "sub_lang", "audio_desc", "prof_rows_order", "prof_rows_hidden")
+        val SYNCED_PROFILE_PREFS = listOf("audio_lang", "sub_lang", "audio_desc", "prof_rows_order", "prof_rows_hidden", "sub_scale")
         /** Only between devices in the same house (they use its channel ids). */
         val HOUSE_PREFS = setOf("reminders", "epg_shift", "preferred_versions")
         /** Sent encrypted. */

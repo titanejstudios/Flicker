@@ -120,6 +120,11 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
             it.nightMode = config.nightMode
             it.clearSpeech = config.clearSpeech
             it.subtitleScale = config.subtitleScale
+            it.subBox = config.subBox
+            it.subLight = config.subLight
+            it.subYellow = config.subYellow
+            it.subBold = config.subBold
+            it.subRaised = config.subRaised
             it.audioDelayMs = config.lipSyncMs
             it.warmUp()
         }

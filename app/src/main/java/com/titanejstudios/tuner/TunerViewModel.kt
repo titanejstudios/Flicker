@@ -1221,6 +1221,38 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var subtitleScale by mutableStateOf(1f); private set
     var subtitleBox by mutableStateOf(false); private set
     var subtitleLight by mutableStateOf(false); private set
+    var subtitleYellow by mutableStateOf(false); internal set
+    var subtitleBold by mutableStateOf(false); internal set
+    var subtitleRaised by mutableStateOf(false); internal set
+    var subtitleTidy by mutableStateOf(false); internal set
+    /** Shows and films always watched with subtitles (see VmSubtitles). */
+    var subtitleShows by mutableStateOf<Set<String>>(emptySet()); internal set
+    /** Timing of the added subtitle file on screen (ms, + = later). */
+    var subtitleOffsetMs by mutableStateOf(0L); internal set
+    /** The added subtitle file's cues as they came (before tidying and timing), and its language. */
+    internal var subtitleCues: Pair<List<com.titanejstudios.tuner.data.SubtitleText.Cue>, String>? = null
+    internal var subtitleFileSeq = 0
+    /** Plex's subtitles for the Plex film or episode on screen (null: none, or not looked yet). */
+    var plexSubtitles by mutableStateOf<List<Plex.SubStream>?>(null); internal set
+    internal var subtitleStartJob: kotlinx.coroutines.Job? = null
+
+    /** Subtitle looks and size from the settings (at start, and when another device changes them). */
+    internal fun loadSubtitleLook() {
+        subtitleScale = store.subtitleScaleOf(activeProfile.id)
+        subtitleBox = store.subtitleBox
+        subtitleLight = store.subtitleLight
+        subtitleYellow = store.subtitleYellow
+        subtitleBold = store.subtitleBold
+        subtitleRaised = store.subtitleRaised
+        subtitleTidy = store.subtitleTidy
+        subtitleShows = store.subtitleShows
+        SubtitleLook.scale = subtitleScale
+        SubtitleLook.background = subtitleBox
+        SubtitleLook.light = subtitleLight
+        SubtitleLook.yellow = subtitleYellow
+        SubtitleLook.bold = subtitleBold
+        SubtitleLook.raised = subtitleRaised
+    }
 
     /** "Outline", "Dark box" or "Light box". */
     val subtitleStyleLabel: String get() = when {
@@ -1375,7 +1407,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     val plexItems: List<Plex.Item> get() = plexFeature.items
     val plexRecent: List<Plex.Entry>
         get() = if (activeProfile.kids) plexFeature.recent.filter { plexFeature.isKidsEntry(it) } else plexFeature.recent
-    private var plexPlaying: Plex.Item? = null
+    internal var plexPlaying: Plex.Item? = null
 
     val football = FootballFeature(store, viewModelScope) { showNotice(it) }
     /** Every fixture this week (Sports page). */
@@ -1941,12 +1973,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         selectedGroupState = store.lastGroup(activeProfile.id) ?: ALL
         loadTheme()
         loadHomeRows()
-        subtitleScale = store.subtitleScale
-        subtitleBox = store.subtitleBox
-        subtitleLight = store.subtitleLight
-        SubtitleLook.scale = subtitleScale
-        SubtitleLook.background = subtitleBox
-        SubtitleLook.light = subtitleLight
+        loadSubtitleLook()
         // Safe mode leaves the newer extras off without changing the saved settings.
         nightMode = store.nightMode && !SafeMode.active
         playback.nightModeOn = nightMode
@@ -4417,6 +4444,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         val meta = MediaMetadata.Builder().setTitle(m.title).setArtist(m.subtitle)
         m.poster?.let { meta.setArtworkUri(Uri.parse(it)) }
         playback.play(m.url, live = false, startPositionMs = start, metadata = meta.build())
+        subtitlesOnStart(m)
         maybeRecap(m, start)
         sendHa("playing", mapOf("kind" to if (m.seriesId != null) "episode" else "film", "title" to m.title, "subtitle" to m.subtitle, "poster" to m.poster))
         navigate(Screen.Player)
@@ -4834,6 +4862,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     private fun loadLanguages() {
         val pid = activeProfile.id
+        subtitleScale = store.subtitleScaleOf(pid)
+        SubtitleLook.scale = subtitleScale
         audioLanguage = store.audioLanguageOf(pid)
         subtitleLanguage = store.subtitleLanguageOf(pid)
         audioDescription = store.audioDescriptionOf(pid)
@@ -4943,7 +4973,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         val sizes = listOf(0.8f, 1f, 1.25f, 1.5f, 1.8f)
         val i = sizes.indexOfFirst { kotlin.math.abs(it - subtitleScale) < 0.01f }
         subtitleScale = sizes[(i + 1).mod(sizes.size)]
-        store.subtitleScale = subtitleScale
+        // Each profile has its own (the kids may want them bigger).
+        store.saveSubtitleScale(activeProfile.id, subtitleScale)
         SubtitleLook.scale = subtitleScale
     }
 
@@ -5332,6 +5363,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             else -> plexPrivate[item.ratingKey]?.takeIf { !it.watched }?.positionMs ?: 0L
         }
         startPlexPlayback(item, url, startMs, meta.build())
+        (mode as? PlayMode.Vod)?.let { subtitlesOnStart(it) }
         (mode as? PlayMode.Vod)?.let { maybeRecap(it, startMs) }
         com.titanejstudios.tuner.data.SafeMode.doing = "Watching ${item.title}" + (item.subtitle?.let { " $it" } ?: "") + " on Plex"
         lookUpPlexPlaying(item)
@@ -7278,8 +7310,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             showNotice("Add your free OpenSubtitles key in Settings › Films & series first")
             return
         }
-        val (title, year) = Tmdb.cleanTitle(m.title)
-        val se = if (m.seriesId != null) OpenSubtitles.seasonEpisode(m.subtitle) else null
+        val (title, year, se) = subtitleQuery(m)
         val lang = subtitleLanguage ?: "en"
         subtitleStatus = "Searching for $lang subtitles…"
         subtitleHits = emptyList()
@@ -7298,19 +7329,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
     }
 
-    fun useSubtitle(hit: OpenSubtitles.Hit) {
-        val key = openSubtitlesKey ?: return
-        subtitleHits = null
-        subtitleStatus = null
-        showNotice("Downloading subtitles…")
-        viewModelScope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { OpenSubtitles.download(key, hit, File(app.cacheDir, "subs")) } }
-            r.onSuccess { f ->
-                playback.addSubtitleFile(f, hit.language)
-                showNotice("Subtitles on")
-            }.onFailure { showNotice(it.message ?: "Couldn't download the subtitles") }
-        }
-    }
+    /** Picked from the OpenSubtitles results (see VmSubtitles: tidied and timed as chosen). */
+    fun useSubtitle(hit: OpenSubtitles.Hit) = useOpenSubtitle(hit)
 
     fun closeSubtitleHits() {
         subtitleHits = null
@@ -7821,12 +7841,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
         loadHomeRows()
         loadLanguages()
-        subtitleScale = store.subtitleScale
-        subtitleBox = store.subtitleBox
-        subtitleLight = store.subtitleLight
-        SubtitleLook.scale = subtitleScale
-        SubtitleLook.background = subtitleBox
-        SubtitleLook.light = subtitleLight
+        loadSubtitleLook()
         spoilerShield = store.spoilerShield
         trailerAutoplay = store.trailerAutoplay && !com.titanejstudios.tuner.data.Lite.on
         hideAdult = store.hideAdult

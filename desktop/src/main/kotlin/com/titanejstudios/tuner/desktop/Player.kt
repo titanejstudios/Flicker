@@ -144,6 +144,7 @@ class Player {
         if (normalise) opts += ":norm-max-level=1.5"
         if (nightMode) opts += listOf(":compressor-ratio=8", ":compressor-threshold=-24", ":compressor-makeup-gain=10")
         if (subtitleScale != 100) opts += ":sub-text-scale=$subtitleScale"
+        opts += subtitleLookOptions()
         if (startMs > 0) opts += ":start-time=${startMs / 1000}"
         // A file on this PC (live TV paused and recorded): a short wait is plenty, so it starts quickly.
         if (url.startsWith("file:")) opts += ":file-caching=300"
@@ -179,6 +180,35 @@ class Player {
     var clearSpeech = false
     /** Subtitle size, percent of normal. */
     var subtitleScale = 100
+    /** Subtitle looks, as on the TV (take effect on the next start). */
+    var subBox = false
+    var subLight = false
+    var subYellow = false
+    var subBold = false
+    var subRaised = false
+
+    /** VLC's text options for the looks above. */
+    private fun subtitleLookOptions(): List<String> = buildList {
+        val pale = subBox && subLight
+        val colour = when {
+            pale -> 0x111111
+            subYellow -> 0xFFE14D
+            else -> 0xFFFFFF
+        }
+        add(":freetype-color=$colour")
+        if (subBold) add(":freetype-bold")
+        if (subBox) {
+            add(":freetype-background-opacity=210")
+            add(":freetype-background-color=" + (if (pale) 0xF0F0F0 else 0x000000))
+            add(":freetype-outline-thickness=0")
+        }
+        if (subRaised) add(":sub-margin=140")
+    }
+
+    /** Subtitle timing (+ later, − earlier), for what's playing now. */
+    fun setSubtitleDelay(ms: Long) {
+        runCatching { player()?.subpictures()?.setDelay(ms * 1000L) }
+    }
     /** Sound timing (lip sync): + plays the sound later, − earlier. */
     var audioDelayMs = 0L
 
