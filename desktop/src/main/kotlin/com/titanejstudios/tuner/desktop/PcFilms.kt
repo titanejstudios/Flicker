@@ -216,7 +216,7 @@ fun TmdbExtras(app: AppState, info: Tmdb.Info, isSeries: Boolean, onOpenFilm: (V
                 val (id, name) = info.castIds[i]
                 val photo = info.castPhotos[id]
                 Column(
-                    Modifier.width(84.dp).clip(RoundedCornerShape(10.dp)).clickable { app.openActor(id, name, photo) }.padding(4.dp),
+                    Modifier.width(84.dp).clip(RoundedCornerShape(10.dp)).clickable { app.openActor(id, name, photo, info.id.takeIf { it != 0L }?.let { it to isSeries }) }.padding(4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Headshot(name, photo, 64.dp)

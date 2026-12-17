@@ -744,13 +744,13 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     /** "What else are they in?": an actor's films and series, the ones in your library first. */
     var actor by mutableStateOf<PcActor?>(null)
 
-    fun openActor(id: Long, name: String, photo: String? = null) {
+    fun openActor(id: Long, name: String, photo: String? = null, from: Pair<Long, Boolean>? = null) {
         val key = Keys.TMDB_KEY.ifBlank { return say("Film info needs the TMDB key") }
         val films = movies.orEmpty()
         val shows = series.orEmpty()
         actor = PcActor(name, photo, null, null)
         scope.launch {
-            val c = withContext(Dispatchers.IO) { runCatching { com.titanejstudios.tuner.integrations.Tmdb.personCredits(key, id) }.getOrNull() }
+            val c = withContext(Dispatchers.IO) { runCatching { com.titanejstudios.tuner.integrations.Tmdb.personCredits(key, id, from) }.getOrNull() }
             if (actor?.name != name) return@launch
             val (f, sh) = withContext(Dispatchers.Default) {
                 matchParts(c?.films.orEmpty(), films) { it.name } to matchParts(c?.shows.orEmpty(), shows) { it.name }

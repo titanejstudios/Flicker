@@ -94,31 +94,44 @@ object Tmdb {
     /** What an actor's been in: films and series, each their best-known 20, newest first. */
     class Credits(val films: List<Part>, val shows: List<Part>)
 
-    /** An actor's films and series (not chat shows, news or playing themselves). Blocking. */
-    fun personCredits(apiKey: String, personId: Long): Credits =
-        parseCredits(get(apiKey, "$API/person/$personId/combined_credits?language=en-GB"))
+    /**
+     * An actor's films and series (not chat shows, news, or one-off appearances as themselves). [from]
+     * (a TMDB id, and whether it's a series) is the title you came from: always listed. Blocking.
+     */
+    fun personCredits(apiKey: String, personId: Long, from: Pair<Long, Boolean>? = null): Credits =
+        parseCredits(get(apiKey, "$API/person/$personId/combined_credits?language=en-GB"), from)
 
     /** TMDB's combined_credits answer → [Credits] (separate so it can be tested). */
-    internal fun parseCredits(o: JSONObject): Credits {
+    internal fun parseCredits(o: JSONObject, from: Pair<Long, Boolean>? = null): Credits {
         val a = o.optJSONArray("cast") ?: return Credits(emptyList(), emptyList())
         val all = (0 until a.length()).mapNotNull { a.optJSONObject(it) }
-        fun pick(list: List<JSONObject>, dateKey: String, titleKey: String) = list
-            .filter { it.optString(dateKey).isNotBlank() }
-            .distinctBy { it.optLong("id") }
-            .sortedByDescending { it.optDouble("popularity") }
-            .take(20)
-            .sortedByDescending { it.optString(dateKey) }
-            .map { j ->
-                Part(j.optString(titleKey), j.optString(dateKey).take(4), j.optString("poster_path").takeIf { it.startsWith("/") }?.let { IMAGES + "w342" + it })
-            }
-        val films = all.filter { it.optString("media_type") == "movie" && it.optInt("vote_count") >= 50 }
-        // Chat shows, news and reality (and anything they're in as themselves) aren't what they've "been in".
+        fun isFrom(j: JSONObject) = from != null && from.first != 0L && j.optLong("id") == from.first &&
+            j.optString("media_type") == (if (from.second) "tv" else "movie")
+        fun pick(list: List<JSONObject>, dateKey: String, titleKey: String): List<Part> {
+            val best = list
+                .filter { it.optString(dateKey).isNotBlank() }
+                .distinctBy { it.optLong("id") }
+                .sortedByDescending { it.optDouble("popularity") }
+                .take(20)
+            // The one you came from, even if it's not among their best known.
+            val came = all.firstOrNull { isFrom(it) && it.optString(dateKey).isNotBlank() }
+            return (if (came != null && best.none { it.optLong("id") == came.optLong("id") }) best + came else best)
+                .sortedByDescending { it.optString(dateKey) }
+                .map { j ->
+                    Part(j.optString(titleKey), j.optString(dateKey).take(4), j.optString("poster_path").takeIf { it.startsWith("/") }?.let { IMAGES + "w342" + it })
+                }
+        }
+        // Smaller films count too (20 votes), but not ones hardly anyone's seen.
+        val films = all.filter { it.optString("media_type") == "movie" && it.optInt("vote_count") >= 20 }
+        // Chat shows, news and reality aren't what they've "been in", and nor is a guest spot as
+        // themselves – but a show they're a regular in as themselves is (Would I Lie to You?).
         val notShows = setOf(10763, 10764, 10767)
         val shows = all.filter { j ->
-            if (j.optString("media_type") != "tv" || j.optInt("vote_count") < 20) return@filter false
+            // Older and British shows have few TMDB votes (The Smell of Reeves and Mortimer).
+            if (j.optString("media_type") != "tv" || j.optInt("vote_count") < 3) return@filter false
             val g = j.optJSONArray("genre_ids")
             if (g != null && (0 until g.length()).any { g.optInt(it) in notShows }) return@filter false
-            !playsThemselves(j.optString("character"))
+            !playsThemselves(j.optString("character")) || j.optInt("episode_count") >= 3
         }
         return Credits(pick(films, "release_date", "title"), pick(shows, "first_air_date", "name"))
     }
