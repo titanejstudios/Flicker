@@ -530,8 +530,17 @@ private fun TunerApp(vm: TunerViewModel) {
             vm.bedtimeSoon?.let { com.titanejstudios.tuner.ui.BedtimeSoonCard(it, Modifier.align(Alignment.TopCenter)) }
             vm.notice?.let { NoticeToast(it, Modifier.align(Alignment.BottomCenter)) }
             // Stays until everything's ready (see TunerViewModel.readyForUse), so Home is smooth from the start.
-            if (vm.screen == Screen.Home && !vm.readyForUse && vm.sources.isNotEmpty()) {
-                com.titanejstudios.tuner.ui.StartUpScreen(vm.status ?: vm.startupStep)
+            // The splash: the logo switching on at every start (before "Who's watching?" too), then,
+            // once a profile's picked, "Hi Mark" with the guide's progress until Home is ready.
+            val intro = remember { androidx.compose.runtime.mutableStateOf(true) }
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(1_900)
+                intro.value = false
+            }
+            if (intro.value && vm.sources.isNotEmpty()) {
+                com.titanejstudios.tuner.ui.FlickerSplash(vm, greet = false)
+            } else if (vm.screen == Screen.Home && !vm.readyForUse && vm.sources.isNotEmpty()) {
+                com.titanejstudios.tuner.ui.FlickerSplash(vm)
             }
             if (vm.saverOn) com.titanejstudios.tuner.ui.ArtScreensaver(vm)
         }
