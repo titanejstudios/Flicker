@@ -96,6 +96,9 @@ fun ChannelsScreen(vm: TunerViewModel) {
     // Getting around long lists: BACK or ◀ jumps up to the categories, CH+/CH− move a page,
     // and typing a number goes straight to that channel.
     var listHasFocus by remember { mutableStateOf(false) }
+    // On the 4K check buttons, ◄ goes to the button on the left (not straight back to the categories).
+    var inCheckBar by remember { mutableStateOf(false) }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     var focusedIndex by remember { mutableIntStateOf(0) }
     var jumpIndex by remember { mutableIntStateOf(-1) }
     val jumpFocus = remember { FocusRequester() }
@@ -234,7 +237,7 @@ fun ChannelsScreen(vm: TunerViewModel) {
                         val code = e.nativeKeyEvent.keyCode
                         when (code) {
                             android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
-                                backToCategories()
+                                if (!inCheckBar || !focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Left)) backToCategories()
                                 true
                             }
                             android.view.KeyEvent.KEYCODE_CHANNEL_UP, android.view.KeyEvent.KEYCODE_PAGE_UP -> {
@@ -284,7 +287,9 @@ fun ChannelsScreen(vm: TunerViewModel) {
                         state = listState,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        if (group == com.titanejstudios.tuner.FOUR_K) item(key = "4k-check") { FourKCheckBar(vm) }
+                        if (group == com.titanejstudios.tuner.FOUR_K) item(key = "4k-check") {
+                            Box(Modifier.onFocusChanged { inCheckBar = it.hasFocus }) { FourKCheckBar(vm) }
+                        }
                         itemsIndexed(list, key = { _, c -> c.id }) { index, ch ->
                             ChannelRow(
                                 vm = vm,
