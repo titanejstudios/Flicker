@@ -56,8 +56,9 @@ import java.util.Locale
 
 /** One row in What's On, Sport and search: a programme on a channel. */
 @Composable
-internal fun ProgrammeRow(app: AppState, c: Channel, p: Programme, badge: String? = null) {
+internal fun ProgrammeRow(app: AppState, c: Channel, raw: Programme, badge: String? = null) {
     val now = app.now
+    val p = app.safe(raw)
     val on = p.start <= now && p.stop > now
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Panel)
@@ -395,6 +396,11 @@ fun SearchPage(app: AppState) {
 /** ⚽ Sport: what's on now and later today, by sport, and your teams' fixtures (from ESPN). */
 @Composable
 fun SportPage(app: AppState) {
+    var fixtures by remember { mutableStateOf(false) }
+    if (fixtures) {
+        FixturesView(app) { fixtures = false }
+        return
+    }
     val now = app.now
     val minute = now / 60_000L
     val all = remember(minute / 5, app.guide, app.visibleChannels) {
@@ -415,6 +421,15 @@ fun SportPage(app: AppState) {
             item {
                 Text("Sport", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 10.dp)) {
+                    Pill("📅 All fixtures", selected = true) { fixtures = true }
+                    Pill(if (app.config.spoilerShield) "🙈 Spoiler shield on" else "🙈 Spoiler shield off", selected = app.config.spoilerShield) {
+                        app.config.spoilerShield = !app.config.spoilerShield
+                        app.config.save()
+                        app.listsVersion++
+                        app.syncSoon()
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 10.dp)) {
                     for (s in sports.take(12)) Pill(s, selected = s == chosen) { chosen = s }
                 }
             }

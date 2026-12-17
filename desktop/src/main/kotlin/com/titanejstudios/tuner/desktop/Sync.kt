@@ -57,6 +57,8 @@ class Sync(private val config: Config) {
             .put("plexpriv", config.plexPrivateAll)
         // Hidden Flicker categories in Films and Series (the TV's "vodcats").
         if (config.vodHiddenAt > 0) sections.put("vodcats", JSONObject().put("at", config.vodHiddenAt).put("ids", JSONArray(config.vodHidden.toList())))
+        // This PC's own 4K checks too.
+        if (config.channelQualityJson.length > 2) sections.put("chanq", JSONObject().put("data", config.channelQualityJson))
         // Shared settings (reminders, subtitle size…): see PcPrefs.
         PcPrefs.json(config).takeIf { it.length() > 0 }?.let { sections.put("prefs", it) }
         // How the channel list is arranged (category order, hidden, renamed…), shared in the house.
@@ -134,6 +136,16 @@ class Sync(private val config: Config) {
 
             // Settings and IMDb ratings from your TVs and phone.
             sections.optJSONObject("prefs")?.let { if (PcPrefs.apply(config, it)) prefsChanged = true }
+            // What the TVs found each "4K" channel really sends.
+            sections.optJSONObject("chanq")?.optString("data")?.takeIf { it.length > 2 }?.let { data ->
+                val mine = com.titanejstudios.tuner.data.ChannelQuality.decode(config.channelQualityJson)
+                val merged = com.titanejstudios.tuner.data.ChannelQuality.merge(mine, com.titanejstudios.tuner.data.ChannelQuality.decode(data))
+                val enc = com.titanejstudios.tuner.data.ChannelQuality.encode(merged)
+                if (enc != config.channelQualityJson) {
+                    config.channelQualityJson = enc
+                    prefsChanged = true
+                }
+            }
             sections.optJSONObject("vodcats")?.let { o ->
                 val at = o.optLong("at")
                 val a = o.optJSONArray("ids")

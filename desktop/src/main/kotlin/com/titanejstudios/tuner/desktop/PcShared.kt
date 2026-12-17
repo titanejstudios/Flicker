@@ -22,6 +22,11 @@ object PcPrefs {
         P("subtitle_scale", { it.subtitleScale / 100.0 }, { c, v -> (v as? Number)?.let { c.subtitleScale = (it.toDouble() * 100).roundToInt().coerceIn(50, 300) } }),
         P("merge_versions", { it.mergeVersions }, { c, v -> (v as? Boolean)?.let { c.mergeVersions = it } }),
         P("hide_adult", { it.hideAdult }, { c, v -> (v as? Boolean)?.let { c.hideAdult = it } }),
+        P("spoiler_shield", { it.spoilerShield }, { c, v -> (v as? Boolean)?.let { c.spoilerShield = it } }),
+        // The TV keeps the list as a JSON array in a string.
+        P("watch_for", { JSONArray(it.watchFor).toString() }, { c, v ->
+            (v as? String)?.let { s -> runCatching { JSONArray(s) }.getOrNull()?.let { a -> c.watchFor = (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } } }
+        }),
         P("opensubtitles_key", { it.openSubtitlesKey }, { c, v -> c.openSubtitlesKey = (v as? String)?.ifBlank { null } }, secret = true),
         P("reminders", { remindersJson(it.reminders) }, { c, v -> (v as? String)?.let { c.reminders = remindersFrom(it) } }),
     )
