@@ -11,10 +11,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ActorsTest {
-    private fun credit(type: String, title: String, date: String, votes: Int, character: String = "Someone", genres: List<Int> = emptyList(), id: Long = title.hashCode().toLong()) =
+    private fun credit(type: String, title: String, date: String, votes: Int, character: String = "Someone", genres: List<Int> = emptyList(), id: Long = title.hashCode().toLong(), episodes: Int = 0) =
         JSONObject().put("media_type", type).put("id", id).put(if (type == "movie") "title" else "name", title)
             .put(if (type == "movie") "release_date" else "first_air_date", date).put("vote_count", votes)
             .put("popularity", votes.toDouble()).put("character", character).put("genre_ids", JSONArray(genres))
+            .put("episode_count", episodes)
 
     @Test
     fun filmsAndSeriesButNotChatShowsOrThemselves() {
@@ -69,5 +70,35 @@ class ActorsTest {
         // Still in the provider's own categories it was listed in.
         assertEquals(listOf(2), ix.own["p:Recently added"])
         assertEquals(listOf(0, 1), ix.own["p:Action"])
+    }
+
+    @Test
+    fun regularsAsThemselvesAndSmallerShowsCount() {
+        val o = JSONObject().put("cast", JSONArray(listOf(
+            credit("tv", "Would I Lie to You?", "2007-06-16", 120, character = "Self - Team Captain", episodes = 120),
+            credit("tv", "Big Quiz Night", "2019-01-01", 80, character = "Himself", episodes = 1),
+            credit("tv", "Chat Show", "2019-01-01", 80, character = "Self", genres = listOf(10767), episodes = 40),
+            credit("tv", "Old Sketch Show", "1993-09-17", 6),
+            credit("tv", "Nobody's Seen It", "2001-01-01", 1),
+            credit("movie", "Small Film", "2020-03-01", 25),
+        )))
+        val c = Tmdb.parseCredits(o)
+        assertEquals(listOf("Would I Lie to You?", "Old Sketch Show"), c.shows.map { it.title })
+        assertEquals(listOf("Small Film"), c.films.map { it.title })
+    }
+
+    @Test
+    fun theOneYouCameFromIsAlwaysThere() {
+        val busy = (1..25).map { credit("tv", "Show $it", "20${10 + it % 10}-01-01", 1000 + it) }
+        val o = JSONObject().put("cast", JSONArray(busy + listOf(
+            credit("tv", "Nobody's Seen It", "1995-01-01", 0, id = 77L),
+            credit("movie", "Same Id Film", "1995-01-01", 0, id = 77L),
+        )))
+        val c = Tmdb.parseCredits(o, 77L to true)
+        assertEquals(21, c.shows.size)
+        assertEquals("Nobody's Seen It", c.shows.last().title)
+        // Only the series with that id, not a film that happens to share it.
+        assertTrue(c.films.none { it.title == "Same Id Film" })
+        assertFalse(Tmdb.parseCredits(o).shows.any { it.title == "Nobody's Seen It" })
     }
 }

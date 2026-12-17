@@ -22,6 +22,8 @@ class ActorPage(
     val failed: Boolean = false,
     /** Still working out which ones you can watch (they're listed already). */
     val checking: Boolean = false,
+    /** The title you came from (TMDB id, and whether it's a series): always on their page. */
+    val from: Pair<Long, Boolean>? = null,
 )
 
 /** The ones you can watch first (yours, then on TV), otherwise as they were. */
@@ -38,20 +40,25 @@ internal fun keepOrder(shown: List<LikePick>, fresh: List<LikePick>): List<LikeP
  * Opens [name]'s page over the info card. What they've been in shows as soon as TMDB answers; which
  * of them you can watch is filled in after that (your Plex library can take minutes to read).
  */
-fun TunerViewModel.openActor(id: Long, name: String, photo: String?) {
+fun TunerViewModel.openActor(
+    id: Long,
+    name: String,
+    photo: String?,
+    from: Pair<Long, Boolean>? = filmInfo?.id?.takeIf { it != 0L }?.let { it to filmInfoSeries },
+) {
     val key = tmdbKey ?: return
     actorJob?.cancel()
-    actorPage = ActorPage(id, name, photo)
+    actorPage = ActorPage(id, name, photo, from = from)
     actorJob = viewModelScope.launch {
-        val asked = async(Dispatchers.IO) { runCatching { Tmdb.personCredits(key, id) } }
+        val asked = async(Dispatchers.IO) { runCatching { Tmdb.personCredits(key, id, from) } }
         val c = withTimeoutOrNull(15_000) { asked.await() }?.getOrNull()
         ensureActive()
         if (c == null) {
-            actorPage = ActorPage(id, name, photo, emptyList(), emptyList(), failed = true)
+            actorPage = ActorPage(id, name, photo, emptyList(), emptyList(), failed = true, from = from)
             return@launch
         }
         fun show(films: List<LikePick>, shows: List<LikePick>, checking: Boolean) {
-            actorPage = ActorPage(id, name, photo, films.yoursFirst(), shows.yoursFirst(), checking = checking)
+            actorPage = ActorPage(id, name, photo, films.yoursFirst(), shows.yoursFirst(), checking = checking, from = from)
         }
         show(c.films.map { LikePick(it, false, null, null, null) }, c.shows.map { LikePick(it, true, null, null, null) }, checking = true)
         try {
@@ -102,7 +109,7 @@ fun TunerViewModel.pickFromActor(p: LikePick) {
     }
     if (title != null) infoBack.add {
         openFilmInfo(title, series, play, fromPlex, plexItem)
-        openActor(a.id, a.name, a.photo)
+        openActor(a.id, a.name, a.photo, a.from)
     }
 }
 
