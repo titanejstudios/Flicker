@@ -86,6 +86,20 @@ class Store(context: Context) {
     fun lastGuide(sourceId: String): Long = prefs.getLong("last_guide_$sourceId", lastRefresh(sourceId))
     fun setLastGuide(sourceId: String, t: Long) = prefs.edit().putLong("last_guide_$sourceId", t).apply()
 
+    /**
+     * The extra guides are many downloads: which have been read since the round began, so an update
+     * that was stopped part-way carries on with the rest.
+     */
+    fun extraRoundAt(sourceId: String): Long = prefs.getLong("guide_extra_at_$sourceId", 0L)
+    fun extraDone(sourceId: String): Set<String> = prefs.getStringSet("guide_extra_done_$sourceId", null)?.toSet().orEmpty()
+    fun extraFinished(sourceId: String): Boolean = prefs.getBoolean("guide_extra_finished_$sourceId", true)
+    fun startExtraRound(sourceId: String, t: Long) = prefs.edit().putLong("guide_extra_at_$sourceId", t)
+        .remove("guide_extra_done_$sourceId").putBoolean("guide_extra_finished_$sourceId", false).apply()
+    fun addExtraDone(sourceId: String, key: String) =
+        prefs.edit().putStringSet("guide_extra_done_$sourceId", extraDone(sourceId) + key).apply()
+    fun finishExtraRound(sourceId: String) =
+        prefs.edit().remove("guide_extra_done_$sourceId").putBoolean("guide_extra_finished_$sourceId", true).apply()
+
     /** Extra TV guide addresses (XMLTV) that fill gaps and add more days to your provider's guide. */
     var extraGuides: List<String>
         get() = getList("extra_guides")
@@ -1374,7 +1388,7 @@ class Store(context: Context) {
 
     // ---------------- Backup & restore ----------------
 
-    private val notBackedUp = listOf("preview_channel_id", "watch_next_ids", "last_refresh_", "usage_", "bonus_", "schema", "dead_channels", "health_checked_at", "recordings", "watch_stats", "live_tab_rows", "plex_client_id", "flaky_streams", "db_tidy_at", "new_eps_checked_at", "crash_reported_at", "sport_auto_done", "sync_stamp_", "synced_at", "nas_backup_at", "update_checked_at", "update_dismissed", "vpn_", "device_mode", "link_device_id", "link_name", "downloads", "habits_", "widget_now", "football_team_list", "football_fixtures", "team_announced", "text_scale", "gdrive_", "cloud_", "yt_", "plex_user_", "watching_slots", "blocked_log_", "trakt_", "ms_token_", "ms_device_id", "ha_")
+    private val notBackedUp = listOf("preview_channel_id", "watch_next_ids", "last_refresh_", "guide_extra_", "usage_", "bonus_", "schema", "dead_channels", "health_checked_at", "recordings", "watch_stats", "live_tab_rows", "plex_client_id", "flaky_streams", "db_tidy_at", "new_eps_checked_at", "crash_reported_at", "sport_auto_done", "sync_stamp_", "synced_at", "nas_backup_at", "update_checked_at", "update_dismissed", "vpn_", "device_mode", "link_device_id", "link_name", "downloads", "habits_", "widget_now", "football_team_list", "football_fixtures", "team_announced", "text_scale", "gdrive_", "cloud_", "yt_", "plex_user_", "watching_slots", "blocked_log_", "trakt_", "ms_token_", "ms_device_id", "ha_")
 
     /** Every setting as JSON (playlists, profiles, favourites, PIN, reminders, guide fixes…). */
     fun exportBackup(): String {

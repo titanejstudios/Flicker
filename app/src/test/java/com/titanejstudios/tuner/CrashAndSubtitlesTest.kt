@@ -175,6 +175,12 @@ class CrashAndSubtitlesTest {
         assertEquals("it was asleep", sm.switchedOff(5_000_000, 4_000_000, boot, 5_000_000 + 3_600_000, 4_010_000, boot))
         // Awake the whole time: may really have crashed.
         assertEquals(null, sm.switchedOff(5_000_000, 4_000_000, boot, 5_030_000, 4_030_000, boot))
+        // A Fire TV Stick back on after losing power, its clock still at the last start-up: the same
+        // boot time as before, but it's only been awake 25 seconds.
+        assertEquals("the TV restarted", sm.switchedOff(5_000_000, 4_000_000, boot, boot + 25_000, 25_000, boot))
+        // The same, with Flicker opened later than it was last closed: Android's count of starts tells.
+        assertEquals("the TV restarted", sm.switchedOff(5_000_000, 4_000_000, boot, 5_030_000, 4_030_000, boot, lastBoots = 7, bootsNow = 8))
+        assertEquals(null, sm.switchedOff(5_000_000, 4_000_000, boot, 5_030_000, 4_030_000, boot, lastBoots = 7, bootsNow = 7))
     }
 
     @Test

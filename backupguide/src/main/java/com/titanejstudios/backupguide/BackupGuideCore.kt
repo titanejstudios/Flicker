@@ -152,6 +152,10 @@ object BackupGuideCore {
      * Reads the sources and hands back programmes for your channels where your provider's guide
      * has none. [covered] gives a channel's saved programmes as start/stop pairs (sorted by start);
      * [open] downloads an address; [add] saves a programme. Returns how many were added.
+     *
+     * It can be stopped part-way: [check] is called often and throws to stop ([isStop] says which
+     * errors are that). [onSourceDone] is told each source that's been read, and the next run leaves
+     * those out with [skip].
      */
     fun fill(
         settings: Settings,
@@ -164,6 +168,10 @@ object BackupGuideCore {
         log: (String) -> Unit,
         newParser: () -> XmlPullParser,
         saveChannels: (String, List<SourceChannel>) -> Unit,
+        skip: Set<String> = emptySet(),
+        check: () -> Unit = {},
+        isStop: (Throwable) -> Boolean = { false },
+        onSourceDone: (String) -> Unit = {},
     ): Int {
         if (channels.isEmpty()) return 0
         val overrides = settings.overrides
@@ -211,17 +219,19 @@ object BackupGuideCore {
         val added = HashMap<String, MutableList<LongArray>>() // what this run added, so sources don't overlap
         var total = 0
         for (src in sources(settings.custom)) {
+            if (src.key in skip) continue
             // A country's guide is only downloaded if you have channels from there (or chose it by hand).
             val (byEpgId, byName, byCall) = indexes(src)
             val chosen = channels.any { c -> (overrides[c.id] ?: remembered[c.id])?.substringBefore('|') == src.key }
             if (byEpgId.isEmpty() && byName.isEmpty() && byCall.isEmpty() && !chosen) continue
+            check()
             val started = System.currentTimeMillis()
             val seenChannels = ArrayList<SourceChannel>()
             var n = 0
             val ok = src.urls.any { url ->
                 runCatching {
                     open(url).use { input ->
-                        n = readSource(newParser(), input, src, channels, byEpgId, byName, byCall, overrides, remembered, owner, from, to, seenChannels) { cid, p ->
+                        n = readSource(newParser(), input, src, channels, byEpgId, byName, byCall, overrides, remembered, owner, from, to, seenChannels, check) { cid, p ->
                             val mine = added.getOrPut(cid) { ArrayList() }
                             if (!free(cid, p.start, p.stop) || mine.any { it[0] < p.stop && it[1] > p.start }) false
                             else {
@@ -233,12 +243,15 @@ object BackupGuideCore {
                         }
                     }
                     true
-                }.onFailure { log("Backup guide: ${src.name} couldn't be read from $url (${it.message ?: it.javaClass.simpleName})") }.getOrDefault(false)
+                }.onFailure { if (isStop(it)) throw it }
+                    .onFailure { log("Backup guide: ${src.name} couldn't be read from $url (${it.message ?: it.javaClass.simpleName})") }.getOrDefault(false)
             }
             if (ok) {
                 saveChannels(src.key, seenChannels)
                 log("Backup guide: ${src.name} – $n programmes added in ${(System.currentTimeMillis() - started) / 1000}s")
             }
+            // (One that couldn't be read is left until tomorrow too.)
+            onSourceDone(src.key)
         }
         return total
     }
@@ -269,6 +282,7 @@ object BackupGuideCore {
         from: Long,
         to: Long,
         seen: MutableList<SourceChannel>,
+        check: () -> Unit,
         /** Returns whether it was used (only gaps are filled). */
         onProgramme: (String, Programme) -> Boolean,
     ): Int {
@@ -331,7 +345,9 @@ object BackupGuideCore {
         var field: String? = null
         val text = StringBuilder()
         var event = parser.eventType
+        var steps = 0
         while (event != XmlPullParser.END_DOCUMENT) {
+            if (++steps % 5_000 == 0) check()
             when (event) {
                 XmlPullParser.START_TAG -> when (parser.name) {
                     "channel" -> {

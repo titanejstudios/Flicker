@@ -14,18 +14,24 @@ class Repository(private val context: Context, private val store: Store) {
      * still updated for the channels saved last time (it's a separate download, and often works
      * when the list doesn't); then the channel error is thrown.
      */
-    fun refreshSource(src: Source): Refreshed {
+    fun refreshSource(src: Source, run: GuideWork.Run): Refreshed {
+        // This guide's already in (the job was stopped and started again, or the app just did it):
+        // only what's left of the extra guides.
+        if (System.currentTimeMillis() - store.lastGuide(src.id) < GuideWork.CARRY_ON_MS) {
+            val saved = db.loadChannels(listOf(src.id))
+            if (saved.isNotEmpty()) return Refreshed(saved, if (store.extraFinished(src.id)) null else refreshGuide(src, saved, null, run))
+        }
         val (list, playlistEpg) = try {
             refreshChannels(src)
         } catch (e: Exception) {
             val saved = runCatching { db.loadChannels(listOf(src.id)) }.getOrDefault(emptyList())
             if (saved.isNotEmpty()) {
                 AppLog.warn("Couldn't update ${src.name}'s channels (${e.message ?: e.javaClass.simpleName}) – updating the TV guide for the saved ones")
-                refreshGuide(src, saved, null)
+                refreshGuide(src, saved, null, run)
             }
             throw e
         }
-        return Refreshed(list, refreshGuide(src, list, playlistEpg))
+        return Refreshed(list, refreshGuide(src, list, playlistEpg, run))
     }
 
     /** Step 1 (quick): download and save the channel list. Returns the channels and any guide URL in the playlist. */
@@ -54,35 +60,72 @@ class Repository(private val context: Context, private val store: Store) {
         return list to playlistEpg
     }
 
-    /** Step 2 (slow): download and save the TV guide. Returns an error message, or null if it worked. */
-    fun refreshGuide(src: Source, list: List<Channel>, playlistEpg: String?): String? {
+    /**
+     * Step 2 (slow): download and save the TV guide. Returns an error message, or null if it worked.
+     * Only one runs at a time; throws [GuideWork.Stopped] if it has to stop part-way (see there).
+     */
+    fun refreshGuide(src: Source, list: List<Channel>, playlistEpg: String?, run: GuideWork.Run): String? {
+        val before = store.lastGuide(src.id)
+        return GuideWork.alone(asked = !run.auto) {
+            val last = store.lastGuide(src.id)
+            // Another update did it while this one waited, or an earlier one has only the extra guides left.
+            val mainDone = run.auto && (last != before ||
+                (!store.extraFinished(src.id) && System.currentTimeMillis() - last < GuideWork.ROUND_MS))
+            try {
+                updateGuide(src, list, playlistEpg, run, mainDone)
+            } catch (e: GuideWork.Stopped) {
+                AppLog.info("TV guide update for ${src.name} ${e.message} – it carries on later")
+                throw e
+            }
+        }
+    }
+
+    private fun updateGuide(src: Source, list: List<Channel>, playlistEpg: String?, run: GuideWork.Run, mainDone: Boolean): String? {
+        run.check(extra = false)
         val epgUrl = when (src) {
             is Source.M3u -> src.epgUrl?.takeIf { it.isNotBlank() } ?: playlistEpg
             is Source.Xtream -> src.epgUrl?.takeIf { it.isNotBlank() } ?: XtreamClient.epgUrl(src)
         }
         var epgError: String? = null
-        if (epgUrl != null) {
+        if (epgUrl != null && !mainDone) {
             val started = System.currentTimeMillis()
             val bytes = Http.received.get()
             AppLog.info("TV guide update started for ${src.name}")
             freshStartOnce()
             try {
-                loadEpg(src.id, epgUrl, list)
+                loadEpg(src.id, epgUrl, list, run)
                 val secs = (System.currentTimeMillis() - started) / 1000
                 AppLog.info("TV guide updated for ${src.name} in ${secs}s (" + String.format(java.util.Locale.UK, "%.1f MB", (Http.received.get() - bytes) / 1_000_000.0) + ")")
+            } catch (e: GuideWork.Stopped) {
+                throw e
             } catch (e: Exception) {
                 epgError = e.message ?: e.javaClass.simpleName
             }
         }
-        // Backup guide (remove with the module): free sources fill channels and gaps your provider's guide leaves.
-        runCatching { fillFromBackupGuide(src, list) }.onFailure { AppLog.warn("Backup guide failed for ${src.name}", it) }
         val t = System.currentTimeMillis()
         // Only a guide that actually downloaded counts as fresh: a failed one (no internet yet after
         // the TV woke, the provider timing out) is tried again rather than left for a day.
-        if (epgError == null) store.setLastGuide(src.id, t)
-        else AppLog.warn("TV guide download failed for ${src.name}: $epgError – " +
+        // Noted before the extra guides, so if those are stopped this part isn't downloaded again.
+        if (epgError == null) {
+            if (!mainDone) {
+                store.setLastGuide(src.id, t)
+                store.setLastRefresh(src.id, t)
+                store.startExtraRound(src.id, t)
+            }
+        } else AppLog.warn("TV guide download failed for ${src.name}: $epgError – " +
             if (Http.isOffline(epgError)) "no internet at the moment, will try again as soon as it's back" else "will try again")
-        store.setLastRefresh(src.id, t)
+        // Your provider's guide keeps failing: the extra ones still only need reading once a day.
+        if (epgError != null && (!run.auto || t - store.extraRoundAt(src.id) > GuideWork.ROUND_MS)) store.startExtraRound(src.id, t)
+        // Backup guide (remove with the module): free sources fill channels and gaps your provider's guide leaves.
+        try {
+            fillFromBackupGuide(src, list, run)
+        } catch (e: GuideWork.Stopped) {
+            store.setLastRefresh(src.id, System.currentTimeMillis()) // show what it did add
+            throw e
+        } catch (e: Exception) {
+            AppLog.warn("Backup guide failed for ${src.name}", e)
+        }
+        store.setLastRefresh(src.id, System.currentTimeMillis())
         return epgError
     }
 
@@ -100,7 +143,7 @@ class Repository(private val context: Context, private val store: Store) {
     }
 
     /** Downloads the guide file, logging how it's going every minute. */
-    private fun downloadGuide(url: String, file: java.io.File, name: String) {
+    private fun downloadGuide(url: String, file: java.io.File, name: String, run: GuideWork.Run) {
         val started = System.currentTimeMillis()
         var nextLog = started + 60_000L
         var got = 0L
@@ -111,6 +154,7 @@ class Repository(private val context: Context, private val store: Store) {
                     val n = input.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
+                    run.check(extra = false)
                     got += n
                     val t = System.currentTimeMillis()
                     GuideProgress.text = "%.1f MB downloaded".format(java.util.Locale.UK, got / 1_000_000.0)
@@ -144,8 +188,13 @@ class Repository(private val context: Context, private val store: Store) {
     }
 
     /** Backup guide (remove with the module): fills gaps from free guide sources when it's turned on. */
-    private fun fillFromBackupGuide(src: Source, list: List<Channel>) {
-        if (!com.titanejstudios.backupguide.BackupGuide.enabled(context)) return
+    private fun fillFromBackupGuide(src: Source, list: List<Channel>, run: GuideWork.Run) {
+        if (store.extraFinished(src.id)) return
+        if (!com.titanejstudios.backupguide.BackupGuide.enabled(context)) {
+            store.finishExtraRound(src.id)
+            return
+        }
+        run.check(extra = true)
         val now = System.currentTimeMillis()
         val from = now - 3 * 3600_000L
         val to = now + guideDays * 86_400_000L
@@ -166,8 +215,16 @@ class Repository(private val context: Context, private val store: Store) {
                 if (batch.size >= 2000) flush()
             },
             log = { AppLog.info(it) },
+            skip = store.extraDone(src.id),
+            check = { run.check(extra = true) },
+            isStop = { it is GuideWork.Stopped },
+            onSourceDone = { key ->
+                flush()
+                store.addExtraDone(src.id, key)
+            },
         )
         flush()
+        store.finishExtraRound(src.id)
         AppLog.info("Backup guide: $n programmes added for ${src.name}")
     }
 
@@ -179,7 +236,7 @@ class Repository(private val context: Context, private val store: Store) {
         is Source.Xtream -> XtreamClient.load(src) to null
     }
 
-    private fun loadEpg(sourceId: String, url: String, list: List<Channel>) {
+    private fun loadEpg(sourceId: String, url: String, list: List<Channel>, run: GuideWork.Run) {
         val overrides = store.epgOverrides
         val byId = HashMap<String, MutableList<String>>()
         val byName = HashMap<String, MutableList<String>>()
@@ -202,13 +259,14 @@ class Repository(private val context: Context, private val store: Store) {
         val file = java.io.File(context.cacheDir, "guide-download.tmp")
         val name = store.sources.firstOrNull { it.id == sourceId }?.name ?: "the playlist"
         try {
-            downloadGuide(url.trim(), file, name)
+            downloadGuide(url.trim(), file, name, run)
             val started = System.currentTimeMillis()
             var saved = 0L
             var nextLog = started + 60_000L
             GuideProgress.text = "reading it in"
             Http.openFile(file).use { input ->
                 db.replaceEpg(sourceId) { addProgramme, addXmlChannel ->
+                    var stopped: GuideWork.Stopped? = null
                     XmltvParser.parse(
                         input, byId, byName,
                         from = now - 3 * 3600_000L,
@@ -219,6 +277,14 @@ class Repository(private val context: Context, private val store: Store) {
                         onProgramme = { ch, p ->
                             addProgramme(ch, p)
                             saved++
+                            if (saved % 500 == 0L) {
+                                try {
+                                    run.check(extra = false)
+                                } catch (e: GuideWork.Stopped) {
+                                    stopped = e
+                                    throw e
+                                }
+                            }
                             if (saved % 2_000 == 0L) {
                                 GuideProgress.text = "%,d programmes saved".format(java.util.Locale.UK, saved)
                                 val t = System.currentTimeMillis()
@@ -229,6 +295,9 @@ class Repository(private val context: Context, private val store: Store) {
                             }
                         },
                     )
+                    // The parser keeps what it's read when a file breaks off. Stopping isn't that:
+                    // half a guide must not replace the whole one.
+                    stopped?.let { throw it }
                 }
             }
             AppLog.info("TV guide for $name: %,d programmes saved in %d s ($guideDays days ahead)".format(java.util.Locale.UK, saved, (System.currentTimeMillis() - started) / 1000))

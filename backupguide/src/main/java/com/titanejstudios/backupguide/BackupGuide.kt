@@ -88,15 +88,23 @@ object BackupGuide {
         covered: (String) -> LongArray?,
         add: (String, BackupGuideCore.Programme) -> Unit,
         log: (String) -> Unit,
+        skip: Set<String> = emptySet(),
+        check: () -> Unit = {},
+        isStop: (Throwable) -> Boolean = { false },
+        onSourceDone: (String) -> Unit = {},
     ): Int {
         if (!enabled(ctx)) return 0
         val settings = BackupGuideCore.Settings(customUrls(ctx), overrides(ctx), remembered(ctx).toMutableMap())
+        fun remember() = prefs(ctx).edit().putString("remembered", JSONObject(settings.remembered as Map<*, *>).toString()).apply()
         val n = BackupGuideCore.fill(
             settings, channels, from, to, open, covered, add, log,
             newParser = { Xml.newPullParser() },
             saveChannels = { key, list -> if (list.isNotEmpty()) runCatching { File(dir(ctx), "$key.json").writeText(BackupGuideCore.channelsJson(list)) } },
+            skip = skip, check = check, isStop = isStop,
+            // Noted as it goes, in case it's stopped before the end.
+            onSourceDone = { key -> remember(); onSourceDone(key) },
         )
-        prefs(ctx).edit().putString("remembered", JSONObject(settings.remembered as Map<*, *>).toString()).apply()
+        remember()
         return n
     }
 

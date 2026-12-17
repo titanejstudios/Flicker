@@ -22,9 +22,10 @@ class TunerApplication : Application(), ImageLoaderFactory {
         // Safe mode must know about earlier crashes before anything else starts.
         com.titanejstudios.tuner.data.SafeMode.onAppStart(this)
         AppLog.init(this)
+        // Before crash reports, which say what device this is and whether Lite mode is on.
+        com.titanejstudios.tuner.data.Lite.init(this)
         // Crash reports to sentry.io (only with a built-in key, and while Settings › Help › Send crash reports is on).
         com.titanejstudios.tuner.data.CrashReports.init(this)
-        com.titanejstudios.tuner.data.Lite.init(this)
         com.titanejstudios.tuner.data.Timings.init(this)
         // After Lite (it uses the memory check).
         // Live subtitles were removed in 6.10.7: free the space their speech model took.
@@ -60,7 +61,7 @@ class TunerApplication : Application(), ImageLoaderFactory {
         AppLog.info("Speed (typical): " + com.titanejstudios.tuner.data.Timings.summary())
         logHowItLastClosed()
         // Older Android (Fire OS 6/7) keeps no record of why: Flicker's own note tells us.
-        com.titanejstudios.tuner.data.SafeMode.endedWhileOpen(updatedAt())?.let { what ->
+        com.titanejstudios.tuner.data.SafeMode.endedWhileOpen(this, updatedAt())?.let { what ->
             AppLog.warn(what)
             // Android 11+ has its own record (reported below), so only older ones report this.
             if (android.os.Build.VERSION.SDK_INT < 30) com.titanejstudios.tuner.data.CrashReports.reportExit(what, null, "closed-while-open")
