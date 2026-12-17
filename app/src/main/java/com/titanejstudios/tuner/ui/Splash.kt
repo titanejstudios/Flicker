@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -134,14 +135,16 @@ fun FlickerSplash(vm: TunerViewModel, greet: Boolean = true) {
     // A profile was picked to get here: greet them.
     val who = if (greet && vm.profiles.size > 1) vm.activeProfile else null
     val glowPulse = rememberInfiniteTransition(label = "glow")
-    val glow by glowPulse.animateFloat(0.55f, 0.95f, infiniteRepeatable(tween(1_500), RepeatMode.Reverse), label = "g")
+    val glow by glowPulse.animateFloat(0.35f, 0.6f, infiniteRepeatable(tween(1_500), RepeatMode.Reverse), label = "g")
     BoxWithConstraints(
         Modifier.fillMaxSize().background(
-            Brush.radialGradient(listOf(Color(0xFF1A3A8F), Color(0xFF0A1030), Color(0xFF04071A)), radius = 1300f),
+            Brush.radialGradient(listOf(Color(0xFF142C72), Color(0xFF0A1030), Color(0xFF04071A)), radius = 1500f),
         ),
         contentAlignment = Alignment.Center,
     ) {
         val narrow = maxWidth < 600.dp
+        // A TV is only about 540 dp tall: everything smaller so it all fits with room to spare.
+        val short = maxHeight < 640.dp
         // Faint scan lines, like an old set.
         Box(
             Modifier.fillMaxSize().drawBehind {
@@ -153,14 +156,14 @@ fun FlickerSplash(vm: TunerViewModel, greet: Boolean = true) {
                 }
             },
         )
-        if (who != null) ProfileLoading(vm, who, progress, stage, detail, glow, still, narrow)
-        else StartUp(progress, stage, detail, glow, still, narrow)
+        if (who != null) ProfileLoading(vm, who, progress, stage, detail, glow, still, narrow, short)
+        else StartUp(progress, stage, detail, glow, still, narrow, short)
     }
 }
 
 @Composable
-private fun StartUp(progress: Float, stage: Int, detail: String?, glow: Float, still: Boolean, narrow: Boolean) {
-    val logo = if (narrow) 136.dp else 180.dp
+private fun StartUp(progress: Float, stage: Int, detail: String?, glow: Float, still: Boolean, narrow: Boolean, short: Boolean) {
+    val logo = if (short) 120.dp else if (narrow) 136.dp else 180.dp
     // The set switching on: a bright line that springs open, once.
     val on = remember { Animatable(if (still) 1f else 0f) }
     LaunchedEffect(Unit) { if (!still) on.animateTo(1f, tween(1_100, easing = FastOutSlowInEasing)) }
@@ -174,9 +177,10 @@ private fun StartUp(progress: Float, stage: Int, detail: String?, glow: Float, s
     }
     val sweep = rememberInfiniteTransition(label = "sweep")
     val glint by sweep.animateFloat(-0.6f, 1.6f, infiniteRepeatable(tween(2_400, delayMillis = 1_400, easing = LinearEasing)), label = "x")
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (narrow) 18.dp else 22.dp)) {
-        Box(contentAlignment = Alignment.Center) {
-            Box(Modifier.size(logo * 1.75f).alpha(glow * t).background(Brush.radialGradient(listOf(SplashGlow.copy(alpha = 0.55f), Color.Transparent)), CircleShape))
+    Column(Modifier.padding(bottom = if (short) 30.dp else 0.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (short) 12.dp else if (narrow) 18.dp else 22.dp)) {
+        // The glow spills past the logo without taking up room (it pushed everything off the bottom).
+        Box(Modifier.size(logo), contentAlignment = Alignment.Center) {
+            Box(Modifier.requiredSize(logo * 1.75f).alpha(glow * t).background(Brush.radialGradient(listOf(SplashGlow.copy(alpha = 0.45f), Color.Transparent)), CircleShape))
             Box(
                 Modifier.size(logo).graphicsLayer {
                     val open = (t / 0.55f).coerceIn(0f, 1f)
@@ -196,8 +200,8 @@ private fun StartUp(progress: Float, stage: Int, detail: String?, glow: Float, s
                 )
             }
         }
-        Text("Flicker", color = Color.White, fontSize = if (narrow) 48.sp else 64.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.alpha(word.value))
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("Flicker", color = Color.White, fontSize = if (short) 46.sp else if (narrow) 48.sp else 64.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.alpha(word.value))
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (short) 10.dp else 14.dp)) {
             Bar(progress, if (narrow) 280.dp else 420.dp, 6.dp, still)
             Steps(stage, narrow)
             Text(
@@ -211,13 +215,13 @@ private fun StartUp(progress: Float, stage: Int, detail: String?, glow: Float, s
             )
         }
     }
-    Box(Modifier.fillMaxSize().padding(bottom = 26.dp), contentAlignment = Alignment.BottomCenter) {
-        Text("Titan EJ Studios", color = Color(0xFF8FA3D4), fontSize = 13.sp)
+    Box(Modifier.fillMaxSize().padding(bottom = if (short) 12.dp else 26.dp), contentAlignment = Alignment.BottomCenter) {
+        Text("Titan EJ Studios", color = Color(0xFF8FA3D4), fontSize = 12.sp)
     }
 }
 
 @Composable
-private fun ProfileLoading(vm: TunerViewModel, p: com.titanejstudios.tuner.data.Profile, progress: Float, stage: Int, detail: String?, glow: Float, still: Boolean, narrow: Boolean) {
+private fun ProfileLoading(vm: TunerViewModel, p: com.titanejstudios.tuner.data.Profile, progress: Float, stage: Int, detail: String?, glow: Float, still: Boolean, narrow: Boolean, short: Boolean) {
     val pop = remember { Animatable(if (still) 1f else 0.85f) }
     LaunchedEffect(p.id) { if (!still) pop.animateTo(1f, tween(500, easing = FastOutSlowInEasing)) }
     var tip by remember { mutableIntStateOf(tips.indices.random()) }
@@ -234,13 +238,14 @@ private fun ProfileLoading(vm: TunerViewModel, p: com.titanejstudios.tuner.data.
             Text("Flicker", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
         }
     }
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (narrow) 20.dp else 26.dp)) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value }) {
-            Box(Modifier.size(200.dp).alpha(glow).background(Brush.radialGradient(listOf(SplashGlow.copy(alpha = 0.5f), Color.Transparent)), CircleShape))
-            ProfileAvatar(p, if (narrow) 110.dp else 132.dp, vm.profiles.indexOf(p))
+    val avatar = if (short) 96.dp else if (narrow) 110.dp else 132.dp
+    Column(Modifier.padding(top = if (short) 40.dp else 0.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (short) 14.dp else if (narrow) 20.dp else 26.dp)) {
+        Box(Modifier.size(avatar).graphicsLayer { scaleX = pop.value; scaleY = pop.value }, contentAlignment = Alignment.Center) {
+            Box(Modifier.requiredSize(avatar * 1.6f).alpha(glow).background(Brush.radialGradient(listOf(SplashGlow.copy(alpha = 0.45f), Color.Transparent)), CircleShape))
+            ProfileAvatar(p, avatar, vm.profiles.indexOf(p))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Hi ${p.name}", color = Color.White, fontSize = if (narrow) 36.sp else 46.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Hi ${p.name}", color = Color.White, fontSize = if (short) 36.sp else if (narrow) 36.sp else 46.sp, fontWeight = FontWeight.ExtraBold)
             Spacer(Modifier.height(8.dp))
             Text("Getting your TV guide ready – it only takes a moment", color = Soft, fontSize = if (narrow) 15.sp else 19.sp, textAlign = TextAlign.Center)
         }
@@ -296,7 +301,7 @@ private fun Steps(stage: Int, narrow: Boolean) {
             val now = stage == i || (i == 2 && stage == 3)
             Text(
                 (if (done) "✓ " else if (now) "⟳ " else "") + n,
-                color = if (done) Done else if (now) Color.White else Soft,
+                color = if (done) Done else if (now) Color.White else Color(0xFFC4CEEA),
                 fontSize = if (narrow) 14.sp else 17.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clip(RoundedCornerShape(50)).background(
                     if (done) Color(0x293DDC97) else if (now) Color(0x401F7BFF) else Color(0x14FFFFFF),
