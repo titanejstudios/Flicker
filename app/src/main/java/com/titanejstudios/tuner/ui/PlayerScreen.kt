@@ -728,6 +728,7 @@ fun PlayerScreen(vm: TunerViewModel) {
                         MenuItem("🌙 Night mode sound", if (vm.nightMode) "On" else "Off") { vm.toggleNightMode(); overlay = Overlay.PictureSound },
                         MenuItem("🗣 Clearer speech", if (vm.clearSpeech) "On" else "Off") { vm.toggleClearSpeech(); overlay = Overlay.PictureSound },
                         MenuItem("Subtitle size", vm.subtitleSizeLabel) { vm.cycleSubtitleSize(); overlay = Overlay.PictureSound },
+                        MenuItem("Subtitle style", vm.subtitleStyleLabel) { vm.cycleSubtitleStyle(); overlay = Overlay.PictureSound },
                         MenuItem("📐 Picture size", vm.pictureModeLabel) { vm.cyclePictureMode(); overlay = Overlay.PictureSound },
                         MenuItem("👄 Sound timing (lip sync)", vm.lipSyncLabel()) { overlay = Overlay.LipSync },
                         MenuItem("ℹ Stream info", if (showStats) "On" else "Off") { showStats = !showStats },

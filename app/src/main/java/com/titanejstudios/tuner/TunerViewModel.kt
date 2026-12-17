@@ -28,6 +28,7 @@ import com.titanejstudios.tuner.data.WatchStats
 import com.titanejstudios.tuner.tv.LiveChannelSync
 import com.titanejstudios.tuner.data.WhatsOn
 import com.titanejstudios.tuner.ui.SubtitleLook
+import com.titanejstudios.tuner.ui.nextSubtitleStyle
 import com.titanejstudios.tuner.ui.TunerColors
 import com.titanejstudios.tuner.data.RecordingPaths
 import com.titanejstudios.tuner.data.SeriesLink
@@ -1219,6 +1220,14 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
     var subtitleScale by mutableStateOf(1f); private set
     var subtitleBox by mutableStateOf(false); private set
+    var subtitleLight by mutableStateOf(false); private set
+
+    /** "Outline", "Dark box" or "Light box". */
+    val subtitleStyleLabel: String get() = when {
+        !subtitleBox -> "Outline"
+        subtitleLight -> "Light box"
+        else -> "Dark box"
+    }
     var nightMode by mutableStateOf(false); private set
     var clearSpeech by mutableStateOf(store.clearSpeech); private set
     /** Text size across Flicker (%). */
@@ -1272,6 +1281,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         store.vodHiddenCats = emptySet()
     }
 
+    /** When reading your Plex films (0) or shows (1) last failed: not tried again for 5 minutes. */
+    internal val plexIndexFailedAt = longArrayOf(0L, 0L)
     internal val plexIndexCache = arrayOfNulls<Pair<Long, Map<String, List<com.titanejstudios.tuner.integrations.Plex.Entry>>>>(2)
     /** Open the Sports page straight on All fixtures (from a Premier League channel with no guide). */
     var sportsStartOnFixtures = false
@@ -1519,6 +1530,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var filmInfoImdb by mutableStateOf<Double?>(null); private set
     /** "More like this" for the info card (null while looking). */
     var filmLike by mutableStateOf<List<LikePick>?>(null); private set
+    /** "More like this" is listed, and your Plex copies are still being looked for. */
+    var filmLikeChecking by mutableStateOf(false); private set
+    /** Counts info cards opened: a late answer for one you've left doesn't fill in the next. */
+    private var filmInfoGen = 0
     /** A "More like this" pick that's on TV: when, and record / remind. */
     var likeTvMenu by mutableStateOf<LikePick?>(null)
     /** Whether the info card is about a series. */
@@ -1928,8 +1943,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         loadHomeRows()
         subtitleScale = store.subtitleScale
         subtitleBox = store.subtitleBox
+        subtitleLight = store.subtitleLight
         SubtitleLook.scale = subtitleScale
         SubtitleLook.background = subtitleBox
+        SubtitleLook.light = subtitleLight
         // Safe mode leaves the newer extras off without changing the saved settings.
         nightMode = store.nightMode && !SafeMode.active
         playback.nightModeOn = nightMode
@@ -4944,10 +4961,14 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         store.themeGlow = TunerColors.glow
     }
 
-    fun toggleSubtitleBox() {
-        subtitleBox = !subtitleBox
-        store.subtitleBox = subtitleBox
-        SubtitleLook.background = subtitleBox
+    fun cycleSubtitleStyle() {
+        val (box, light) = nextSubtitleStyle(subtitleBox, subtitleLight)
+        subtitleBox = box
+        subtitleLight = light
+        store.subtitleBox = box
+        store.subtitleLight = light
+        SubtitleLook.background = box
+        SubtitleLook.light = light
     }
 
     fun toggleClearSpeech() {
@@ -6712,7 +6733,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         filmInfoPlay = play
         filmInfo = null
         filmLike = null
+        filmLikeChecking = false
         filmInfoExtras = null
+        val gen = ++filmInfoGen
         filmInfoFromPlex = fromPlex
         filmInfoPlexItem = plexItem
         filmInfoSeries = isSeries
@@ -6720,6 +6743,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         filmInfoOpen = true
         viewModelScope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { Tmdb.lookup(key, name, isSeries) } }
+            if (gen != filmInfoGen) return@launch
             r.onSuccess { info ->
                 filmInfo = info
                 filmInfoImdb = null
@@ -6728,8 +6752,21 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     filmInfoImdb = withContext(Dispatchers.IO) { runCatching { Omdb.imdbRating(omdb, info.imdbId) }.getOrNull() }?.takeIf { it > 0.0 }
                 }
                 filmCollection = null
-                if (info != null) launch { filmLike = moreLikeThis(info, isSeries) }
-                if (info != null && isSeries) launch { filmInfoExtras = runCatching { seriesExtras(info) }.getOrNull() }
+                // Straight away, with your Plex copies added once your library's been read.
+                if (info != null) launch {
+                    val all = moreLikeThis(info, isSeries) { now ->
+                        if (gen == filmInfoGen) { filmLike = now; filmLikeChecking = true }
+                    }
+                    if (gen == filmInfoGen) { filmLike = all; filmLikeChecking = false }
+                }
+                if (info != null && isSeries) launch {
+                    if (!plexReady(true)) {
+                        val now = runCatching { seriesExtras(info, loadPlex = false) }.getOrNull()
+                        if (gen == filmInfoGen) filmInfoExtras = now
+                    }
+                    val all = runCatching { seriesExtras(info) }.getOrNull()
+                    if (gen == filmInfoGen && all != null) filmInfoExtras = all
+                }
                 if (info != null && !isSeries) filmCollection = loadCollection(info)
                 filmInfoStatus = if (info == null) "Couldn't find \"${Tmdb.cleanTitle(name).first}\" on TMDB" else null
             }.onFailure { filmInfoStatus = "Couldn't reach TMDB – " + com.titanejstudios.tuner.data.NetError.brief(it) }
@@ -7786,8 +7823,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         loadLanguages()
         subtitleScale = store.subtitleScale
         subtitleBox = store.subtitleBox
+        subtitleLight = store.subtitleLight
         SubtitleLook.scale = subtitleScale
         SubtitleLook.background = subtitleBox
+        SubtitleLook.light = subtitleLight
         spoilerShield = store.spoilerShield
         trailerAutoplay = store.trailerAutoplay && !com.titanejstudios.tuner.data.Lite.on
         hideAdult = store.hideAdult

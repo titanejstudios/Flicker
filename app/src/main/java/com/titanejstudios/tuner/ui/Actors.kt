@@ -124,7 +124,7 @@ internal fun ActorCard(page: ActorPage, close: FocusRequester, onClose: () -> Un
 }
 
 @Composable
-private fun CreditRow(title: String, picks: List<LikePick>, checking: Boolean, onPick: (LikePick) -> Unit) {
+internal fun CreditRow(title: String, picks: List<LikePick>, checking: Boolean, onPick: (LikePick) -> Unit) {
     // Yours come to the front as they're found – until you're in the row, then it stays as it is.
     var touched by remember { mutableStateOf(false) }
     val last = remember { arrayOf(picks) }

@@ -501,10 +501,10 @@ fun SettingsScreen(vm: TunerViewModel) {
             item { SettingRow("Subtitle size", detail = vm.subtitleSizeLabel, onClick = { vm.cycleSubtitleSize() }) }
             item {
                 SettingRow(
-                    "Subtitle background",
-                    subtitle = "A dark box behind subtitles – easier to read over bright pictures",
-                    detail = if (vm.subtitleBox) "On" else "Off",
-                    onClick = { vm.toggleSubtitleBox() },
+                    "Subtitle style",
+                    subtitle = "Outline, a dark box, or a light box with dark text – easiest over dark pictures",
+                    detail = vm.subtitleStyleLabel,
+                    onClick = { vm.cycleSubtitleStyle() },
                 )
             }
 

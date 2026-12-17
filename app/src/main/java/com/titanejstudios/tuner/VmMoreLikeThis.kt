@@ -34,11 +34,20 @@ class LikePick(
     val available: Boolean get() = yours || onTv != null
 }
 
-/** The suggestions for [info], the ones you can watch first. */
-internal suspend fun TunerViewModel.moreLikeThis(info: Tmdb.Info, isSeries: Boolean): List<LikePick> {
+/**
+ * The suggestions for [info], the ones you can watch first. [first] gets them as soon as TMDB answers
+ * (matched to your provider and the guide, and Plex if it's been read); the answer adds your Plex
+ * copies once your library's been read (that can take minutes).
+ */
+internal suspend fun TunerViewModel.moreLikeThis(
+    info: Tmdb.Info,
+    isSeries: Boolean,
+    first: ((List<LikePick>) -> Unit)? = null,
+): List<LikePick> {
     val key = tmdbKey ?: return emptyList()
     val parts = withContext(Dispatchers.IO) { runCatching { Tmdb.recommendations(key, info.id, isSeries) }.getOrDefault(emptyList()) }
-    return matchParts(parts, isSeries).sortedByDescending { if (it.yours) 2 else if (it.onTv != null) 1 else 0 }
+    if (first != null && !plexReady(isSeries)) first(matchParts(parts, isSeries, loadPlex = false).yoursFirst())
+    return matchParts(parts, isSeries).yoursFirst()
 }
 
 /** Each of [parts] with where you can watch it: your films or series, or on TV in the next week. */
@@ -234,9 +243,11 @@ private suspend fun TunerViewModel.plexIndex(shows: Boolean, load: Boolean = tru
     fun fresh() = plexIndexCache[k]?.takeIf { (at, _) -> System.currentTimeMillis() - at < 3_600_000L }?.second
     fresh()?.let { return it }
     if (!load) return plexIndexCache[k]?.second.orEmpty()
+    // Plex couldn't be read a moment ago: not again for 5 minutes (each info card waited for it).
+    if (System.currentTimeMillis() - plexIndexFailedAt[k] < 5 * 60_000L) return plexIndexCache[k]?.second.orEmpty()
     return plexIndexLock.withLock {
         // Once started it's finished and kept, even if what asked has been closed (it'd only start again).
-        fresh() ?: withContext(NonCancellable) {
+        fresh() ?: if (System.currentTimeMillis() - plexIndexFailedAt[k] < 5 * 60_000L) plexIndexCache[k]?.second.orEmpty() else withContext(NonCancellable) {
             // Slim copies: a whole library with every description ran a Fire TV Stick out of memory (FLICKER-8).
             val list = runCatching { plexFeature.allOf(shows, slim = true) }.getOrDefault(emptyList())
             val m = withContext(Dispatchers.Default) {
@@ -244,6 +255,7 @@ private suspend fun TunerViewModel.plexIndex(shows: Boolean, load: Boolean = tru
                     .groupBy { norm(com.titanejstudios.tuner.data.FilmName.parse(it.title).first) }
             }
             if (list.isNotEmpty()) plexIndexCache[k] = System.currentTimeMillis() to m
+            else plexIndexFailedAt[k] = System.currentTimeMillis()
             m
         }
     }
@@ -251,7 +263,8 @@ private suspend fun TunerViewModel.plexIndex(shows: Boolean, load: Boolean = tru
 
 /** Plex has been read in the last hour (or isn't used here), so asking for it takes no time. */
 internal fun TunerViewModel.plexReady(shows: Boolean): Boolean = !plexLinked || activeProfile.kids ||
-    plexIndexCache[if (shows) 1 else 0]?.let { (at, _) -> System.currentTimeMillis() - at < 3_600_000L } == true
+    plexIndexCache[if (shows) 1 else 0]?.let { (at, _) -> System.currentTimeMillis() - at < 3_600_000L } == true ||
+    System.currentTimeMillis() - plexIndexFailedAt[if (shows) 1 else 0] < 5 * 60_000L
 
 /** Every Plex film (or show) you have, for Films & TV's categories (read at most hourly; empty without Plex). */
 internal suspend fun TunerViewModel.plexCatalogue(shows: Boolean): List<com.titanejstudios.tuner.integrations.Plex.Entry> =
@@ -325,13 +338,13 @@ class SeriesExtras(
  * The series behind an info card: your provider's copy and/or your Plex one (Plex's when the card
  * was opened from Plex). Matched by name and year, without regex (thousands of series).
  */
-internal suspend fun TunerViewModel.seriesExtras(info: Tmdb.Info): SeriesExtras {
+internal suspend fun TunerViewModel.seriesExtras(info: Tmdb.Info, loadPlex: Boolean = true): SeriesExtras {
     val want = com.titanejstudios.tuner.data.SmartCategories.norm(com.titanejstudios.tuner.data.SmartCategories.parse(info.title).first)
     val provider = if (hasVod) withContext(Dispatchers.Default) {
         val same = series.orEmpty().filter { com.titanejstudios.tuner.data.SmartCategories.norm(com.titanejstudios.tuner.data.SmartCategories.parse(it.name).first) == want }
         sameYear(same, info.year) { com.titanejstudios.tuner.data.SmartCategories.parse(it.name).second }
     } else null
-    val plex = plexIndex(true)[norm(com.titanejstudios.tuner.data.FilmName.parse(info.title).first)]?.let { sameYear(it, info.year) { e -> e.year } }
+    val plex = plexIndex(true, load = loadPlex)[norm(com.titanejstudios.tuner.data.FilmName.parse(info.title).first)]?.let { sameYear(it, info.year) { e -> e.year } }
     val item = filmInfoPlexItem
     val usePlex = plex != null && (filmInfoFromPlex || provider == null)
     val next = item?.subtitle?.substringBefore("  ")?.takeIf { it.startsWith("S") }
