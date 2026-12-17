@@ -111,6 +111,14 @@ class Plex(private val clientId: String) {
         code == 0 || code < 2000
     }.getOrDefault(false)
 
+    /** "Still watching": keeps a conversion going (Plex ends one its player stops checking in on). */
+    fun pingTranscode(server: Server, session: String) {
+        runCatching {
+            val conn = open("${server.uri}/video/:/transcode/universal/ping?session=${java.net.URLEncoder.encode(session, "UTF-8")}", token = server.token, timeoutMs = 5_000)
+            try { conn.responseCode } finally { conn.disconnect() }
+        }
+    }
+
     /** Tells the server Flicker's finished, so it stops converting. */
     fun stopTranscode(server: Server, session: String) {
         runCatching {

@@ -596,6 +596,12 @@ class PlaybackController(private val context: Context) {
                 AppLog.warn("Stream refused (${e.errorCodeName}): ${short(u)}")
                 if (!tryAlternate()) scheduleReconnect()
             }
+            // A Plex conversion that's been ended on the server ("not found"): retrying it can't work
+            // and stepping the quality down doesn't help – a fresh one is started instead.
+            !live && code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && u.contains("/transcode/universal/") &&
+                onConversionLost?.invoke(player.currentPosition) == true -> {
+                AppLog.info("Plex conversion ended on the server (${e.cause?.message?.take(40) ?: e.errorCodeName}) – starting a new one")
+            }
             code in 1000..2999 -> {
                 // Films: say why in the problem log (live TV logs its own way).
                 if (!live) AppLog.info("Film connection problem (${e.errorCodeName}${e.cause?.message?.let { ": " + it.take(80) } ?: ""}) – try ${retries + 1}")
@@ -662,6 +668,9 @@ class PlaybackController(private val context: Context) {
      * on from [positionMs]) instead of showing "Lost connection".
      */
     var onGivingUp: ((positionMs: Long) -> Boolean)? = null
+
+    /** A Plex conversion has gone: return true to start a new one from [positionMs]. */
+    var onConversionLost: ((positionMs: Long) -> Boolean)? = null
 
     private fun scheduleReconnect() {
         // Live: about a minute. Films keep trying for about 3 minutes.

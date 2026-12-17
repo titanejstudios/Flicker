@@ -5340,7 +5340,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     private fun startPlexPlayback(item: Plex.Item, url: String, startMs: Long, meta: MediaMetadata) {
         stopPlexConversion()
         plexFoundAgain = false
+        plexRestarts = 0
         playback.onGivingUp = { pos -> plexFindAgain(item, pos, meta) }
+        playback.onConversionLost = { pos -> plexNewConversion(item, pos, meta) }
+        keepPlexAlive(item)
         if (store.plexQuality == "original" || item.server.local) {
             AppLog.info("Plex: playing the original file (" + (if (item.server.local) "on your home network" else "quality set to Original") + ")")
             playback.play(url, live = false, startPositionMs = startMs, metadata = meta)
@@ -5409,11 +5412,66 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         return true
     }
 
+    private var plexRestarts = 0
+    private var plexAliveJob: Job? = null
+
+    /** The conversion session in what's playing ("…session=flicker-<id>-<kbps>…"), or null (original file). */
+    private fun playingPlexSession(): String? {
+        val u = playback.currentUrl ?: return null
+        if (!u.contains("/transcode/universal/")) return null
+        return u.substringAfter("session=", "").substringBefore('&').let { java.net.URLDecoder.decode(it, "UTF-8") }.ifEmpty { null }
+    }
+
+    /** While a converted Plex film is on (playing or paused), check in every 30 s so Plex keeps converting it. */
+    private fun keepPlexAlive(item: Plex.Item) {
+        plexAliveJob?.cancel()
+        plexAliveJob = viewModelScope.launch {
+            while (true) {
+                delay(30_000)
+                if (!stillPlayingPlex(item)) break
+                val session = playingPlexSession() ?: continue
+                val server = (plexPlaying ?: item).server
+                withContext(Dispatchers.IO) { Plex(store.plexClientId).pingTranscode(server, session) }
+            }
+        }
+    }
+
+    /**
+     * Plex ended the film's conversion: start a new one from [positionMs], at the quality it was
+     * playing (or lower). Three times per film; then the usual reconnecting takes over.
+     */
+    private fun plexNewConversion(item: Plex.Item, positionMs: Long, meta: MediaMetadata): Boolean {
+        val now = plexPlaying ?: item
+        if (plexRestarts >= 3 || !stillPlayingPlex(item)) return false
+        plexRestarts++
+        val kbps = playingPlexSession()?.substringAfterLast('-')?.toIntOrNull()
+        showNotice("Reconnecting to ${now.server.name}…")
+        viewModelScope.launch {
+            val urls = withContext(Dispatchers.IO) { runCatching { plexUrls(now, "") }.getOrDefault(emptyList()) }
+                .filter { it.isNotBlank() }
+                .let { all ->
+                    // Not back up to a higher quality than it had come down to.
+                    if (kbps == null) all
+                    else all.filter { u -> u.substringAfter("session=", "").substringBefore('&').substringAfterLast('-').toIntOrNull()?.let { it <= kbps } == true }
+                        .ifEmpty { all }
+                }
+            if (!stillPlayingPlex(item)) return@launch
+            if (urls.isEmpty()) {
+                playback.fail("Lost connection to ${now.server.name}")
+                return@launch
+            }
+            playback.play(urls.first(), live = false, startPositionMs = positionMs, metadata = meta, alternates = urls.drop(1))
+        }
+        return true
+    }
+
     /** This Plex film is still the one on screen. */
     private fun stillPlayingPlex(item: Plex.Item) = (mode as? PlayMode.Vod)?.contentId == "plex:" + item.ratingKey
 
     /** Tells Plex to stop converting (finished, or something else is playing). */
     private fun stopPlexConversion() {
+        plexAliveJob?.cancel()
+        plexAliveJob = null
         val done = synchronized(plexSessions) { plexSessions.toList().also { plexSessions.clear() } }
         if (done.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
