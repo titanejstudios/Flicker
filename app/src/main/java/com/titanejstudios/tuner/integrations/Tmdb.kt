@@ -489,14 +489,18 @@ object Tmdb {
         val poster: String?,
     )
 
-    /** What's trending this week in films and TV (TMDB, UK region where it matters), most popular first. */
-    fun trending(apiKey: String): List<Trend> {
-        val o = get(apiKey, "$API/trending/all/week?language=en-GB")
-        val arr = o.optJSONArray("results") ?: return emptyList()
+    /**
+     * What's trending this week, most popular first (TMDB's top 20): films and TV together
+     * ([kind] "all"), or just one of them ("movie" / "tv").
+     */
+    fun trending(apiKey: String, kind: String = "all"): List<Trend> =
+        get(apiKey, "$API/trending/$kind/week?language=en-GB").optJSONArray("results")?.let { trends(it, kind) }.orEmpty()
+
+    internal fun trends(arr: org.json.JSONArray, kind: String): List<Trend> {
         val out = ArrayList<Trend>()
         for (i in 0 until arr.length()) {
             val r = arr.getJSONObject(i)
-            val type = r.optString("media_type")
+            val type = if (kind == "all") r.optString("media_type") else kind
             if (type != "movie" && type != "tv") continue
             val tv = type == "tv"
             val title = if (tv) r.optString("name") else r.optString("title")
