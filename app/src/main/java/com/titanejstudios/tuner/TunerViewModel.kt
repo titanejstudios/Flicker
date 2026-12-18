@@ -1304,6 +1304,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** Films & TV categories you've hidden (hold OK on one). */
     var vodHiddenCats by mutableStateOf(store.vodHiddenCats); private set
 
+    /** Shares [titleFacts] with your other devices (see LinkSync); taken off when Flicker closes. */
+    private val factsOut: () -> Pair<Long, String>? = { titleFacts.export()?.let { titleFacts.changedAt to it } }
+    private val factsIn: (String, Long) -> Boolean = { text, at -> titleFacts.importFrom(text, at) }
+
+    /** Flicker's screen has been closed for good (Back), though its process may live on. */
+    @Volatile private var closed = false
+
     fun hideVodCategory(id: String) {
         vodHiddenCats = vodHiddenCats + id
         store.vodHiddenCats = vodHiddenCats
@@ -1813,8 +1820,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         // Settings, ratings and film details shared with your other devices.
         store.watchSyncedPrefs { sharedSoon() }
         titleFacts.onChanged = { sharedSoon() }
-        com.titanejstudios.tuner.integrations.LinkSync.factsOut = { titleFacts.export()?.let { titleFacts.changedAt to it } }
-        com.titanejstudios.tuner.integrations.LinkSync.factsIn = { text, at -> titleFacts.importFrom(text, at) }
+        com.titanejstudios.tuner.integrations.LinkSync.factsOut = factsOut
+        com.titanejstudios.tuner.integrations.LinkSync.factsIn = factsIn
+        com.titanejstudios.tuner.data.MemoryWatch.noteCopy(this)
         store.forgetFootballScores()
         loadSettingsFromStore()
         playback.onEnded = { onPlaybackEnded() }
@@ -2029,7 +2037,16 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     override fun onCleared() {
+        // Back closes Flicker's screen but not its process, so anything still pointing here keeps this
+        // whole copy (channels, films, guide) in memory beside the next one: a Fire TV Stick ran out
+        // of memory a minute after Flicker was opened again.
+        closed = true
         if (GuideWork.watching === watchingForGuide) GuideWork.watching = null
+        internetWatcher?.let { w -> runCatching { (app.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).unregisterNetworkCallback(w) } }
+        internetWatcher = null
+        val shared = com.titanejstudios.tuner.integrations.LinkSync
+        if (shared.factsOut === factsOut) shared.factsOut = null
+        if (shared.factsIn === factsIn) shared.factsIn = null
         link.stop()
         healthCancel = true
         tvShare?.stop()
@@ -2305,7 +2322,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         refreshJob = viewModelScope.launch {
             error = null
             val problems = ArrayList<String>()
-            val run = GuideWork.Run(app, auto, evenIfWatching)
+            val run = GuideWork.Run(app, auto, evenIfWatching, closed = { closed })
             for ((i, s) in targets.withIndex()) {
                 val which = if (targets.size > 1) " – ${s.name} (${i + 1} of ${targets.size})" else ""
                 if (!channels) {
@@ -2422,11 +2439,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     private var guideWaitingForInternet = false
 
-    /** Watches for the internet coming back, for [guideOffline]. Started once. */
+    private var internetWatcher: android.net.ConnectivityManager.NetworkCallback? = null
+
+    /** Watches for the internet coming back, for [guideOffline]. Started once; stopped in [onCleared]. */
     private fun watchInternetForGuide() {
         val cm = app.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return
         runCatching {
-            cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+            val watcher = object : android.net.ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
                     if (!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
                     if (!guideWaitingForInternet) return
@@ -2443,7 +2462,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                         }
                     }
                 }
-            })
+            }
+            cm.registerDefaultNetworkCallback(watcher)
+            internetWatcher = watcher
         }.onFailure { AppLog.warn("Couldn't watch for the internet coming back", it) }
     }
 

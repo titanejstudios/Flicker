@@ -43,7 +43,18 @@ object MemoryWatch {
     /** The extra part of the heartbeat's memory line. */
     fun summary(context: Context, s: Snapshot = snapshot()): String =
         "${if (is64) 64 else 32}-bit · ${s.threads} threads · ${s.vmSizeMb} MB address space · " +
-            "pictures ${imagesMb(context)} MB"
+            "pictures ${imagesMb(context)} MB" + copiesAlive().let { if (it > 1) " · $it copies of Flicker" else "" }
+
+    private val copies = java.util.concurrent.CopyOnWriteArrayList<java.lang.ref.WeakReference<Any>>()
+
+    /** Flicker's main part has started: remembered (weakly), to see whether a closed one is still here. */
+    fun noteCopy(copy: Any) {
+        copies.removeAll { it.get() == null }
+        copies += java.lang.ref.WeakReference(copy)
+    }
+
+    /** How many are in memory: 1 is normal (a closed one counts until Android next tidies up). */
+    fun copiesAlive(): Int = copies.count { it.get() != null }
 
     /** Memory Flicker's own code is using, out of the most Android allows it (384 MB on a Fire TV Stick). */
     fun heapTight(usedBytes: Long, maxBytes: Long): Boolean = maxBytes > 0 && usedBytes >= maxBytes / 100 * HEAP_TIGHT_PERCENT
