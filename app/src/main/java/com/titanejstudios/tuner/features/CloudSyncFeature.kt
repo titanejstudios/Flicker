@@ -34,11 +34,13 @@ class CloudSyncFeature(
     /** Backup guide (remove with the module): its settings, to share with your other devices. */
     private val backupGuideExport: () -> JSONObject? = { null },
     private val backupGuideImport: (JSONObject) -> Boolean = { false },
+    /** Something's playing (not paused): syncing waits, so it never competes with the picture. */
+    private val isBusy: () -> Boolean = { false },
 ) {
     /** Another device in the sync file. */
     class Device(val id: String, val name: String, val house: String, val phone: Boolean, val seenAt: Long, val profiles: List<String> = emptyList())
 
-    /** The other devices' latest lists (for "Copy profiles from this device"). */
+    /** From the other devices' latest lists: profiles and favourites (for "Copy profiles from this device") and kids' weeks. */
     private val snapshots = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
     /** Other devices' names and when they last uploaded, by id. */
     private val uploaded = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
@@ -232,10 +234,17 @@ class CloudSyncFeature(
         loopJob = scope.launch {
             delay(3_000)
             while (true) {
+                waitForQuiet()
                 if (isForeground()) syncOnce()
                 delay(3 * 60_000L)
             }
         }
+    }
+
+    /** Waits while something's playing (three hours at most, so a TV left on still syncs now and then). */
+    private suspend fun waitForQuiet() {
+        val until = android.os.SystemClock.elapsedRealtime() + 3 * 3600_000L
+        while (isBusy() && android.os.SystemClock.elapsedRealtime() < until) delay(5_000)
     }
 
     /** Something changed here (stopped a film, changed My list…): sync in a moment. */
@@ -249,6 +258,7 @@ class CloudSyncFeature(
         syncJob?.cancel()
         syncJob = scope.launch {
             delay(delayMs)
+            waitForQuiet()
             syncOnce()
         }
     }
@@ -256,6 +266,8 @@ class CloudSyncFeature(
     fun syncNow() = syncSoon(0L)
 
     private var syncAgain = false
+    /** The sync file's size is written to the problem log once each time Flicker starts. */
+    private var sizeNoted = false
 
     private suspend fun syncOnce() {
         if (syncing) {
@@ -264,7 +276,15 @@ class CloudSyncFeature(
         }
         syncing = true
         try {
-            val (changed, others) = withContext(Dispatchers.IO) { roundTrip() }
+            val (changed, others) = withContext(Dispatchers.IO) {
+                try {
+                    roundTrip()
+                } catch (e: OutOfMemoryError) {
+                    // Not worth closing Flicker for: it's tried again in a few minutes.
+                    snapshots.clear()
+                    throw java.io.IOException("not enough memory just now")
+                }
+            }
             devices = others
             lastSync = System.currentTimeMillis()
             store.cloudSyncedAt = lastSync
@@ -298,15 +318,16 @@ class CloudSyncFeature(
     /** Read the file, take what's newer from the other devices, write ours back. Blocking. */
     private fun roundTrip(): Pair<Set<String>, List<Device>> {
         val token = accessToken()
-        val found: Pair<String, String>? = try {
+        var found: Pair<String, String>? = try {
             drive.read(token)
         } catch (e: GoogleDrive.Unauthorised) {
             access = null
             drive.read(accessToken())
         }
         val fileId: String? = found?.first
-        val text: String = found?.second ?: "{}"
-        val root = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+        val size = found?.second?.length ?: 0
+        val root = runCatching { JSONObject(found?.second ?: "{}") }.getOrDefault(JSONObject())
+        found = null // the text can be several MB: not kept while the rest is worked through
         val all = root.optJSONObject("devices") ?: JSONObject()
         val me = deviceId()
         val now = System.currentTimeMillis()
@@ -350,7 +371,7 @@ class CloudSyncFeature(
                 ?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("name") } }.orEmpty()
             seen += Device(id, d.optString("name"), theirHouse, d.optBoolean("phone"), at, names)
             val snap = snap0 ?: continue
-            snapshots[id] = JSONObject(snap.toString())
+            snapshots[id] = LinkSync.partsToKeep(snap)
             uploaded[id] = d.optString("name") to at
             // Each house keeps its own favourites unless you've chosen to share them.
             if (!theirHouse.equals(house, true) && !shareFavourites) snap.optJSONObject("sections")?.remove(TvSync.FAVOURITES)
@@ -365,6 +386,13 @@ class CloudSyncFeature(
                 snap.optJSONObject("sections")?.optJSONObject(LinkSync.VOD_CATS)?.put("other_house", true)
             }
             changed += LinkSync.apply(store, snap)
+            // Taken in: a device on an older version still sends all of its ratings, so the file is
+            // cut down here for everyone.
+            snap.optJSONObject("sections")?.optJSONObject(LinkSync.RATINGS)?.let { r ->
+                val data = r.optString("data", "{}")
+                val cut = LinkSync.newestRatings(data)
+                if (cut !== data) r.put("data", cut)
+            }
             // The Home Assistant watchlist set up (or turned off) on another device more recently than here.
             d.optJSONObject("ha")?.let { h ->
                 val hAt = h.optLong("at")
@@ -449,7 +477,10 @@ class CloudSyncFeature(
             me,
             JSONObject().put("name", deviceName()).put("house", house).put("phone", isPhone()).put("at", now)
                 // Film details stay off the cloud copy (they're big): linked devices share them over the Wi-Fi.
-                .put("snapshot", LinkSync.snapshot(store).also { it.optJSONObject("sections")?.remove(LinkSync.FACTS) })
+                .put("snapshot", LinkSync.snapshot(store).also {
+                    it.optJSONObject("sections")?.remove(LinkSync.FACTS)
+                    LinkSync.slimForCloud(it)
+                })
                 // Your playlists (passwords encrypted with your Google account), so a new device or
                 // Flicker on a PC signs in once and has the same channels (same ids).
                 .put("sources", runCatching { store.cloudSourcesJson(email) }.getOrDefault(org.json.JSONArray()))
@@ -486,7 +517,12 @@ class CloudSyncFeature(
                 },
         )
         root.put("app", "Flicker").put("v", 1).put("devices", all)
-        val id = drive.write(accessToken(), fileId ?: store.gdriveFileId, root.toString())
+        val out = root.toString()
+        if (!sizeNoted) {
+            sizeNoted = true
+            AppLog.info(String.format(java.util.Locale.UK, "Google sync file: %.1f MB read, %.1f MB written, %d devices", size / 1_000_000.0, out.length / 1_000_000.0, all.length()))
+        }
+        val id = drive.write(accessToken(), fileId ?: store.gdriveFileId, out)
         store.gdriveFileId = id
         return changed to seen.sortedWith(compareBy<Device>({ !it.house.equals(house, true) }, { it.house.lowercase() }, { it.name.lowercase() }))
     }

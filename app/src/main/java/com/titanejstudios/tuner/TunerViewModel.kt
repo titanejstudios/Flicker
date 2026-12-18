@@ -1018,6 +1018,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         // Backup guide (remove with the module).
         backupGuideExport = { com.titanejstudios.backupguide.BackupGuide.exportSettings(app) },
         backupGuideImport = { o -> o.length() > 0 && com.titanejstudios.backupguide.BackupGuide.importSettings(app, o) },
+        isBusy = { watchingNow() && !(screen == Screen.Player && playback.isPaused) },
     )
 
     /** YouTube sign-ins, history and Watch later go to the other devices as they change. */
