@@ -71,7 +71,7 @@ fun PlexScreen(vm: TunerViewModel) {
         }
         vm.plexStatus?.let { Text(it, color = TunerColors.TextSecondary, fontSize = 17.sp) }
         Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        WrapRow(10.dp) {
             if (vm.plexLinked) {
                 PillButton("Refresh", { vm.refreshPlex(force = true) }, Modifier.focusRequester(first))
                 PillButton("Open the Plex app", { vm.openPlexApp() })
@@ -166,7 +166,7 @@ fun UpdateScreen(vm: TunerViewModel) {
             Text(it, color = Color.White, fontSize = 17.sp)
         }
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        WrapRow(10.dp) {
             if (vm.updateRepo != null) {
                 PillButton("Check now", { vm.checkForUpdate() }, Modifier.focusRequester(first))
                 PillButton("Install", { vm.installAvailableUpdate() })

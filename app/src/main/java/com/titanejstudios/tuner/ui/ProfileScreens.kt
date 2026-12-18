@@ -126,6 +126,8 @@ fun ProfileEditScreen(vm: TunerViewModel) {
     var addingChore by remember { mutableStateOf<String?>(null) }
     var namingChore by remember { mutableStateOf(false) }
     var pickingChannels by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val narrow = narrowScreen()
     val first = remember { FocusRequester() }
     LaunchedEffect(pickingChannels) {
         delay(60)
@@ -153,6 +155,20 @@ fun ProfileEditScreen(vm: TunerViewModel) {
         )
     }
 
+    if (confirmDelete && existing != null) {
+        MenuDialog(
+            title = "Delete ${existing.name}'s profile?",
+            items = listOf(
+                MenuItem("Delete profile") {
+                    confirmDelete = false
+                    vm.deleteProfile(existing)
+                    vm.back()
+                },
+                MenuItem("Keep it") { confirmDelete = false },
+            ),
+            onDismiss = { confirmDelete = false },
+        )
+    }
     if (namingChore) {
         TextInputDialog(
             title = "A chore",
@@ -187,7 +203,7 @@ fun ProfileEditScreen(vm: TunerViewModel) {
             PillButton("✓ Save", { save() }, compact = true)
             Spacer(Modifier.width(10.dp))
             PillButton("Cancel", { vm.back() }, compact = true)
-            if (existing != null && vm.canDeleteProfile(existing)) {
+            if (existing != null && !narrow && vm.canDeleteProfile(existing)) {
                 Spacer(Modifier.width(10.dp))
                 PillButton("Delete profile", {
                     vm.deleteProfile(existing)
@@ -208,7 +224,7 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                 )
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                WrapRow(10.dp) {
                     PillButton("Grown-up", { kids = false }, Modifier.focusRequester(first), selected = !kids)
                     PillButton("🧸 Kids", { kids = true }, selected = kids)
                 }
@@ -218,9 +234,11 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ProfileAvatar(Profile(existing?.id ?: "x", name.ifEmpty { "?" }, kids, colour = colour, icon = icon), 52.dp)
                     Spacer(Modifier.width(6.dp))
-                    AvatarColours.indices.forEach { c ->
-                        FocusSurface(onClick = { colour = c }, shape = CircleShape, selected = colour == c, modifier = Modifier.size(38.dp)) { _ ->
-                            Box(Modifier.fillMaxSize().padding(5.dp).clip(CircleShape).background(AvatarColours[c]))
+                    WrapRow(8.dp, Modifier.weight(1f)) {
+                        AvatarColours.indices.forEach { c ->
+                            FocusSurface(onClick = { colour = c }, shape = CircleShape, selected = colour == c, modifier = Modifier.size(38.dp)) { _ ->
+                                Box(Modifier.fillMaxSize().padding(5.dp).clip(CircleShape).background(AvatarColours[c]))
+                            }
                         }
                     }
                 }
@@ -253,7 +271,7 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Daily TV time", color = TunerColors.TextSecondary, fontSize = 16.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        WrapRow(8.dp) {
                             limitChoices.forEach { m ->
                                 PillButton(if (m == 0) "No limit" else "$m min", { limit = m }, selected = limit == m, compact = true)
                             }
@@ -277,7 +295,7 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                             item { PillButton("+ Your own…", { namingChore = true }, compact = true) }
                         }
                         Text("Most chores can earn in a day", color = TunerColors.TextSecondary, fontSize = 14.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        WrapRow(8.dp) {
                             com.titanejstudios.tuner.data.Chores.capChoices.forEach { m ->
                                 PillButton(if (m == 0) "No cap" else "$m min", { choreCap = m }, selected = choreCap == m, compact = true)
                             }
@@ -287,7 +305,7 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Bedtime – no TV from this time until 6am (they get a gentle heads-up 10 minutes before, then 5 and 1)", color = TunerColors.TextSecondary, fontSize = 16.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        WrapRow(8.dp) {
                             KidsRules.bedtimeChoices.forEach { b ->
                                 PillButton(KidsRules.label(b), { bedtime = b }, selected = bedtime == b, compact = true)
                             }
@@ -297,7 +315,7 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Films and series up to – the UK age rating (anything older needs your PIN)", color = TunerColors.TextSecondary, fontSize = 16.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        WrapRow(8.dp) {
                             listOf("" to "Any age", "U" to "U", "PG" to "PG", "12" to "12", "15" to "15").forEach { (c, label) ->
                                 PillButton(label, { maxCert = c }, selected = maxCert == c, compact = true)
                             }
@@ -311,7 +329,7 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("YouTube – no Shorts, and it counts towards their TV time", color = TunerColors.TextSecondary, fontSize = 16.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        WrapRow(8.dp) {
                             PillButton("Only channels I pick", { youtube = true; ytOnly = true }, selected = youtube && ytOnly, compact = true)
                             PillButton("Search (strict SafeSearch)", { youtube = true; ytOnly = false }, selected = youtube && !ytOnly, compact = true)
                             PillButton("Off", { youtube = false }, selected = !youtube, compact = true)
@@ -350,6 +368,10 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                     PillButton("Cancel", { vm.back() })
                 }
             }
+            // On a phone there's no room for it beside Save at the top (it was a nameless sliver there).
+            if (existing != null && narrow && vm.canDeleteProfile(existing)) item {
+                PillButton("Delete profile", { confirmDelete = true }, Modifier.padding(bottom = 20.dp))
+            }
         }
     }
 }
@@ -369,7 +391,7 @@ private fun PlexHistoryChoice(vm: TunerViewModel, profileId: String) {
             "Plex history – " + (if (on) "goes to your Plex account" else "kept in Flicker, just for ${p.name}") + (if (p.plexReports == -1) " (automatic)" else ""),
             color = TunerColors.TextSecondary, fontSize = 16.sp,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        WrapRow(8.dp) {
             PillButton("Your Plex account", { vm.setPlexReports(profileId, 1) }, selected = p.plexReports == 1, compact = true)
             PillButton("Just in Flicker", { vm.setPlexReports(profileId, 0) }, selected = p.plexReports == 0, compact = true)
             PillButton("Automatic", { vm.setPlexReports(profileId, -1) }, selected = p.plexReports == -1, compact = true)
