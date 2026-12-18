@@ -86,13 +86,12 @@ object LinkSync {
         return any
     }
 
-    /** Ratings: [value, source, when looked up, certificate] per "f:<name>" / "s:<name>"; the newest look-up wins. */
+    /** Ratings: [value, source, when looked up, certificate, look up again after] per "f:<name>" / "s:<name>"; the newest look-up wins. */
     fun mergeRatings(mine: JSONObject, theirs: JSONObject): Boolean {
         var any = false
         for (k in theirs.keys()) {
             val t = theirs.optJSONArray(k) ?: continue
-            val m = mine.optJSONArray(k)
-            if (m == null || t.optLong(2) > m.optLong(2)) {
+            if (com.titanejstudios.tuner.data.RatingRules.better(mine.optJSONArray(k), t)) {
                 mine.put(k, t)
                 any = true
             }
