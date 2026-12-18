@@ -253,10 +253,13 @@ class PlaybackController(private val context: Context) {
     }
     val currentUrl: String? get() = url
 
+    /** Kept, so it can be taken off again in [release]: left on, it held a closed Flicker in memory. */
+    private val letGoOfStandby: () -> Unit = { handler.post { releaseStandby() } }
+
     init {
         attach(primary)
         // Room running short (32-bit boxes): the muted standby channel lets go of its stream.
-        com.titanejstudios.tuner.data.MemoryWatch.onShortOfRoom += { handler.post { releaseStandby() } }
+        com.titanejstudios.tuner.data.MemoryWatch.onShortOfRoom += letGoOfStandby
         // A media session lets "Hey Google, pause" and the remote's media keys control Tuner.
         session = try {
             MediaSession.Builder(context, primary).setId("tuner-main").build()
@@ -1073,6 +1076,7 @@ class PlaybackController(private val context: Context) {
     }
 
     fun release() {
+        com.titanejstudios.tuner.data.MemoryWatch.onShortOfRoom -= letGoOfStandby
         endPriming()
         boost.release()
         nightMode.release()

@@ -82,7 +82,7 @@ fun ChannelLookDialog(vm: TunerViewModel, ch: Channel) {
             Spacer(Modifier.height(16.dp))
             Text("Name", color = TunerColors.TextSecondary, fontSize = 15.sp)
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            WrapRow(8.dp) {
                 if (tidy != ch.name) PillButton("Use \"$tidy\"", { vm.setChannelLook(ch, tidy, null); close() }, Modifier.focusRequester(first), compact = true)
                 PillButton("Type a name…", { naming = true }, if (tidy == ch.name) Modifier.focusRequester(first) else Modifier, compact = true)
             }
@@ -99,7 +99,7 @@ fun ChannelLookDialog(vm: TunerViewModel, ch: Channel) {
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            WrapRow(8.dp) {
                 PillButton("From a web address…", { linking = true }, compact = true)
                 if (vm.hasChannelLook(ch)) PillButton("Back to the playlist's own", { vm.resetChannelLook(ch); close() }, compact = true)
                 PillButton("Cancel", close, compact = true)

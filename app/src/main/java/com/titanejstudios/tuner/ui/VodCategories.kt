@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.titanejstudios.tuner.data.CatIndex
 import com.titanejstudios.tuner.data.Cell
+import com.titanejstudios.tuner.data.RatingRules
 import com.titanejstudios.tuner.data.SmartCategories
 import com.titanejstudios.tuner.data.buildCatIndex
 import com.titanejstudios.tuner.data.browseRows
@@ -46,7 +47,7 @@ internal fun <T> rememberCatIndex(info: PhoneCatalogueInfo<T>, all: List<T>, nam
     return index
 }
 
-/** Cells in the order picked with ⇅ (Highest rated favours well-known titles). */
+/** Cells in the order picked with ⇅ (Highest rated goes by the rating shown). */
 internal fun <T> sortCells(
     cells: List<Cell<T>>,
     sort: String,
@@ -69,8 +70,8 @@ internal fun <T> sortCells(
         return (if (desc) k.sortedByDescending { it.second } else k.sortedBy { it.second }).map { it.first }
     }
     fun rated(c: Cell<T>): Double = when (c) {
-        is Cell.Own -> SmartCategories.wellKnown(info.ratingValue(c.v), facts.get(nameOf(c.v), info.isSeries)?.votes)
-        is Cell.Px -> SmartCategories.wellKnown(c.e.score ?: 0.0, facts.get(c.e.title + (c.e.year?.let { " ($it)" } ?: ""), info.isSeries)?.votes)
+        is Cell.Own -> RatingRules.order(info.ratingValue(c.v), facts.get(nameOf(c.v), info.isSeries)?.votes)
+        is Cell.Px -> RatingRules.order(c.e.score ?: 0.0, facts.get(c.e.title + (c.e.year?.let { " ($it)" } ?: ""), info.isSeries)?.votes)
     }
     return when (sort) {
         "new" -> {
@@ -104,12 +105,16 @@ internal fun factsProgressText(vm: com.titanejstudios.tuner.TunerViewModel): Str
  * ⇅ Highest rated used to sort before most ratings had arrived (they were only looked up for the
  * posters on screen), so nearly everything counted as 0 and stayed in the usual order. Now every
  * title being sorted is asked for (up to [RATING_SORT_MAX] at a time – OMDb allows 1,000 a day).
+ * Only for the category you stop on: each one you passed on the way down the list used to add its own.
  */
 internal const val RATING_SORT_MAX = 500
 
 internal fun requestRatingsForSort(vm: com.titanejstudios.tuner.TunerViewModel, names: List<String>, isSeries: Boolean) {
-    if (names.isNotEmpty()) vm.requestRatings(names.distinct().take(RATING_SORT_MAX), isSeries)
+    vm.requestSortRatings(names.distinct().take(RATING_SORT_MAX).map { it to isSeries })
 }
+
+/** How long you stay on a category before its ratings are looked up. */
+internal const val RATING_SORT_WAIT_MS = 800L
 
 /**
  * While sorting by rating: a value that moves on every few seconds as ratings (and vote counts)
@@ -122,7 +127,7 @@ internal fun rememberRatingsTick(vm: com.titanejstudios.tuner.TunerViewModel, on
     LaunchedEffect(on) {
         if (!on) return@LaunchedEffect
         while (true) {
-            val now = vm.vodRatings.size to vm.titleFacts.version
+            val now = Triple(vm.vodRatings.size, vm.ratingsDone, vm.titleFacts.version)
             if (now != tick) tick = now
             kotlinx.coroutines.delay(2_500)
         }

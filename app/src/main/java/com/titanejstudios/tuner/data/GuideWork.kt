@@ -21,6 +21,7 @@ object GuideWork {
         WATCHING("you're watching something"),
         MEMORY("Flicker is short of memory"),
         BUSY("another guide update is still running"),
+        CLOSED("Flicker was closed"),
     }
 
     /** Thrown to stop an update part-way: not a failure, it carries on from there next time. */
@@ -52,7 +53,8 @@ object GuideWork {
 
     /**
      * Why an update should stop here, or null to carry on. The main guide ([extra] false) is short
-     * and the one that matters, so once started it only makes way for Android or for you. The extra
+     * and the one that matters, so once started it only makes way for Android or for you (it pauses
+     * for a film instead, see [Run.pauseWhileWatching]). The extra
      * guides take many minutes: they also stop for a film or when memory's short.
      */
     fun reason(auto: Boolean, extra: Boolean, evenIfWatching: Boolean, android: Boolean, asked: Boolean, watching: Boolean, tight: Boolean): Why? = when {
@@ -72,9 +74,37 @@ object GuideWork {
         private val evenIfWatching: Boolean = false,
         /** Android has told the background job to stop. */
         private val androidStopped: () -> Boolean = { false },
+        /** The Flicker that started it has been closed: an automatic one stops, so it can be let go of. */
+        private val closed: () -> Boolean = { false },
     ) {
+        private var pausedMs = 0L
+
+        /**
+         * Waits here while something's playing (the main guide, which can't stop without losing what
+         * it's read). Only call it with nothing of the database's held. Gives up waiting after three
+         * hours in all; throws [Stopped] as [check] does.
+         */
+        fun pauseWhileWatching(stepMs: Long = 1_000L) {
+            check(extra = false)
+            if (!auto || evenIfWatching || !watchingNow() || pausedMs >= MAX_PAUSE_MS) return
+            AppLog.info("TV guide update paused while you're watching")
+            val text = GuideProgress.text
+            GuideProgress.text = "paused while you're watching"
+            try {
+                while (watchingNow() && pausedMs < MAX_PAUSE_MS) {
+                    Thread.sleep(stepMs)
+                    pausedMs += stepMs
+                    check(extra = false)
+                }
+            } finally {
+                GuideProgress.text = text
+            }
+            AppLog.info("TV guide update carrying on")
+        }
+
         /** Throws [Stopped] if the update should stop here. */
         fun check(extra: Boolean) {
+            if (auto && closed()) throw Stopped(Why.CLOSED)
             reason(auto, extra, evenIfWatching, androidStopped(), asking.get() > 0, watchingNow(), extra && stillTight(context))
                 ?.let { throw Stopped(it) }
         }
@@ -89,6 +119,7 @@ object GuideWork {
         return MemoryWatch.heapTight()
     }
 
+    private const val MAX_PAUSE_MS = 3 * 3600_000L
     /** Recent enough that a job starting again should carry on rather than start from scratch. */
     const val CARRY_ON_MS = 6 * 3600_000L
     /** How long a round of the extra guides counts for. */

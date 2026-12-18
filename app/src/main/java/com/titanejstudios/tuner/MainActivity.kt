@@ -156,6 +156,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(screensaverReceiver) }
+        // Its thread stayed behind each time Flicker was closed and opened again.
+        runCatching { heartbeatHandler.looper.quitSafely() }
         super.onDestroy()
     }
 

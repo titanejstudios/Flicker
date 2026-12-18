@@ -264,9 +264,19 @@ class Repository(private val context: Context, private val store: Store) {
             var saved = 0L
             var nextLog = started + 60_000L
             GuideProgress.text = "reading it in"
+            run.pauseWhileWatching()
+            var stopped: GuideWork.Stopped? = null
+            // Between batches, with the database free for the rest of Flicker.
+            val pause = {
+                try {
+                    run.pauseWhileWatching()
+                } catch (e: GuideWork.Stopped) {
+                    stopped = e
+                    throw e
+                }
+            }
             Http.openFile(file).use { input ->
-                db.replaceEpg(sourceId) { addProgramme, addXmlChannel ->
-                    var stopped: GuideWork.Stopped? = null
+                db.replaceEpg(sourceId, pause) { addProgramme, addXmlChannel ->
                     XmltvParser.parse(
                         input, byId, byName,
                         from = now - 3 * 3600_000L,

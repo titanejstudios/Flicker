@@ -92,7 +92,7 @@ fun LinkScreen(vm: TunerViewModel) {
                 )
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                WrapRow(8.dp) {
                     PillButton(if (link.searching) "Looking…" else "↻ Look again", { link.search() }, compact = true)
                     PillButton("Sync now", { link.syncSoon(0L) }, compact = true)
                 }
@@ -108,7 +108,7 @@ fun LinkScreen(vm: TunerViewModel) {
             )
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            WrapRow(8.dp) {
                 PillButton("Show a code here", { vm.linkShowCode() }, compact = true, selected = link.codeShown != null)
                 PillButton("Enter a code", { vm.linkFindCodes() }, compact = true)
             }

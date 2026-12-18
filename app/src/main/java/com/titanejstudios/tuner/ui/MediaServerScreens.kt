@@ -90,7 +90,7 @@ fun MediaServersScreen(vm: TunerViewModel) {
 
         if (media.found.isNotEmpty()) {
             Text("Found on this network – pick one:", fontSize = 16.sp, color = TunerColors.TextSecondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            WrapRow(10.dp) {
                 media.found.forEach { f -> PillButton("${f.name}", { address = f.url }, selected = address == f.url, compact = true) }
             }
         } else if (media.looking) {
@@ -103,7 +103,7 @@ fun MediaServersScreen(vm: TunerViewModel) {
             ServerField("Password (leave blank if there isn't one)", password, KeyboardType.Password, isPassword = true) { password = it }
         }
         media.status?.let { Text(if (media.signingIn || media.looking) it else "⚠ $it", color = if (media.signingIn) TunerColors.TextSecondary else TunerColors.Error, fontSize = 17.sp) }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        WrapRow(12.dp) {
             PillButton(if (media.signingIn) "Signing in…" else "Sign in", {
                 if (address.isBlank() || username.isBlank()) return@PillButton
                 media.signIn(address, username.trim(), password) {

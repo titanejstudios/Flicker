@@ -86,13 +86,58 @@ object LinkSync {
         return any
     }
 
-    /** Ratings: [value, source, when looked up, certificate] per "f:<name>" / "s:<name>"; the newest look-up wins. */
+    /**
+     * How many ratings go to the cloud copy: the newest looked up. All of them (thousands, from every
+     * device, read and written every 3 minutes) made the file so big that a Fire TV Stick ran out of
+     * memory on it (Sentry FLICKER-Q). Devices on the same Wi-Fi still share the lot.
+     */
+    const val CLOUD_RATINGS = 1_000
+    /** Shorter than this isn't worth looking through. */
+    private const val SMALL_RATINGS = 60_000
+
+    /** [data] (as in [RATINGS]) with only its newest [keep]. */
+    fun newestRatings(data: String, keep: Int = CLOUD_RATINGS): String {
+        if (data.length < SMALL_RATINGS && keep == CLOUD_RATINGS) return data
+        val all = runCatching { JSONObject(data) }.getOrNull() ?: return "{}"
+        if (all.length() <= keep) return data
+        val out = JSONObject()
+        all.keys().asSequence().toList()
+            .sortedByDescending { all.optJSONArray(it)?.optLong(2) ?: 0L }
+            .take(keep).forEach { out.put(it, all.get(it)) }
+        return out.toString()
+    }
+
+    /** This device's last cut-down ratings, and what they were cut from (the same text = nothing new). */
+    @Volatile private var lastCut: Pair<String, String>? = null
+
+    /** Cuts a snapshot's ratings down for the cloud copy. */
+    fun slimForCloud(snapshot: JSONObject) {
+        val r = snapshot.optJSONObject("sections")?.optJSONObject(RATINGS) ?: return
+        val data = r.optString("data", "{}")
+        val known = lastCut?.takeIf { it.first === data }?.second
+        val cut = known ?: newestRatings(data)
+        if (known == null) lastCut = data to cut
+        if (cut !== data) r.put("data", cut)
+    }
+
+    /** The parts of another device's snapshot used after a sync: its profiles and favourites (to copy them) and kids' weeks. */
+    fun partsToKeep(snapshot: JSONObject): JSONObject {
+        val from = snapshot.optJSONObject("sections")
+        val sections = JSONObject()
+        for (k in listOf(PROFILES, TvSync.FAVOURITES)) from?.optJSONObject(k)?.let { sections.put(k, it) }
+        // A copy of its own: the rest can then be let go of.
+        return JSONObject(JSONObject().put("sections", sections).put("kidsweek", snapshot.optJSONObject("kidsweek") ?: JSONObject()).toString())
+    }
+
+    /** Ratings already taken in, so thousands aren't gone through again at every sync when none are new. */
+    private val takenRatings = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+
+    /** Ratings: [value, source, when looked up, certificate, look up again after] per "f:<name>" / "s:<name>"; the newest look-up wins. */
     fun mergeRatings(mine: JSONObject, theirs: JSONObject): Boolean {
         var any = false
         for (k in theirs.keys()) {
             val t = theirs.optJSONArray(k) ?: continue
-            val m = mine.optJSONArray(k)
-            if (m == null || t.optLong(2) > m.optLong(2)) {
+            if (com.titanejstudios.tuner.data.RatingRules.better(mine.optJSONArray(k), t)) {
                 mine.put(k, t)
                 any = true
             }
@@ -538,7 +583,11 @@ object LinkSync {
         }
         sections.optJSONObject(PREFS)?.let { if (applyPrefs(store, it)) changed += PREFS }
         sections.optJSONObject(RATINGS)?.let { o ->
-            val theirs = runCatching { JSONObject(o.optString("data", "{}")) }.getOrNull()
+            val text = o.optString("data", "{}")
+            val mark = "${System.identityHashCode(store)}|${text.length}|${text.hashCode()}"
+            val theirs = if (mark in takenRatings) null else runCatching { JSONObject(text) }.getOrNull()
+            if (takenRatings.size > 50) takenRatings.clear()
+            takenRatings += mark
             if (theirs != null && theirs.length() > 0) {
                 val mine = runCatching { JSONObject(store.vodRatings ?: "{}") }.getOrDefault(JSONObject())
                 if (mergeRatings(mine, theirs)) {

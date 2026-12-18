@@ -164,6 +164,8 @@ class Database private constructor(context: Context) :
      */
     fun replaceEpg(
         sourceId: String,
+        /** Called after each batch is saved, outside any transaction: may wait, or throw to stop. */
+        betweenBatches: () -> Unit = {},
         fill: (addProgramme: (String, Programme) -> Unit, addXmlChannel: (String, String) -> Unit) -> Unit,
     ) {
         val db = writableDatabase
@@ -203,7 +205,12 @@ class Database private constructor(context: Context) :
                                 db.setTransactionSuccessful()
                                 db.endTransaction()
                                 inBatch = 0
-                                db.beginTransaction()
+                                // Begun again even if it throws: the end below expects one.
+                                try {
+                                    betweenBatches()
+                                } finally {
+                                    db.beginTransaction()
+                                }
                             }
                         },
                         { id, name -> xmlChannels += id to name },
