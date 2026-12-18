@@ -106,7 +106,7 @@ fun SourceEditScreen(vm: TunerViewModel) {
         }
         if (existing == null) {
             PillButton("📱 Set up from your phone instead", { vm.navigate(Screen.PhoneSetup) })
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            WrapRow(12.dp) {
                 PillButton("M3U playlist", { mode = 0 }, if (firstRun && vm.cloud.available) Modifier else Modifier.focusRequester(firstFocus), selected = mode == 0)
                 PillButton("Xtream Codes login", { mode = 1 }, selected = mode == 1)
             }
@@ -124,7 +124,7 @@ fun SourceEditScreen(vm: TunerViewModel) {
                 Field("Server (e.g. http://provider.com:8080)", server, KeyboardType.Uri) { server = it }
                 Field("Username", username, KeyboardType.Text) { username = it }
                 Field("Password", password, KeyboardType.Password, isPassword = true) { password = it }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                WrapRow(12.dp) {
                     PillButton("Stream format: MPEG-TS", { useHls = false }, selected = !useHls)
                     PillButton("Stream format: HLS", { useHls = true }, selected = useHls)
                 }
@@ -136,7 +136,7 @@ fun SourceEditScreen(vm: TunerViewModel) {
         if (checking) Text("Checking your details with the provider…", color = TunerColors.TextSecondary, fontSize = 16.sp)
 
         Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        WrapRow(12.dp) {
             PillButton(if (checking) "Checking…" else "Save and load channels", {
                 if (checking) return@PillButton
                 val epg = epgUrl.trim().ifEmpty { null }

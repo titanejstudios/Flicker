@@ -194,7 +194,7 @@ fun FilmInfoCard(
                 Column(Modifier.fillMaxWidth().padding(32.dp)) {
                     Text(status ?: "Looking it up…", color = Color.White, fontSize = 20.sp)
                     Spacer(Modifier.height(18.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    WrapRow(12.dp) {
                         // Playable even when TMDB has nothing on it.
                         if (play != null) PillButton(play.label, { onPlay(play.play) }, Modifier.focusRequester(first), selected = true)
                         play?.fromStart?.let { f -> PillButton("Play from the start", { onPlay(f) }) }

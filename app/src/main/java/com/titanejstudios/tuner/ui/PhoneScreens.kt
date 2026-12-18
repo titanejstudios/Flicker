@@ -51,6 +51,20 @@ fun narrowScreen(): Boolean = LocalConfiguration.current.screenWidthDp < 600
 fun screenPadding(horizontal: Dp, vertical: Dp): PaddingValues =
     if (narrowScreen()) PaddingValues(horizontal = 14.dp, vertical = 12.dp) else PaddingValues(horizontal = horizontal, vertical = vertical)
 
+/**
+ * A row of buttons that carries on underneath when they don't all fit: on a TV they do, so it looks
+ * the same as a plain row; on a phone the last ones were squashed or off the edge.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun WrapRow(gap: Dp, modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    androidx.compose.foundation.layout.FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(gap),
+        verticalArrangement = Arrangement.spacedBy(gap),
+    ) { content() }
+}
+
 /** A row of category chips that scrolls sideways – the phone version of the TV's category column. */
 @Composable
 fun CategoryChips(categories: List<String>, selected: String?, label: (String) -> String = { it }, onPick: (String) -> Unit) {

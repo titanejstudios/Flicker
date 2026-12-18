@@ -45,7 +45,7 @@ fun LanguagesScreen(vm: TunerViewModel) {
             color = TunerColors.TextSecondary, fontSize = 15.sp,
         )
         Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        WrapRow(10.dp) {
             PillButton("🇬🇧 English only", { vm.englishOnly() }, Modifier.focusRequester(first), compact = true)
             PillButton("Show everything", { vm.changeHiddenLanguages(emptySet()) }, compact = true)
             Text(

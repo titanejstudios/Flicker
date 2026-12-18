@@ -669,7 +669,7 @@ fun StatsScreen(vm: TunerViewModel) {
                 }
                 if (!vm.activeProfile.kids) {
                     Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WrapRow(8.dp) {
                         listOf(15, 30, 60).forEach { m -> PillButton("🎁 +$m min today", { vm.sendBonusTime(profile, m) }, compact = true) }
                     }
                 }

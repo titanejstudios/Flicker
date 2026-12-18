@@ -81,7 +81,7 @@ fun ManageScreen(vm: TunerViewModel) {
     ) {
         Text("Manage groups and channels", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
         Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        WrapRow(10.dp) {
             PillButton("Groups", { tab = 0; moving = null }, Modifier.focusRequester(tabFocus), selected = tab == 0)
             PillButton("Favourites order", { tab = 1; moving = null }, selected = tab == 1)
             PillButton("Hidden channels (${hidden.size})", { tab = 2; moving = null }, selected = tab == 2)
