@@ -605,9 +605,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     /** "f:<name>" / "s:<name>" → its rating (or null: looked up, none found). */
     val vodRatings = androidx.compose.runtime.mutableStateMapOf<String, VodRating?>()
-    private val ratingQueue = java.util.concurrent.LinkedBlockingDeque<Pair<String, Boolean>>()
-    private val ratingAsked = HashSet<String>()
+    private val ratingQueue = com.titanejstudios.tuner.data.RatingQueue()
     private var ratingJob: Job? = null
+    /** IMDb's daily limit was reached: not asked again until this time. */
+    private var imdbAgainAt = 0L
     private var ratingsSaveJob: Job? = null
     private val ratingsLoaded = run {
         // Once (6.35.1): saved ratings may belong to the wrong film (a remake given the original's),
@@ -616,32 +617,68 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             store.vodRatings = null
             store.setFlag("ratings_v2")
         }
-        readRatings()
+        useRatings(savedRatings())
         true
     }
 
-    /** Takes the saved ratings (this device's, and those merged in from your others) into [vodRatings]. */
-    private fun readRatings() {
-        runCatching {
-            val o = JSONObject(store.vodRatings ?: "{}")
-            val monthAgo = System.currentTimeMillis() - 30L * 86_400_000L
-            for (k in o.keys()) {
-                val a = o.optJSONArray(k) ?: continue
-                if (a.optLong(2) < monthAgo) continue
-                val cert = a.optString(3).takeIf { it.isNotBlank() }
-                val at = a.optLong(2)
-                if (k in vodRatings && (ratingAt[k] ?: 0L) >= at) continue
-                vodRatings[k] = if (a.optDouble(0, 0.0) > 0.0 || cert != null) VodRating(a.optDouble(0, 0.0), a.optString(1), cert) else null
-                ratingAt[k] = at
-                ratingAsked += k
-            }
+    /** One read from what's saved. [had]: when the one it replaces was looked up (null = there wasn't one). */
+    private class SavedRating(val key: String, val rating: VodRating?, val at: Long, val until: Long, val had: Long?)
+
+    /** The saved ratings (this device's, and those merged in from your others) that are newer than [vodRatings]. Any thread. */
+    private fun savedRatings(): List<SavedRating> = runCatching {
+        val o = JSONObject(store.vodRatings ?: "{}")
+        val nowYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val have = vodRatings.toMap()
+        val out = ArrayList<SavedRating>()
+        for (k in o.keys()) {
+            val a = o.optJSONArray(k) ?: continue
+            if (k in have && !com.titanejstudios.tuner.data.RatingRules.better(ratingJson(k, have[k]), a)) continue
+            val cert = a.optString(3).takeIf { it.isNotBlank() }
+            out += SavedRating(
+                key = k,
+                rating = if (a.optDouble(0, 0.0) > 0.0 || cert != null) VodRating(a.optDouble(0, 0.0), a.optString(1), cert) else null,
+                at = a.optLong(2),
+                until = com.titanejstudios.tuner.data.RatingRules.until(a, nowYear) {
+                    com.titanejstudios.tuner.data.SmartCategories.parse(k.drop(2)).second?.toIntOrNull()
+                },
+                had = ratingAt[k],
+            )
+        }
+        out
+    }.getOrDefault(emptyList())
+
+    /** Puts them into [vodRatings], all in one go. One due to be looked up again still shows until the new one arrives. */
+    private fun useRatings(saved: List<SavedRating>) {
+        // Not over one looked up while these were being read.
+        val use = saved.filter { ratingAt[it.key] == it.had }
+        if (use.isEmpty()) return
+        vodRatings.putAll(use.associate { it.key to it.rating })
+        for (r in use) {
+            ratingAt[r.key] = r.at
+            ratingQueue.goodUntil(r.key, r.until)
         }
     }
 
-    private fun ratingKey(name: String, isSeries: Boolean) = (if (isSeries) "s:" else "f:") + name.trim()
+    /**
+     * Ratings have arrived from another device. Read in the background: thousands of them, one at a
+     * time on the screen's own thread, froze a Fire TV Stick for over 3 seconds.
+     */
+    private fun readSharedRatings() {
+        viewModelScope.launch { useRatings(withContext(Dispatchers.Default) { savedRatings() }) }
+    }
 
-    /** Ratings still waiting to be looked up ("Getting ratings… 120 to go" while ⇅ Highest rated sorts). */
+    /** A rating as it's saved (see [com.titanejstudios.tuner.data.RatingRules]). */
+    private fun ratingJson(key: String, r: VodRating?): org.json.JSONArray =
+        org.json.JSONArray().put(r?.value ?: 0.0).put(r?.source ?: "").put(ratingAt[key] ?: 0L)
+            .put(r?.certificate ?: "").put(ratingQueue.untilOf(key))
+
+    private fun ratingKey(name: String, isSeries: Boolean) = com.titanejstudios.tuner.data.RatingQueue.key(name, isSeries)
+
+    /** Ratings still to look up for the category being sorted ("Getting ratings… 120 to go"). */
     var ratingsLeft by mutableStateOf(0); private set
+
+    /** Goes up with each rating looked up (a newer one for a title that had one counts too). */
+    var ratingsDone = 0; private set
 
     /** The rating to show for a film or series ("IMDb 7.3"), asking for it in the background the first time. */
     fun ratingLabelFor(name: String, isSeries: Boolean, providerRating: String?): String? {
@@ -662,36 +699,92 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     /** Look these titles' ratings up (newest asks first – what's on screen now). */
     fun requestRatings(names: List<String>, isSeries: Boolean) {
-        val key = tmdbKey ?: return
-        for (n in names.asReversed()) {
-            val k = ratingKey(n, isSeries)
-            if (ratingAsked.add(k)) ratingQueue.addFirst(n to isSeries)
-        }
-        ratingsLeft = ratingQueue.size
+        if (tmdbKey == null) return
+        ratingQueue.ask(names.map { com.titanejstudios.tuner.data.RatingQueue.Ask(it, isSeries) }, System.currentTimeMillis())
+        lookUpRatings()
+    }
+
+    /**
+     * ⇅ Highest rated: look up the titles (name, is it a series) of the category you're in, after
+     * what's on screen. Takes the place of the last category's; none = not sorting by rating now.
+     */
+    fun requestSortRatings(titles: List<Pair<String, Boolean>>) {
+        if (tmdbKey == null) return
+        ratingQueue.sort(titles.map { (n, s) -> com.titanejstudios.tuner.data.RatingQueue.Ask(n, s) }, System.currentTimeMillis())
+        ratingsLeft = ratingQueue.sortLeft
+        lookUpRatings()
+    }
+
+    /** Works through [ratingQueue] one at a time, waiting while something's playing. */
+    private fun lookUpRatings() {
         if (ratingJob?.isActive == true) return
         val omdb = BuildConfig.OMDB_KEY.takeIf { it.isNotBlank() }
-        ratingJob = viewModelScope.launch(Dispatchers.IO) {
+        ratingJob = viewModelScope.launch {
+            var failures = 0
             while (true) {
-                val (name, series) = ratingQueue.pollFirst() ?: break
-                val info = runCatching { Tmdb.lookup(key, name, series) }.getOrNull()
-                val imdb = if (omdb != null && info?.imdbId != null) runCatching { Omdb.imdbRating(omdb, info.imdbId) }.getOrNull() else null
-                val cert = info?.certificate
-                val r = when {
-                    imdb != null && imdb > 0.0 -> VodRating(imdb, "IMDb", cert)
-                    // TMDB's own score, once enough people have rated it.
-                    info?.rating != null && info.votes >= 20 -> VodRating(info.rating, "TMDB", cert)
-                    cert != null -> VodRating(0.0, "", cert)
-                    else -> null
+                while (watchingNow()) delay(5_000)
+                val key = tmdbKey ?: break
+                val ask = ratingQueue.next() ?: break
+                val (looked, imdb) = withContext(Dispatchers.IO) {
+                    val looked = runCatching { Tmdb.lookup(key, ask.name, ask.isSeries) }
+                    val id = looked.getOrNull()?.imdbId
+                    val imdb = when {
+                        omdb == null || id == null -> Result.success(null)
+                        System.currentTimeMillis() < imdbAgainAt -> Result.failure(Omdb.LimitReached())
+                        else -> runCatching { Omdb.imdbRating(omdb, id) }
+                    }
+                    looked to imdb
                 }
-                withContext(Dispatchers.Main) {
-                    vodRatings[ratingKey(name, series)] = r
-                    ratingAt[ratingKey(name, series)] = System.currentTimeMillis()
-                    ratingsLeft = ratingQueue.size
-                    saveRatingsSoon()
+                val now = System.currentTimeMillis()
+                if (looked.isFailure) {
+                    // Not saved as "no rating": asked for again in an hour (or at the next start).
+                    ratingQueue.goodUntil(ask.key, now + 3_600_000L)
+                    ratingsLeft = ratingQueue.sortLeft
+                    if (++failures >= 5) {
+                        AppLog.warn("Ratings: TMDB isn't answering – trying again later", looked.exceptionOrNull())
+                        ratingQueue.clear()
+                        ratingsLeft = 0
+                        break
+                    }
+                    continue
                 }
+                failures = 0
+                if (imdb.exceptionOrNull() is Omdb.LimitReached && now >= imdbAgainAt) {
+                    imdbAgainAt = now + com.titanejstudios.tuner.data.RatingRules.TRY_AGAIN
+                    AppLog.info("Ratings: IMDb's limit for today is reached – TMDB's scores until tomorrow")
+                }
+                saveRating(ask.key, looked.getOrNull(), imdb, now)
+                ratingsLeft = ratingQueue.sortLeft
             }
-            withContext(Dispatchers.Main) { ratingsLeft = 0 }
         }
+    }
+
+    private fun saveRating(key: String, info: Tmdb.Info?, imdb: Result<Double?>, now: Long) {
+        val rules = com.titanejstudios.tuner.data.RatingRules
+        val score = imdb.getOrNull()
+        val cert = info?.certificate
+        // IMDb couldn't be asked: a rating it gave before is better than TMDB's for now.
+        if (imdb.isFailure && vodRatings[key]?.source == "IMDb") {
+            ratingQueue.goodUntil(key, now + rules.TRY_AGAIN)
+            return
+        }
+        val r = when {
+            score != null && score > 0.0 -> VodRating(score, "IMDb", cert)
+            // TMDB's own score, once enough people have rated it.
+            info?.rating != null && info.votes >= 20 -> VodRating(info.rating, "TMDB", cert)
+            cert != null -> VodRating(0.0, "", cert)
+            else -> null
+        }
+        vodRatings[key] = r
+        ratingAt[key] = now
+        val nowYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        ratingQueue.goodUntil(
+            key,
+            if (imdb.isFailure) now + rules.TRY_AGAIN
+            else rules.until(now, (r?.value ?: 0.0) > 0.0, info?.year?.take(4)?.toIntOrNull(), nowYear),
+        )
+        ratingsDone++
+        saveRatingsSoon()
     }
 
     private fun saveRatingsSoon() {
@@ -703,7 +796,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 val o = runCatching { JSONObject(store.vodRatings ?: "{}") }.getOrDefault(JSONObject())
                 val mine = JSONObject()
                 for ((k, v) in vodRatings.toMap()) {
-                    mine.put(k, org.json.JSONArray().put(v?.value ?: 0.0).put(v?.source ?: "").put(ratingAt[k] ?: System.currentTimeMillis()).put(v?.certificate ?: ""))
+                    mine.put(k, ratingJson(k, v))
                 }
                 com.titanejstudios.tuner.integrations.LinkSync.mergeRatings(o, mine)
                 store.vodRatings = o.toString()
@@ -7900,7 +7993,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     private fun applyLinkChanges(changed: Set<String>) {
         if (com.titanejstudios.tuner.integrations.LinkSync.PREFS in changed) applySyncedPrefs()
-        if (com.titanejstudios.tuner.integrations.LinkSync.RATINGS in changed) readRatings()
+        if (com.titanejstudios.tuner.integrations.LinkSync.RATINGS in changed) readSharedRatings()
         if ("pin" in changed) pin = store.pin
         // The Home Assistant watchlist was set up on another of your devices.
         if ("ha" in changed) {

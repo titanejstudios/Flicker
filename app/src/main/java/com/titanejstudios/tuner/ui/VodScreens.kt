@@ -232,14 +232,20 @@ private fun <T> CatalogueScreen(
     }
     // ⇅ Highest rated: look up every title in this category first, and sort again as they arrive.
     LaunchedEffect(sort, category, index, allItems, myList) {
-        if (sort != "rating" || phone == null) return@LaunchedEffect
+        if (phone == null) return@LaunchedEffect
+        if (sort != "rating") {
+            phone.vm.requestSortRatings(emptyList())
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(RATING_SORT_WAIT_MS)
         val names = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             runCatching {
                 when (category) {
                     CONTINUE -> emptyList()
                     MY_LIST -> myList
                     ALL_ITEMS -> allItems
-                    else -> index?.let { ownOf(it.cells(category, allItems)) } ?: allItems
+                    // Not worked out yet: this runs again when it is.
+                    else -> index?.let { ownOf(it.cells(category, allItems)) }.orEmpty()
                 }.map(nameOf)
             }.getOrDefault(emptyList())
         }
@@ -846,9 +852,13 @@ private fun <T> PhoneCatalogue(
     val inGrid = query.isNotBlank() || category != BROWSE
     // ⇅ Highest rated: look up every title in this category first, and sort again as they arrive.
     LaunchedEffect(sort, category, index, all) {
-        if (sort != "rating" || category == BROWSE) return@LaunchedEffect
+        if (sort != "rating" || category == BROWSE) {
+            vm.requestSortRatings(emptyList())
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(RATING_SORT_WAIT_MS)
         val names = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            runCatching { (if (category == ALL_ITEMS) all else index?.let { ownOf(it.cells(category, all)) } ?: all).map(nameOf) }.getOrDefault(emptyList())
+            runCatching { (if (category == ALL_ITEMS) all else index?.let { ownOf(it.cells(category, all)) }.orEmpty()).map(nameOf) }.getOrDefault(emptyList())
         }
         requestRatingsForSort(vm, names, info.isSeries)
     }
@@ -1098,10 +1108,12 @@ fun CollectionsScreen(vm: TunerViewModel) {
     // ⇅ the same sort as the film and series pages ("Usual order" = the order you added them).
     // ⇅ Highest rated: look every title up first, and sort again as the ratings arrive.
     LaunchedEffect(raw, vm.vodSort) {
-        if (vm.vodSort != "rating") return@LaunchedEffect
-        val (series, films) = raw.partition { it.isSeries }
-        requestRatingsForSort(vm, films.map { it.name }, isSeries = false)
-        requestRatingsForSort(vm, series.map { it.name }, isSeries = true)
+        if (vm.vodSort != "rating") {
+            vm.requestSortRatings(emptyList())
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(RATING_SORT_WAIT_MS)
+        vm.requestSortRatings(raw.map { it.name to it.isSeries }.distinct().take(RATING_SORT_MAX))
     }
     val ratingsTick = rememberRatingsTick(vm, vm.vodSort == "rating")
     val list = remember(raw, vm.vodSort, ratingsTick) {
