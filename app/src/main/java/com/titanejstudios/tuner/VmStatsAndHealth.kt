@@ -143,6 +143,7 @@ internal fun TunerViewModel.trackStats(flush: Boolean) {
             is PlayMode.RecordingPlay -> m.recording.title
         }
         if (title != null) pendingTitles[title] = (pendingTitles[title] ?: 0L) + 15L
+        noteSitting(title ?: name)
         if (title != null && learnTaste) {
             val tk = title to genre
             pendingTaste[tk] = (pendingTaste[tk] ?: 0L) + 15L
@@ -160,6 +161,7 @@ internal fun TunerViewModel.trackStats(flush: Boolean) {
             val yk = "y" to yt.channel
             pendingParts[yk] = (pendingParts[yk] ?: 0L) + 15L
         }
+        noteSitting(t)
         pendingInfo["v" to t] = yt.id
         yt.thumb?.let { pendingInfo["i" to t] = it }
         noteWatchingSlot(System.currentTimeMillis())
@@ -173,6 +175,10 @@ internal fun TunerViewModel.trackStats(flush: Boolean) {
         for ((title, secs) in pendingTitles) json = WatchStats.addTitle(json, day, title, secs)
         for ((k, secs) in pendingParts) json = WatchStats.addPart(json, day, k.first, k.second, secs)
         for ((k, v) in pendingInfo) json = WatchStats.putInfo(json, day, k.first, k.second, v)
+        // When it was watched: finished sittings, and the one going on now so far.
+        for ((a, b, t) in pendingSittings) json = WatchStats.putSitting(json, a, b, t)
+        pendingSittings.clear()
+        sitting?.let { (t, a, b) -> json = WatchStats.putSitting(json, a, b, t) }
         pendingTitles.clear()
         pendingParts.clear()
         pendingInfo.clear()
@@ -192,6 +198,21 @@ internal fun TunerViewModel.trackStats(flush: Boolean) {
         for ((k, secs) in pendingTaste) taste.record(k.first, k.second, secs, t)
         pendingTaste.clear()
         store.setTaste(activeProfile.id, taste.toJson())
+    }
+}
+
+/**
+ * These 15 seconds were [title]: carries on the sitting, or ends it and starts another (a different
+ * programme, or a gap of more than a few minutes).
+ */
+private fun TunerViewModel.noteSitting(title: String) {
+    val now = System.currentTimeMillis()
+    val cur = sitting
+    sitting = if (cur != null && cur.first == title && now - cur.third <= WatchStats.SITTING_GAP_MS) {
+        Triple(title, cur.second, now)
+    } else {
+        if (cur != null) pendingSittings += Triple(cur.second, cur.third, cur.first)
+        Triple(title, now - 15_000L, now)
     }
 }
 

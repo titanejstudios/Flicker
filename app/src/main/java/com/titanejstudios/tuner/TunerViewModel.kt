@@ -1666,6 +1666,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     private var tvShare: TvShare? = null
     internal val pendingStats = HashMap<Pair<String, String>, Long>()
     internal val pendingTitles = HashMap<String, Long>()
+    /** What's being watched now, since when, last seen (for the times on Watch time); see noteSitting. */
+    internal var sitting: Triple<String, Long, Long>? = null
+    /** Sittings to write: start, end, title (the one in progress is written again as it goes on). */
+    internal val pendingSittings = ArrayList<Triple<Long, Long, String>>()
     /** Watch time by (part, key): "h" hour of the day, "y" YouTuber. */
     internal val pendingParts = HashMap<Pair<String, String>, Long>()
     /** (part, title) → value: "i" picture, "v" YouTube video id. */
@@ -3535,6 +3539,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     fun switchProfile(p: Profile) {
         val doSwitch = {
             trackStats(flush = true)
+            // The next profile's watching starts a sitting of its own.
+            sitting = null
             activeProfile = p
             store.activeProfileId = p.id
             youtube.useProfile(p.id)
