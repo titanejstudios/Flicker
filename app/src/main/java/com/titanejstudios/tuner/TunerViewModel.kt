@@ -22,6 +22,7 @@ import com.titanejstudios.tuner.data.Channel
 import com.titanejstudios.tuner.data.Database
 import com.titanejstudios.tuner.data.HealthCheck
 import com.titanejstudios.tuner.data.Genres
+import com.titanejstudios.tuner.data.GuideWork
 import com.titanejstudios.tuner.data.HomeFeed
 import com.titanejstudios.tuner.data.VoiceMatch
 import com.titanejstudios.tuner.data.WatchStats
@@ -2024,6 +2025,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     override fun onCleared() {
+        if (GuideWork.watching === watchingForGuide) GuideWork.watching = null
         link.stop()
         healthCancel = true
         tvShare?.stop()
@@ -2169,12 +2171,25 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 }
                 delay(30_000)
             }
-            refresh(targets, guide, channels)
+            // Still watching after three hours: it goes ahead anyway.
+            refresh(targets, guide, channels, auto = true, evenIfWatching = watchingNow())
         }
     }
 
-    /** Something's playing full screen (live TV, a film, YouTube). */
-    private fun watchingNow(): Boolean = screen == Screen.Player || screen == Screen.YouTubePlayer
+    /** Something's playing full screen (live TV, a film, YouTube, several channels at once). */
+    private fun watchingNow(): Boolean = screen == Screen.Player || screen == Screen.YouTubePlayer || screen == Screen.MultiView
+
+    /** For guide updates, the overnight one included: only counts while Flicker's on the TV. */
+    private val watchingForGuide: () -> Boolean = { inForeground && watchingNow() }
+
+    init {
+        GuideWork.watching = watchingForGuide
+    }
+
+    /** An automatic update was stopped part-way: carry on in about 5 minutes (an hour if memory's short). */
+    private fun guideStopped(e: GuideWork.Stopped) {
+        guideTriedAt = System.currentTimeMillis() - if (e.why == GuideWork.Why.MEMORY) 0L else 55 * 60_000L
+    }
 
     /** The channels whose guide is read into memory: all but hidden groups and languages (unless Settings says otherwise). */
     private fun guideChannels(chs: List<Channel>): Set<String>? {
@@ -2265,7 +2280,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         // Once a day: if the overnight update didn't happen (the TV was off), the guide updates in
         // the background – a few minutes after Flicker opens, never while it's starting.
         if (t - startedAt > 3 * 60_000L && t - guideTriedAt > 3600_000L) {
-            val old = activeSources().filter { t - store.lastGuide(it.id) > 24 * 3600_000L }
+            val old = activeSources().filter { t - store.lastGuide(it.id) > 24 * 3600_000L || !store.extraFinished(it.id) }
             if (old.isNotEmpty()) {
                 guideTriedAt = t // a failed attempt waits an hour before trying again
                 refreshWhenNotWatching(old, channels = false)
@@ -2275,22 +2290,31 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     /**
      * Downloads [targets]' channel lists and (with [guide]) their TV guides. With [channels] false,
-     * just the guide (the once-a-day background update).
+     * just the guide (the once-a-day background update). [auto]: started by itself, so it makes way
+     * for what you're watching (unless [evenIfWatching]).
      */
-    fun refresh(targets: List<Source> = activeSources(), guide: Boolean = true, channels: Boolean = true) {
+    fun refresh(
+        targets: List<Source> = activeSources(), guide: Boolean = true, channels: Boolean = true,
+        auto: Boolean = false, evenIfWatching: Boolean = false,
+    ) {
         if (targets.isEmpty() || refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch {
             error = null
             val problems = ArrayList<String>()
+            val run = GuideWork.Run(app, auto, evenIfWatching)
             for ((i, s) in targets.withIndex()) {
                 val which = if (targets.size > 1) " – ${s.name} (${i + 1} of ${targets.size})" else ""
                 if (!channels) {
                     try {
                         guideStatus(which)
                         val list = withContext(Dispatchers.IO) { db.loadChannels(listOf(s.id)) }
-                        val guideError = withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshGuide(s, list, null) } }
+                        val guideError = withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshGuide(s, list, null, run) } }
                         guideError?.let { problems += "${s.name}: TV guide failed ($it)" }
                         if (com.titanejstudios.tuner.data.Http.isOffline(guideError)) guideOffline()
+                    } catch (e: GuideWork.Stopped) {
+                        guideStopped(e)
+                        if (!auto) problems += "${s.name}: TV guide update ${e.message}"
+                        break
                     } catch (e: Exception) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
                         AppLog.warn("Couldn't update the TV guide for ${s.name}", e)
@@ -2335,10 +2359,15 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     loadActive()
                     if (guide) {
                         guideStatus(which)
-                        val guideError = withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshGuide(s, list, playlistEpg) } }
+                        val guideError = withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshGuide(s, list, playlistEpg, run) } }
                         guideError?.let { problems += "${s.name}: TV guide failed ($it)" }
                         if (com.titanejstudios.tuner.data.Http.isOffline(guideError)) guideOffline()
                     }
+                } catch (e: GuideWork.Stopped) {
+                    guideStopped(e)
+                    if (!auto) problems += "${s.name}: TV guide update ${e.message}"
+                    // New playlists still need their channels, whatever happened to the guide.
+                    if (auto) break else continue
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     // The provider stopped answering (or barely), or sent nonsense: keep the channels you had.
@@ -2358,7 +2387,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                         guideStatus(which)
                         val saved = withContext(Dispatchers.IO) { db.loadChannels(listOf(s.id)) }
                         if (saved.isNotEmpty()) {
-                            val guideError = withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshGuide(s, saved, null) } }
+                            val guideError = try {
+                                withContext(Dispatchers.IO) { inBackgroundPriority { repo.refreshGuide(s, saved, null, run) } }
+                            } catch (e: GuideWork.Stopped) {
+                                guideStopped(e)
+                                if (!auto) problems += "${s.name}: TV guide update ${e.message}"
+                                if (auto) break else continue
+                            }
                             guideError?.let { problems += "${s.name}: TV guide failed ($it)" }
                         }
                     }

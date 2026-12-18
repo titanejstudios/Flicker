@@ -91,6 +91,7 @@ object CrashReports {
             io.sentry.Sentry.configureScope { s ->
                 s.setTag("doing", scrubbed(doing).take(190))
                 s.setExtra("memory", scrubbed(memory))
+                s.setTag("lite", Lite.on.toString()) // can be changed in Settings
             }
         }
     }

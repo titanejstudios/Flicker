@@ -10,6 +10,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.titanejstudios.tuner.data.AppLog
 import com.titanejstudios.tuner.data.Database
+import com.titanejstudios.tuner.data.GuideWork
 import com.titanejstudios.tuner.data.HealthCheck
 import com.titanejstudios.tuner.data.Repository
 import com.titanejstudios.tuner.data.SeriesLinks
@@ -35,11 +36,21 @@ class GuideRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
                 AppLog.info("Overnight update: no internet yet – trying again shortly")
                 return@withContext if (runAttemptCount < 5) Result.retry() else Result.success()
             }
+            // Missed at 4am (the TV was off), it runs whenever the TV's next on: not during a film.
+            // (After about 8 hours of trying, it goes ahead anyway.)
+            val evenIfWatching = runAttemptCount >= 10
+            if (!evenIfWatching && GuideWork.watchingNow()) {
+                AppLog.info("Overnight update waiting until you've finished watching")
+                return@withContext Result.retry()
+            }
+            val run = GuideWork.Run(applicationContext, auto = true, evenIfWatching = evenIfWatching, androidStopped = { isStopped })
             var offline = false
             for (src in store.sources) {
-                runCatching { repo.refreshSource(src) }
+                runCatching { repo.refreshSource(src, run) }
                     .onSuccess { if (com.titanejstudios.tuner.data.Http.isOffline(it.epgError)) offline = true }
                     .onFailure {
+                        // Told to stop part-way: what's done is kept, and the next go carries on from there.
+                        if (it is GuideWork.Stopped) return@withContext Result.retry()
                         if (com.titanejstudios.tuner.data.Http.isOffline(it)) offline = true
                         AppLog.warn("Overnight update failed for ${src.name}", it)
                     }

@@ -45,8 +45,32 @@ object MemoryWatch {
         "${if (is64) 64 else 32}-bit · ${s.threads} threads · ${s.vmSizeMb} MB address space · " +
             "pictures ${imagesMb(context)} MB"
 
+    /** Memory Flicker's own code is using, out of the most Android allows it (384 MB on a Fire TV Stick). */
+    fun heapTight(usedBytes: Long, maxBytes: Long): Boolean = maxBytes > 0 && usedBytes >= maxBytes / 100 * HEAP_TIGHT_PERCENT
+
+    fun heapTight(): Boolean = Runtime.getRuntime().let { heapTight(it.totalMemory() - it.freeMemory(), it.maxMemory()) }
+
+    @Volatile private var lastEasedAt = -FREE_AGAIN_MS
+
+    /**
+     * Close to that limit: clears what can be cleared (at most every 2 minutes). Address space,
+     * watched by [check], is a different limit – this one closed Flicker mid-film with room to
+     * spare on the other (Sentry FLICKER-N).
+     */
+    fun easeHeap(context: Context) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(this) {
+            if (!heapTight() || now - lastEasedAt < FREE_AGAIN_MS) return
+            lastEasedAt = now
+        }
+        val rt = Runtime.getRuntime()
+        AppLog.warn("Flicker is close to its memory limit: ${(rt.totalMemory() - rt.freeMemory()) / 1_048_576} of ${rt.maxMemory() / 1_048_576} MB (${summary(context)})")
+        freeRoom(context)
+    }
+
     /** With each heartbeat: logs when threads or address space keep climbing. */
     fun check(context: Context, s: Snapshot = snapshot()) {
+        easeHeap(context)
         val now = android.os.SystemClock.elapsedRealtime()
         if (threadsClimbing(s.threads, lastThreadsLogged)) {
             lastThreadsLogged = s.threads
@@ -127,6 +151,7 @@ object MemoryWatch {
         else -> vmMb >= roomMb - NEARLY_FULL_MB && sinceLastMs >= FREE_AGAIN_MS
     }
 
+    private const val HEAP_TIGHT_PERCENT = 85
     private const val FREE_GAP_MS = 30_000L
     private const val FREE_AGAIN_MS = 120_000L
     private const val NEARLY_FULL_MB = 300L

@@ -169,8 +169,13 @@ class Database private constructor(context: Context) :
         val db = writableDatabase
         // The new guide goes into a side table first: guide files usually only start a few hours
         // back, so the older programmes already saved (for catch-up, up to a week) are kept.
-        db.execSQL("CREATE TEMP TABLE IF NOT EXISTS programmes_new AS SELECT * FROM programmes WHERE 0")
-        db.execSQL("DELETE FROM programmes_new")
+        // In a transaction, so it's on the connection that can write: side tables belong to one
+        // connection, and while another update was busy Android could pick a read-only one
+        // ("…might modify the database but the connection is read-only").
+        db.inTransaction {
+            execSQL("CREATE TEMP TABLE IF NOT EXISTS programmes_new AS SELECT * FROM programmes WHERE 0")
+            execSQL("DELETE FROM programmes_new")
+        }
         val xmlChannels = ArrayList<Pair<String, String>>()
         var swapped = false
         try {
@@ -214,9 +219,11 @@ class Database private constructor(context: Context) :
             val swapStarted = System.currentTimeMillis()
             // Each channel's first new programme, worked out once and indexed: comparing every saved
             // programme with every new one instead (what this used to do) never finished on a big guide.
-            db.execSQL("DROP TABLE IF EXISTS temp.new_starts")
-            db.execSQL("CREATE TEMP TABLE new_starts AS SELECT channel_id, MIN(start) AS first_start FROM programmes_new GROUP BY channel_id")
-            db.execSQL("CREATE INDEX temp.new_starts_ch ON new_starts(channel_id)")
+            db.inTransaction {
+                execSQL("DROP TABLE IF EXISTS temp.new_starts")
+                execSQL("CREATE TEMP TABLE new_starts AS SELECT channel_id, MIN(start) AS first_start FROM programmes_new GROUP BY channel_id")
+                execSQL("CREATE INDEX temp.new_starts_ch ON new_starts(channel_id)")
+            }
             db.inTransaction {
                 delete("xmltv_channels", "source_id = ?", arrayOf(sourceId))
                 val xml = compileStatement("INSERT INTO xmltv_channels VALUES (?,?,?)")
@@ -241,8 +248,12 @@ class Database private constructor(context: Context) :
             swapped = true
             AppLog.info("TV guide: swapped in the new guide in %.1f s".format(java.util.Locale.UK, (System.currentTimeMillis() - swapStarted) / 1000.0))
         } finally {
-            runCatching { db.execSQL("DELETE FROM programmes_new") }
-            runCatching { db.execSQL("DROP TABLE IF EXISTS temp.new_starts") }
+            runCatching {
+                db.inTransaction {
+                    execSQL("DELETE FROM programmes_new")
+                    execSQL("DROP TABLE IF EXISTS temp.new_starts")
+                }
+            }
             if (!swapped) AppLog.info("TV guide: kept the previous guide (the new one didn't finish)")
         }
     }

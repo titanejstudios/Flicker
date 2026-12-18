@@ -87,9 +87,15 @@ object SafeMode {
             // To tell a crash from the TV being switched off: time awake, and when the TV last started.
             .putLong("hb_up", android.os.SystemClock.uptimeMillis())
             .putLong("hb_boot", now - android.os.SystemClock.elapsedRealtime())
+            .putInt("hb_boots", bootCount(context))
             .apply()
         CrashReports.update(doing, memory)
     }
+
+    /** How many times the TV has started, by Android's count (-1 if it doesn't say). */
+    private fun bootCount(context: Context): Int = runCatching {
+        android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
+    }.getOrDefault(-1)
 
     /** Left the screen normally (home button, another app): not a surprise if Android ends it later. */
     fun cleanStop() {
@@ -102,7 +108,7 @@ object SafeMode {
     }
 
     /** At start: was Flicker ended while it was on screen last time? Returns a description, once. */
-    fun endedWhileOpen(updatedAt: Long = 0L): String? {
+    fun endedWhileOpen(context: Context, updatedAt: Long = 0L): String? {
         val p = prefs ?: return null
         val at = p.getLong("hb_at", 0L)
         if (at == 0L) return null
@@ -120,6 +126,7 @@ object SafeMode {
         val off = switchedOff(
             lastNoteAt = at, lastNoteUptime = p.getLong("hb_up", -1L), lastBoot = p.getLong("hb_boot", 0L),
             now = now, uptimeNow = android.os.SystemClock.uptimeMillis(), bootNow = bootNow,
+            lastBoots = p.getInt("hb_boots", -1), bootsNow = bootCount(context),
         )
         if (off != null) {
             AppLog.info("Flicker was closed while the TV was off ($off) – not a crash")
@@ -132,9 +139,16 @@ object SafeMode {
     /**
      * Why it wasn't a crash, or null if it may have been: the TV restarted since Flicker's last note
      * (switched off at the wall, or by the TV), or it was asleep for a while in between (its awake
-     * time stopped while the clock went on).
+     * time stopped while the clock went on). The clock alone can't tell: a Fire TV Stick starts up
+     * with the time it last started at, until it's online. So Android's count of starts, and the time
+     * awake having gone down, count too.
      */
-    fun switchedOff(lastNoteAt: Long, lastNoteUptime: Long, lastBoot: Long, now: Long, uptimeNow: Long, bootNow: Long): String? {
+    fun switchedOff(
+        lastNoteAt: Long, lastNoteUptime: Long, lastBoot: Long, now: Long, uptimeNow: Long, bootNow: Long,
+        lastBoots: Int = -1, bootsNow: Int = -1,
+    ): String? {
+        if (lastBoots >= 0 && bootsNow >= 0 && lastBoots != bootsNow) return "the TV restarted"
+        if (lastNoteUptime >= 0 && uptimeNow < lastNoteUptime) return "the TV restarted"
         if (lastBoot > 0 && kotlin.math.abs(bootNow - lastBoot) > 60_000L) return "the TV restarted"
         if (lastNoteUptime >= 0 && uptimeNow >= lastNoteUptime) {
             val awake = uptimeNow - lastNoteUptime
