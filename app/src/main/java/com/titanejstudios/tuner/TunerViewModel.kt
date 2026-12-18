@@ -617,31 +617,54 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             store.vodRatings = null
             store.setFlag("ratings_v2")
         }
-        readRatings()
+        useRatings(savedRatings())
         true
     }
 
-    /** Takes the saved ratings (this device's, and those merged in from your others) into [vodRatings]. */
-    private fun readRatings() {
-        runCatching {
-            val o = JSONObject(store.vodRatings ?: "{}")
-            val nowYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
-            for (k in o.keys()) {
-                val a = o.optJSONArray(k) ?: continue
-                val cert = a.optString(3).takeIf { it.isNotBlank() }
-                val at = a.optLong(2)
-                if (k in vodRatings) {
-                    val have = ratingJson(k, vodRatings[k])
-                    if (!com.titanejstudios.tuner.data.RatingRules.better(have, a)) continue
-                }
-                // One that's due to be looked up again is still shown until the new one arrives.
-                vodRatings[k] = if (a.optDouble(0, 0.0) > 0.0 || cert != null) VodRating(a.optDouble(0, 0.0), a.optString(1), cert) else null
-                ratingAt[k] = at
-                ratingQueue.goodUntil(k, com.titanejstudios.tuner.data.RatingRules.until(a, nowYear) {
+    /** One read from what's saved. [had]: when the one it replaces was looked up (null = there wasn't one). */
+    private class SavedRating(val key: String, val rating: VodRating?, val at: Long, val until: Long, val had: Long?)
+
+    /** The saved ratings (this device's, and those merged in from your others) that are newer than [vodRatings]. Any thread. */
+    private fun savedRatings(): List<SavedRating> = runCatching {
+        val o = JSONObject(store.vodRatings ?: "{}")
+        val nowYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val have = vodRatings.toMap()
+        val out = ArrayList<SavedRating>()
+        for (k in o.keys()) {
+            val a = o.optJSONArray(k) ?: continue
+            if (k in have && !com.titanejstudios.tuner.data.RatingRules.better(ratingJson(k, have[k]), a)) continue
+            val cert = a.optString(3).takeIf { it.isNotBlank() }
+            out += SavedRating(
+                key = k,
+                rating = if (a.optDouble(0, 0.0) > 0.0 || cert != null) VodRating(a.optDouble(0, 0.0), a.optString(1), cert) else null,
+                at = a.optLong(2),
+                until = com.titanejstudios.tuner.data.RatingRules.until(a, nowYear) {
                     com.titanejstudios.tuner.data.SmartCategories.parse(k.drop(2)).second?.toIntOrNull()
-                })
-            }
+                },
+                had = ratingAt[k],
+            )
         }
+        out
+    }.getOrDefault(emptyList())
+
+    /** Puts them into [vodRatings], all in one go. One due to be looked up again still shows until the new one arrives. */
+    private fun useRatings(saved: List<SavedRating>) {
+        // Not over one looked up while these were being read.
+        val use = saved.filter { ratingAt[it.key] == it.had }
+        if (use.isEmpty()) return
+        vodRatings.putAll(use.associate { it.key to it.rating })
+        for (r in use) {
+            ratingAt[r.key] = r.at
+            ratingQueue.goodUntil(r.key, r.until)
+        }
+    }
+
+    /**
+     * Ratings have arrived from another device. Read in the background: thousands of them, one at a
+     * time on the screen's own thread, froze a Fire TV Stick for over 3 seconds.
+     */
+    private fun readSharedRatings() {
+        viewModelScope.launch { useRatings(withContext(Dispatchers.Default) { savedRatings() }) }
     }
 
     /** A rating as it's saved (see [com.titanejstudios.tuner.data.RatingRules]). */
@@ -7970,7 +7993,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     private fun applyLinkChanges(changed: Set<String>) {
         if (com.titanejstudios.tuner.integrations.LinkSync.PREFS in changed) applySyncedPrefs()
-        if (com.titanejstudios.tuner.integrations.LinkSync.RATINGS in changed) readRatings()
+        if (com.titanejstudios.tuner.integrations.LinkSync.RATINGS in changed) readSharedRatings()
         if ("pin" in changed) pin = store.pin
         // The Home Assistant watchlist was set up on another of your devices.
         if ("ha" in changed) {
