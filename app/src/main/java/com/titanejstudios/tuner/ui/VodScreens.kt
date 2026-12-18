@@ -1570,7 +1570,7 @@ internal fun PlexResultTile(vm: TunerViewModel, e: com.titanejstudios.tuner.inte
 
 /** This week's trending films (or series), as tiles: In library when you have it, OK for its info card. */
 internal fun trendingPicks(vm: TunerViewModel, series: Boolean): List<com.titanejstudios.tuner.LikePick> =
-    if (vm.activeProfile.kids) emptyList() else vm.trending.filter { it.trend.isTv == series }.map { t ->
+    if (vm.activeProfile.kids) emptyList() else vm.trendingFor(series).map { t ->
         val tr = t.trend
         com.titanejstudios.tuner.LikePick(
             part = com.titanejstudios.tuner.integrations.Tmdb.Part(tr.title, tr.year, tr.poster, tr.backdrop, tr.overview, tr.rating),

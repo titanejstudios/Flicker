@@ -1038,6 +1038,14 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var becauseFilmOf by mutableStateOf<String?>(null); private set
     /** This week's trending films and TV, with where you can watch each (Plex, your provider) if you have it. */
     var trending by mutableStateOf<List<TrendingItem>>(emptyList()); private set
+    /** The week's top films and top series on their own, for the Films and Series pages. */
+    private var trendingFilms by mutableStateOf<List<TrendingItem>>(emptyList())
+    private var trendingSeries by mutableStateOf<List<TrendingItem>>(emptyList())
+
+    /** The trending row of the Films (or Series) page; what's in the mixed list until its own has loaded. */
+    fun trendingFor(isSeries: Boolean): List<TrendingItem> =
+        (if (isSeries) trendingSeries else trendingFilms).ifEmpty { trending.filter { it.trend.isTv == isSeries } }
+
     private var trendingAt = 0L
     /** Bumped when tastes change, so Settings › Recommendations redraws. */
     var tasteVersion by mutableStateOf(0); private set
@@ -4068,7 +4076,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     // ---------------- Trending ----------------
 
-    /** This week's trending list from TMDB, matched against your Plex and your provider's films and series (every 6 hours). */
+    /** This week's trending lists from TMDB (mixed for Home, then films and series on their own), matched against your Plex and your provider's films and series (every 6 hours). */
     fun loadTrending(force: Boolean = false) {
         val key = tmdbKey ?: return
         val t = System.currentTimeMillis()
@@ -4086,7 +4094,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             val seriesIndex = withContext(Dispatchers.Default) {
                 shows.groupBy { s -> FilmName.parse(s.name).let { plain(it.first) } }
             }
-            val out = list.take(20).map { tr ->
+            suspend fun match(tr: com.titanejstudios.tuner.integrations.Tmdb.Trend): TrendingItem {
                 val p = plain(tr.title)
                 val plex = if (!plexLinked) null
                 else if (tr.isTv) withTimeoutOrNull(4_000) { plexFeature.showNamed(tr.title) }
@@ -4095,12 +4103,28 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     c.firstOrNull { FilmName.parse(it.name).second == tr.year } ?: c.firstOrNull { FilmName.parse(it.name).second == null }
                 }
                 val show = if (tr.isTv) seriesIndex[p]?.firstOrNull() else null
-                TrendingItem(tr, plex?.takeIf { !activeProfile.kids || plexFeature.isKidsEntry(it) }, film, show)
+                return TrendingItem(tr, plex?.takeIf { !activeProfile.kids || plexFeature.isKidsEntry(it) }, film, show)
             }
-            trending = out
-            // IMDb's score for each (cached a month), so the tiles match IMDb rather than TMDB's own.
-            requestRatings(out.filter { !it.trend.isTv }.map { trendName(it.trend) }, false)
-            requestRatings(out.filter { it.trend.isTv }.map { trendName(it.trend) }, true)
+            // IMDb's score for each (cached), so the tiles match IMDb rather than TMDB's own.
+            fun askRatings(items: List<TrendingItem>) {
+                requestRatings(items.filter { !it.trend.isTv }.map { trendName(it.trend) }, false)
+                requestRatings(items.filter { it.trend.isTv }.map { trendName(it.trend) }, true)
+            }
+            val mixed = list.take(20).map { match(it) }
+            trending = mixed
+            askRatings(mixed)
+            // The mixed list is mostly films some weeks (the Series page once had three), so each
+            // page has its own. Titles already matched above aren't matched again.
+            val known = mixed.associateBy { it.trend.isTv to trendName(it.trend) }
+            for (tv in listOf(false, true)) {
+                val own = withContext(Dispatchers.IO) {
+                    runCatching { com.titanejstudios.tuner.integrations.Tmdb.trending(key, if (tv) "tv" else "movie") }.getOrDefault(emptyList())
+                }
+                if (own.isEmpty()) continue
+                val items = own.take(20).map { tr -> known[tv to trendName(tr)] ?: match(tr) }
+                if (tv) trendingSeries = items else trendingFilms = items
+                askRatings(items)
+            }
         }
     }
 
