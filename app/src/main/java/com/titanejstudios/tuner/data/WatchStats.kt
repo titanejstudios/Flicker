@@ -11,7 +11,8 @@ import java.util.Locale
  * { "20261122": { "c": { "BBC One": 3600 }, "g": { "Sport": 1800 } } }. Keeps 35 days.
  * Since 6.12.4 a day can also hold "h" (hour of the day → seconds), "y" (YouTuber → seconds),
  * "d" (device → seconds, filled in when devices are added together), "i" (title → picture) and
- * "v" (title → YouTube video id).
+ * "v" (title → YouTube video id). Since 6.38.1 also "s": each sitting, [{"a": start, "b": end (epoch
+ * seconds), "t": title, "d": device (filled in when devices are added together)}].
  */
 object WatchStats {
     private const val KEEP_DAYS = 35
@@ -42,7 +43,44 @@ object WatchStats {
         val range: String = "",
     )
 
-    class Day(val label: String, val date: String, val seconds: Long, val titles: List<Pair<String, Long>>, val lateSeconds: Long)
+    class Day(
+        val label: String,
+        val date: String,
+        val seconds: Long,
+        val titles: List<Pair<String, Long>>,
+        val lateSeconds: Long,
+        /** When it was watched, in order (from 6.38.1 – earlier days have none). */
+        val sittings: List<Sitting> = emptyList(),
+        /** For days without sittings: "Mostly 7–9am and 4–6pm", from the hours. */
+        val hours: String? = null,
+    )
+
+    /** One sitting: a programme watched from [startMs] to [endMs], on [device] if known. */
+    class Sitting(val startMs: Long, val endMs: Long, val title: String, val device: String?, val late: Boolean)
+
+    private const val MAX_SITTINGS = 200
+    /** A gap shorter than this (a pause, an advert break) is the same sitting. */
+    const val SITTING_GAP_MS = 3 * 60_000L
+
+    /** Records (or updates the end of) a sitting, on the day it started. */
+    fun putSitting(json: String, startMs: Long, endMs: Long, title: String): String {
+        val root = try { JSONObject(json) } catch (e: Exception) { JSONObject() }
+        val day = dayKey(startMs)
+        val d = root.optJSONObject(day) ?: JSONObject().also { root.put(day, it) }
+        val arr = d.optJSONArray("s") ?: org.json.JSONArray().also { d.put("s", it) }
+        val a = startMs / 1000
+        val t = title.take(80)
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optLong("a") == a && o.optString("t") == t && !o.has("d")) {
+                o.put("b", maxOf(o.optLong("b"), endMs / 1000))
+                return root.toString()
+            }
+        }
+        if (arr.length() < MAX_SITTINGS) arr.put(JSONObject().put("a", a).put("b", endMs / 1000).put("t", t))
+        return root.toString()
+    }
+
 
     /** Adds seconds to one key of a numbered part ("h", "y") for one day. */
     fun addPart(json: String, day: String, part: String, key: String, seconds: Long): String {
@@ -69,6 +107,9 @@ object WatchStats {
         val root = try { JSONObject(json) } catch (e: Exception) { return json }
         for (day in root.keys()) {
             val d = root.optJSONObject(day) ?: continue
+            d.optJSONArray("s")?.let { arr ->
+                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { if (!it.has("d")) it.put("d", device.take(40)) }
+            }
             if (d.has("d")) continue
             val c = d.optJSONObject("c") ?: continue
             var total = 0L
@@ -121,6 +162,19 @@ object WatchStats {
                 val pb = db.optJSONObject(part) ?: continue
                 val pa = da.optJSONObject(part) ?: JSONObject().also { da.put(part, it) }
                 for (k in pb.keys()) if (!pa.has(k)) pa.put(k, pb.optString(k))
+            }
+            // Sittings: both lists, the same one only once (it can come from a device and the cloud).
+            db.optJSONArray("s")?.let { sb ->
+                val sa = da.optJSONArray("s") ?: org.json.JSONArray().also { da.put("s", it) }
+                fun id(o: JSONObject) = "${o.optLong("a")}|${o.optString("t")}|${o.optString("d")}"
+                val have = HashMap<String, JSONObject>()
+                for (i in 0 until sa.length()) sa.optJSONObject(i)?.let { have[id(it)] = it }
+                for (i in 0 until sb.length()) {
+                    val o = sb.optJSONObject(i) ?: continue
+                    val mine = have[id(o)]
+                    if (mine != null) mine.put("b", maxOf(mine.optLong("b"), o.optLong("b")))
+                    else if (sa.length() < MAX_SITTINGS * 4) JSONObject(o.toString()).let { copy -> sa.put(copy); have[id(o)] = copy }
+                }
             }
         }
         return ra.toString()
@@ -175,10 +229,23 @@ object WatchStats {
             d?.optJSONObject("i")?.let { y -> for (k in y.keys()) pictures[k] = y.optString(k) }
             d?.optJSONObject("v")?.let { y -> for (k in y.keys()) videoIds[k] = y.optString(k) }
             var dayLate = 0L
-            d?.optJSONObject("h")?.let { h -> for (k in h.keys()) { val hr = k.toIntOrNull() ?: continue; if (isLate(hr, lateFrom)) dayLate += h.optLong(k) } }
+            val hourSecs = HashMap<Int, Long>()
+            d?.optJSONObject("h")?.let { h ->
+                for (k in h.keys()) {
+                    val hr = k.toIntOrNull() ?: continue
+                    hourSecs[hr] = h.optLong(k)
+                    if (isLate(hr, lateFrom)) dayLate += h.optLong(k)
+                }
+            }
             late += dayLate
             days += label.format(cal.time) to total
-            details += Day(label.format(cal.time), dateText.format(cal.time), total, dayTitles.entries.filter { it.value >= 60 }.sortedByDescending { it.value }.take(8).map { it.key to it.value }, dayLate)
+            val sittings = sittings(d?.optJSONArray("s"), lateFrom)
+            details += Day(
+                label.format(cal.time), dateText.format(cal.time), total,
+                dayTitles.entries.filter { it.value >= 60 }.sortedByDescending { it.value }.take(8).map { it.key to it.value }, dayLate,
+                sittings = sittings,
+                hours = if (sittings.isEmpty()) busyHours(hourSecs) else null,
+            )
             cal.add(Calendar.DAY_OF_YEAR, 1)
         }
         val range = SimpleDateFormat("d MMM", Locale.UK).let { f -> f.format(firstDay) + " – " + f.format(Date(end)) }
@@ -206,6 +273,75 @@ object WatchStats {
             videoIds = videoIds,
             range = range,
         )
+    }
+
+    /**
+     * A day's sittings in order, with ones split by a short pause, or on the same TV one after another,
+     * joined up. Under a minute left out.
+     */
+    internal fun sittings(arr: org.json.JSONArray?, lateFrom: Int): List<Sitting> {
+        if (arr == null) return emptyList()
+        val raw = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            .map { Triple(it.optLong("a") * 1000, it.optLong("b") * 1000, it.optString("t") to it.optString("d").ifBlank { null }) }
+            .filter { it.second > it.first }
+            .sortedBy { it.first }
+        val joined = ArrayList<Triple<Long, Long, Pair<String, String?>>>()
+        for (x in raw) {
+            val i = joined.indexOfLast { it.third == x.third }
+            val prev = joined.getOrNull(i)
+            // The same programme on the same TV again within a few minutes, with nothing else in between there.
+            if (prev != null && x.first - prev.second <= SITTING_GAP_MS &&
+                joined.drop(i + 1).none { it.third.second == x.third.second }
+            ) joined[i] = Triple(prev.first, maxOf(prev.second, x.second), prev.third)
+            else joined += x
+        }
+        val cal = Calendar.getInstance()
+        return joined.filter { it.second - it.first >= 60_000L }.map { (a, b, k) ->
+            val late = listOf(a, b - 1).any { t -> cal.timeInMillis = t; isLate(cal.get(Calendar.HOUR_OF_DAY), lateFrom) }
+            Sitting(a, b, k.first, k.second, late)
+        }
+    }
+
+    /** "Mostly 7–9am and 4–6pm": the busiest stretches of hours (at least 5 minutes in an hour). */
+    internal fun busyHours(hours: Map<Int, Long>): String? {
+        val busy = (0..23).filter { (hours[it] ?: 0L) >= 300L }
+        if (busy.isEmpty()) return null
+        val runs = ArrayList<IntRange>()
+        for (h in busy) {
+            val last = runs.lastOrNull()
+            if (last != null && last.last == h - 1) runs[runs.size - 1] = last.first..h else runs += h..h
+        }
+        val top = runs.sortedByDescending { r -> r.sumOf { hours[it] ?: 0L } }.take(3).sortedBy { it.first }
+        val parts = top.map { rangeText(it.first, it.last + 1) }
+        return "Mostly " + when (parts.size) {
+            1 -> parts[0]
+            2 -> parts[0] + " and " + parts[1]
+            else -> parts.dropLast(1).joinToString(", ") + " and " + parts.last()
+        }
+    }
+
+    /** "7–9am", "11am–1pm", "8pm–midnight". */
+    internal fun rangeText(from: Int, to: Int): String {
+        val a = hourText(from)
+        val b = hourText(to % 24)
+        val sameHalf = from in 1..11 && to in 1..11 || from in 13..23 && to in 13..23
+        return if (sameHalf) a.dropLast(2) + "–" + b else "$a–$b"
+    }
+
+    /** "7:02am", "12:30pm". */
+    fun clockText(t: Long): String {
+        val c = Calendar.getInstance().apply { timeInMillis = t }
+        val h = c.get(Calendar.HOUR_OF_DAY)
+        val m = c.get(Calendar.MINUTE)
+        val h12 = if (h % 12 == 0) 12 else h % 12
+        return "%d:%02d%s".format(Locale.UK, h12, m, if (h < 12) "am" else "pm")
+    }
+
+    /** "7:02–8:25am", "11:50am–12:30pm". */
+    fun spanText(startMs: Long, endMs: Long): String {
+        val a = clockText(startMs)
+        val b = clockText(endMs)
+        return if (a.takeLast(2) == b.takeLast(2)) a.dropLast(2) + "–" + b else "$a–$b"
     }
 
     /** "9pm", "10pm", "midnight". */

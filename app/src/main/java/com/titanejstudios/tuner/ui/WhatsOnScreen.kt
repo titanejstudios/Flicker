@@ -612,6 +612,16 @@ fun StatsScreen(vm: TunerViewModel) {
                     Spacer(Modifier.height(6.dp))
                     if (d.titles.isEmpty()) Text("Nothing watched", color = TunerColors.TextSecondary, fontSize = 15.sp)
                     d.titles.forEach { (t, secs) -> TitleRow(vm, t, secs, s) }
+                    // When: each sitting (from 6.38.1), or the busiest hours for days before that.
+                    if (d.sittings.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("When", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        val manyTvs = d.sittings.mapNotNull { it.device }.distinct().size > 1
+                        d.sittings.forEach { st -> SittingRow(st, manyTvs) }
+                    } else d.hours?.let {
+                        Spacer(Modifier.height(8.dp))
+                        Text("🕒 $it", color = TunerColors.TextSecondary, fontSize = 14.sp)
+                    }
                 }
             }
         }
@@ -717,6 +727,22 @@ private fun TitleRow(vm: TunerViewModel, title: String, secs: Long, s: WatchStat
             Text(name, color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(12.dp))
             Text(WatchStats.hoursText(secs), color = Color.White, fontSize = 15.sp)
+        }
+    }
+}
+
+/** "7:02–8:25am  Trolls Band Together  · Living Room TV", late ones in amber. */
+@Composable
+private fun SittingRow(st: WatchStats.Sitting, showDevice: Boolean) {
+    val colour = if (st.late) Color(0xFFFFC46B) else TunerColors.TextSecondary
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.Top) {
+        Text(
+            WatchStats.spanText(st.startMs, st.endMs) + if (st.late) " 🌙" else "",
+            color = colour, fontSize = 14.sp, modifier = Modifier.width(150.dp),
+        )
+        Column(Modifier.weight(1f)) {
+            Text(st.title, color = TunerColors.TextPrimary, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (showDevice && st.device != null) Text(st.device, color = TunerColors.TextSecondary, fontSize = 12.sp)
         }
     }
 }
