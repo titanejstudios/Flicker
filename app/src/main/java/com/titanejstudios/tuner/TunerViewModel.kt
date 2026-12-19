@@ -46,6 +46,7 @@ import com.titanejstudios.tuner.data.ResumeEntry
 import com.titanejstudios.tuner.data.SeriesItem
 import com.titanejstudios.tuner.data.FilmName
 import com.titanejstudios.tuner.data.Taste
+import com.titanejstudios.tuner.data.TitlePicker
 import com.titanejstudios.tuner.data.Recommend
 import com.titanejstudios.tuner.data.Languages
 import com.titanejstudios.tuner.data.CatchupApps
@@ -1018,7 +1019,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         // Backup guide (remove with the module).
         backupGuideExport = { com.titanejstudios.backupguide.BackupGuide.exportSettings(app) },
         backupGuideImport = { o -> o.length() > 0 && com.titanejstudios.backupguide.BackupGuide.importSettings(app, o) },
-        isBusy = { watchingNow() && !(screen == Screen.Player && playback.isPaused) },
+        isBusy = { playingNow() },
     )
 
     /** YouTube sign-ins, history and Watch later go to the other devices as they change. */
@@ -1048,6 +1049,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         (if (isSeries) trendingSeries else trendingFilms).ifEmpty { trending.filter { it.trend.isTv == isSeries } }
 
     private var trendingAt = 0L
+    private var trendingJob: Job? = null
+    /** [trendingJob] hasn't looked through your films yet. */
+    private var trendingEarly = false
     /** Bumped when tastes change, so Settings › Recommendations redraws. */
     var tasteVersion by mutableStateOf(0); private set
     /** Countries/languages hidden (Settings › Languages & countries). */
@@ -2301,6 +2305,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     /** Something's playing full screen (live TV, a film, YouTube, several channels at once). */
     private fun watchingNow(): Boolean = screen == Screen.Player || screen == Screen.YouTubePlayer || screen == Screen.MultiView
+
+    /** As [watchingNow], but not while it's paused. */
+    private fun playingNow(): Boolean = watchingNow() && !(screen == Screen.Player && playback.isPaused)
 
     /** For guide updates, the overnight one included: only counts while Flicker's on the TV. */
     private val watchingForGuide: () -> Boolean = { inForeground && watchingNow() }
@@ -4098,33 +4105,42 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     // ---------------- Trending ----------------
 
-    /** This week's trending lists from TMDB (mixed for Home, then films and series on their own), matched against your Plex and your provider's films and series (every 6 hours). */
+    /**
+     * This week's trending lists from TMDB (mixed for Home, then films and series on their own), matched
+     * against your Plex and your provider's films and series (every 6 hours). Waits while something's
+     * playing: the rows aren't on screen then, and it mustn't compete with the picture for memory.
+     */
     fun loadTrending(force: Boolean = false) {
         val key = tmdbKey ?: return
         val t = System.currentTimeMillis()
         if (!force && t - trendingAt < 6 * 3_600_000L && trending.isNotEmpty()) return
-        trendingAt = t
-        val films = movies.orEmpty()
-        val shows = series.orEmpty()
-        viewModelScope.launch {
-            val list = withContext(Dispatchers.IO) { runCatching { com.titanejstudios.tuner.integrations.Tmdb.trending(key) }.getOrDefault(emptyList()) }
+        // One at a time. One that hasn't got to your films yet will use whatever's there when it does,
+        // so it does for this too; after that only a forced one (they've just arrived) starts again.
+        if (trendingJob?.isActive == true && (trendingEarly || !force)) return
+        trendingJob?.cancel()
+        trendingJob = viewModelScope.launch {
+            trendingEarly = true
+            waitWhilePlaying()
+            trendingAt = System.currentTimeMillis()
+            val (list, ownFilms, ownSeries) = withContext(Dispatchers.IO) {
+                listOf("all", "movie", "tv").map { kind ->
+                    async { runCatching { Tmdb.trending(key, kind) }.getOrDefault(emptyList()) }
+                }.awaitAll()
+            }
             if (list.isEmpty()) return@launch
-            val plain = { s: String -> s.lowercase().replace(Regex("^(the|a|an) "), "").replace(Regex("[^\\p{L}\\p{N}]"), "") }
-            val filmIndex = withContext(Dispatchers.Default) {
-                films.groupBy { m -> FilmName.parse(m.name).let { plain(it.first) } }
-            }
-            val seriesIndex = withContext(Dispatchers.Default) {
-                shows.groupBy { s -> FilmName.parse(s.name).let { plain(it.first) } }
-            }
-            suspend fun match(tr: com.titanejstudios.tuner.integrations.Tmdb.Trend): TrendingItem {
-                val p = plain(tr.title)
+            waitWhilePlaying()
+            trendingEarly = false
+            val all = list.take(20) + ownFilms.take(20) + ownSeries.take(20)
+            val films = pickTitles(all.filter { !it.isTv }.map { it.title }, movies.orEmpty()) { it.name }
+            val shows = pickTitles(all.filter { it.isTv }.map { it.title }, series.orEmpty()) { it.name }
+            suspend fun match(tr: Tmdb.Trend): TrendingItem {
                 val plex = if (!plexLinked) null
                 else if (tr.isTv) withTimeoutOrNull(4_000) { plexFeature.showNamed(tr.title) }
                 else withTimeoutOrNull(4_000) { plexFeature.copiesOf(tr.title, tr.year) }?.firstOrNull()
-                val film = if (tr.isTv) null else filmIndex[p]?.let { c ->
-                    c.firstOrNull { FilmName.parse(it.name).second == tr.year } ?: c.firstOrNull { FilmName.parse(it.name).second == null }
-                }
-                val show = if (tr.isTv) seriesIndex[p]?.firstOrNull() else null
+                val film = if (tr.isTv) null else films.of(tr.title).let { c ->
+                    c.firstOrNull { it.year == tr.year } ?: c.firstOrNull { it.year == null }
+                }?.item
+                val show = if (tr.isTv) shows.of(tr.title).firstOrNull()?.item else null
                 return TrendingItem(tr, plex?.takeIf { !activeProfile.kids || plexFeature.isKidsEntry(it) }, film, show)
             }
             // IMDb's score for each (cached), so the tiles match IMDb rather than TMDB's own.
@@ -4139,15 +4155,31 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             // page has its own. Titles already matched above aren't matched again.
             val known = mixed.associateBy { it.trend.isTv to trendName(it.trend) }
             for (tv in listOf(false, true)) {
-                val own = withContext(Dispatchers.IO) {
-                    runCatching { com.titanejstudios.tuner.integrations.Tmdb.trending(key, if (tv) "tv" else "movie") }.getOrDefault(emptyList())
-                }
+                val own = if (tv) ownSeries else ownFilms
                 if (own.isEmpty()) continue
                 val items = own.take(20).map { tr -> known[tv to trendName(tr)] ?: match(tr) }
                 if (tv) trendingSeries = items else trendingFilms = items
                 askRatings(items)
             }
         }
+    }
+
+    /** For [loadTrending]: carries on once nothing's playing (or it's paused). */
+    private suspend fun waitWhilePlaying() {
+        while (playingNow()) delay(5_000)
+    }
+
+    /** Those of [list] called one of [titles]. Stops for something playing part-way, and carries on after. */
+    private suspend fun <T> pickTitles(titles: List<String>, list: List<T>, name: (T) -> String): TitlePicker<T> {
+        val picker = TitlePicker<T>(titles)
+        if (picker.isEmpty) return picker
+        for (from in list.indices step 1_000) {
+            waitWhilePlaying()
+            withContext(Dispatchers.Default) {
+                for (i in from until minOf(from + 1_000, list.size)) picker.offer(name(list[i]), list[i])
+            }
+        }
+        return picker
     }
 
     /** The name a trending title is looked up (and cached) by. */
