@@ -23,6 +23,14 @@ object PlainText {
     /** As [words], but only a–z and 0–9 count. */
     fun asciiWords(s: String): String = spaced(s) { it in 'a'..'z' || it in '0'..'9' }
 
+    /** As [words], but with no spaces at all: "Léon: The Professional" → "léontheprofessional". */
+    fun joined(s: String): String {
+        val low = s.lowercase(java.util.Locale.ROOT)
+        val sb = StringBuilder(low.length)
+        for (c in low) if (isLetterOrNumber(c)) sb.append(c)
+        return sb.toString()
+    }
+
     private inline fun spaced(s: String, keep: (Char) -> Boolean): String {
         val low = s.lowercase(java.util.Locale.ROOT)
         val sb = StringBuilder(low.length)

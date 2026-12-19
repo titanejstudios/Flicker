@@ -374,14 +374,20 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
     /** Libraries (section ids) kids' profiles may see. */
     var kidsSections by mutableStateOf(store.plexKidsSections); private set
 
-    fun toggleKids(section: Plex.Section) {
-        kidsSections = if (section.id in kidsSections) kidsSections - section.id else kidsSections + section.id
-        store.plexKidsSections = kidsSections
+    fun toggleKids(section: Plex.Section) =
+        setKids(if (section.id in kidsSections) kidsSections - section.id else kidsSections + section.id)
+
+    fun setKids(ids: Set<String>) {
+        kidsSections = ids
+        store.plexKidsSections = ids
+        store.setSyncStamp(com.titanejstudios.tuner.integrations.LinkSync.PLEX_KIDS, System.currentTimeMillis())
+        kidsLibraryCache = null // so nothing from a library just hidden is still suggested
     }
 
     /** Kids' libraries changed on another device (synced with the profiles). */
     fun reloadKids() {
         kidsSections = store.plexKidsSections
+        kidsLibraryCache = null
     }
 
     private var kidsLibraryCache: Pair<Long, List<Plex.Entry>>? = null

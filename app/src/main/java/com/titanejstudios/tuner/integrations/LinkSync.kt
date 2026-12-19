@@ -151,6 +151,9 @@ object LinkSync {
         store.resumeDone = all.entries.sortedByDescending { it.value.toLongOrNull() ?: 0L }.take(200).associate { it.key to it.value }
     }
 
+    /** When the Plex libraries kids may see were last chosen (they travel with the profiles). */
+    const val PLEX_KIDS = "plex_kids"
+
     /** This device's lists, for another device to pull. */
     fun snapshot(store: Store): JSONObject {
         val sections = JSONObject()
@@ -159,7 +162,8 @@ object LinkSync {
             JSONObject().put("at", store.syncStamp(PROFILES)).put("list", Store.profilesToJson(store.profiles))
                 .put("gone", JSONObject(store.profilesGone))
                 // Plex libraries kids may see (the same server gives the same ids on every device).
-                .put("plex_kids", JSONArray(store.plexKidsSections.toList())),
+                .put("plex_kids", JSONArray(store.plexKidsSections.toList()))
+                .put("plex_kids_at", store.syncStamp(PLEX_KIDS)),
         )
         val favs = JSONObject()
         for (p in store.profiles) favs.put(p.id, JSONArray(store.favourites(p.id)))
@@ -258,8 +262,13 @@ object LinkSync {
         store.profiles = out
         store.profilesGone = gone
         store.setSyncStamp(PROFILES, now)
-        sections.optJSONObject(PROFILES)?.optJSONArray("plex_kids")?.let { a ->
-            if (a.length() > 0) store.plexKidsSections = (0 until a.length()).map { a.getString(it) }.toSet()
+        sections.optJSONObject(PROFILES)?.let { p ->
+            val a = p.optJSONArray("plex_kids") ?: return@let
+            // None ticked only counts if someone chose that (not a device that's never had any).
+            if (a.length() > 0 || p.optLong("plex_kids_at") > 0L) {
+                store.plexKidsSections = (0 until a.length()).map { a.getString(it) }.toSet()
+                store.setSyncStamp(PLEX_KIDS, now)
+            }
         }
         val favs = sections.optJSONObject(TvSync.FAVOURITES)?.optJSONObject("data")
         if (favs != null) {
@@ -348,13 +357,22 @@ object LinkSync {
         sections.optJSONObject(PROFILES)?.let { r ->
             val theirStamp = r.optLong("at")
             val mineStamp = store.syncStamp(PROFILES)
-            // Kids' Plex libraries: the newer device's choice, or theirs if none are chosen here.
+            // Kids' Plex libraries: the latest choice, even if that's none at all (they used to come
+            // back from another device). Chosen before that was dated: the device with the newer
+            // profiles, or theirs if none are chosen here.
             r.optJSONArray("plex_kids")?.let { a ->
                 val theirKids = (0 until a.length()).map { a.getString(it) }.toSet()
                 val mineKids = store.plexKidsSections
-                if (theirKids.isNotEmpty() && theirKids != mineKids && (theirStamp > mineStamp || mineKids.isEmpty())) {
-                    store.plexKidsSections = theirKids
-                    changed += PROFILES
+                val theirAt = r.optLong("plex_kids_at")
+                val mineAt = store.syncStamp(PLEX_KIDS)
+                val take = if (theirAt > 0L || mineAt > 0L) theirAt > mineAt
+                else theirKids.isNotEmpty() && (theirStamp > mineStamp || mineKids.isEmpty())
+                if (take) {
+                    if (theirAt > 0L) store.setSyncStamp(PLEX_KIDS, theirAt)
+                    if (theirKids != mineKids) {
+                        store.plexKidsSections = theirKids
+                        changed += PROFILES
+                    }
                 }
             }
             val mine = store.profiles
