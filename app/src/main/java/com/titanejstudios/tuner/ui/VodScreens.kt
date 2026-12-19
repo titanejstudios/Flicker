@@ -475,6 +475,8 @@ fun MoviesScreen(vm: TunerViewModel) {
         myList = remember(vm.watchlist) { vm.watchlist.filter { !it.isSeries }.mapNotNull { it.toVod() } },
         updating = vm.vodUpdating,
         onSurprise = { vm.surpriseMe() },
+        // Kids have no other way in: the menu says Films & TV, and they don't get Settings › Plex.
+        onPlex = if (vm.activeProfile.kids && vm.kidsHavePlex) ({ vm.openPlexLibrary() }) else null,
         onServer = if (vm.media.linked && !vm.activeProfile.kids) ({ vm.openMediaLibrary(vm.media.servers.first()) }) else null,
         serverLabel = vm.media.label,
         tintOn = vm.tintFromPicture,
@@ -549,6 +551,8 @@ fun SeriesScreen(vm: TunerViewModel) {
         },
         myList = remember(vm.watchlist) { vm.watchlist.filter { it.isSeries }.mapNotNull { it.toSeries() } },
         updating = vm.vodUpdating,
+        // Kids have no other way in: the menu says Films & TV, and they don't get Settings › Plex.
+        onPlex = if (vm.activeProfile.kids && vm.kidsHavePlex) ({ vm.openPlexLibrary() }) else null,
         onServer = if (vm.media.linked && !vm.activeProfile.kids) ({ vm.openMediaLibrary(vm.media.servers.first()) }) else null,
         serverLabel = vm.media.label,
         tintOn = vm.tintFromPicture,

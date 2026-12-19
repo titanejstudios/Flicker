@@ -166,7 +166,14 @@ class Sync(private val config: Config) {
                 config.intros = merged
             }
             sections.optJSONObject("profiles")?.let { p ->
-                p.optJSONArray("plex_kids")?.let { a -> if (a.length() > 0) config.plexKidsSections = (0 until a.length()).map { a.getString(it) }.toSet() }
+                // The latest choice, even if that's none (a device on an older version doesn't say when it was made).
+                p.optJSONArray("plex_kids")?.let { a ->
+                    val chosenAt = p.optLong("plex_kids_at")
+                    if (chosenAt > config.plexKidsAt || (config.plexKidsAt == 0L && a.length() > 0)) {
+                        config.plexKidsSections = (0 until a.length()).map { a.getString(it) }.toSet()
+                        config.plexKidsAt = chosenAt
+                    }
+                }
                 val stamp = p.optLong("at")
                 if (stamp > bestProfilesAt && stamp >= config.profilesAt) {
                     bestProfilesAt = stamp

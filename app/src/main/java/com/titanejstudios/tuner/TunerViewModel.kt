@@ -5662,7 +5662,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             return
         }
         if (activeProfile.kids && !kidsHavePlex) {
-            showNotice("No Plex libraries are set for kids yet – a grown-up can hold OK on one in Plex to allow it")
+            showNotice("No Plex libraries are set for kids yet – a grown-up can tick them in Settings › this profile")
             return
         }
         navigate(Screen.PlexLibrary)
@@ -7973,6 +7973,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** Grown-ups: let kids' profiles see a Plex library (or not) – on every device. */
     fun toggleKidsPlexLibrary(s: Plex.Section) {
         plexFeature.toggleKids(s)
+        profilesChanged()
+    }
+
+    /** The Plex libraries ([Plex.Section.id]) kids' profiles may see, as ticked in a kids' profile – on every device. */
+    fun setKidsPlexLibraries(ids: Set<String>) {
+        if (ids == plexFeature.kidsSections) return
+        plexFeature.setKids(ids)
         profilesChanged()
     }
 

@@ -329,6 +329,8 @@ class Config {
 
     /** Plex libraries kids may see ("machineId/key"), from the TV. */
     var plexKidsSections: Set<String> get() = moreSet("plexKids"); set(v) { more.put("plexKids", JSONArray(v.toList())) }
+    /** When those were chosen, on whichever device that was. */
+    var plexKidsAt: Long get() = more.optLong("plexKidsAt"); set(v) { more.put("plexKidsAt", v) }
 
     /** Artwork screensaver after this many idle minutes with nothing playing (0 = off). */
     var screensaverMin: Int get() = more.optInt("saver", 10); set(v) { more.put("saver", v) }
