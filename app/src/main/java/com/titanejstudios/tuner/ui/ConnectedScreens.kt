@@ -73,7 +73,8 @@ fun PlexScreen(vm: TunerViewModel) {
         Spacer(Modifier.height(16.dp))
         WrapRow(10.dp) {
             if (vm.plexLinked) {
-                PillButton("Refresh", { vm.refreshPlex(force = true) }, Modifier.focusRequester(first))
+                PillButton("Your Plex libraries ›", { vm.openPlexLibrary() }, Modifier.focusRequester(first))
+                PillButton("Refresh", { vm.refreshPlex(force = true) })
                 PillButton("Open the Plex app", { vm.openPlexApp() })
                 PillButton("Unlink", { vm.unlinkPlex() })
             } else {

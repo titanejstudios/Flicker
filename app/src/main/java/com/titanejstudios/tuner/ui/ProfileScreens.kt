@@ -123,6 +123,8 @@ fun ProfileEditScreen(vm: TunerViewModel) {
     var maxCert by remember { mutableStateOf(existing?.maxCertificate ?: "") }
     var chores by remember { mutableStateOf(existing?.chores ?: emptyList()) }
     var choreCap by remember { mutableIntStateOf(existing?.choreCapMinutes ?: 60) }
+    // Ticked here but not saved yet (null = not touched). One choice for all the kids' profiles.
+    var plexLibraries by remember { mutableStateOf<Set<String>?>(null) }
     var addingChore by remember { mutableStateOf<String?>(null) }
     var namingChore by remember { mutableStateOf(false) }
     var pickingChannels by remember { mutableStateOf(false) }
@@ -134,6 +136,7 @@ fun ProfileEditScreen(vm: TunerViewModel) {
         runCatching { first.requestFocus() }
     }
     fun save() {
+        if (kids) plexLibraries?.let { vm.setKidsPlexLibraries(it) }
         vm.saveProfile(
             Profile(
                 id = existing?.id ?: vm.newProfileId(),
@@ -322,6 +325,15 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                         }
                     }
                 }
+                if (vm.plexLinked) item {
+                    LaunchedEffect(Unit) { vm.plexFeature.loadSections() }
+                    val chosen = plexLibraries ?: vm.plexFeature.kidsSections
+                    KidsPlexLibraries(
+                        vm.plexFeature.sections, chosen, vm.plexFeature.libraryStatus,
+                        onToggle = { s -> plexLibraries = if (s.id in chosen) chosen - s.id else chosen + s.id },
+                        onRetry = { vm.plexFeature.loadSections(force = true) },
+                    )
+                }
                 if (existing != null && vm.plexLinked) {
                     item { PlexUserPicker(vm, existing.id) }
                     item { PlexHistoryChoice(vm, existing.id) }
@@ -376,6 +388,35 @@ fun ProfileEditScreen(vm: TunerViewModel) {
     }
 }
 
+
+/** Which of your Plex libraries kids' profiles can see ([chosen], by id): OK ticks one or takes the tick off. */
+@Composable
+internal fun KidsPlexLibraries(
+    sections: List<com.titanejstudios.tuner.integrations.Plex.Section>,
+    chosen: Set<String>,
+    status: String?,
+    onToggle: (com.titanejstudios.tuner.integrations.Plex.Section) -> Unit,
+    onRetry: () -> Unit,
+) {
+    val labels = remember(sections) { plexLibraryLabels(sections) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "Plex libraries for kids – the same for all your kids' profiles" + if (chosen.isEmpty()) ". None are ticked, so they can't see Plex." else "",
+            color = TunerColors.TextSecondary, fontSize = 16.sp,
+        )
+        if (sections.isEmpty()) {
+            Text(status ?: "Looking for your Plex libraries…", color = TunerColors.TextSecondary, fontSize = 15.sp)
+            PillButton("Try again", onRetry, compact = true)
+        }
+        sections.forEach { s ->
+            SettingRow(
+                (if (s.isShows) "📺 " else "🎬 ") + (labels[s.id] ?: s.title),
+                detail = if (s.id in chosen) "✓ Allowed" else null,
+                onClick = { onToggle(s) },
+            )
+        }
+    }
+}
 
 /**
  * With one Plex account: whether this profile's watching goes to it, or stays in Flicker (its own

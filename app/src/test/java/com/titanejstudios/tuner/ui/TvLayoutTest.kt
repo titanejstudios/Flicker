@@ -7,12 +7,14 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.integrations.Tmdb
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -227,5 +229,23 @@ class TvLayoutTest {
         fullyOnScreen("Update Flicker")
         fullyOnScreen("Use extra guide sources")
         fullyOnScreen("Off")
+    }
+
+    @Test
+    fun kidsPlexLibrariesCanBeTicked() {
+        fun server(n: String) = com.titanejstudios.tuner.integrations.Plex.Server(n, "id-$n", "", "")
+        fun lib(key: String, title: String, type: String, on: String = "Attic") = com.titanejstudios.tuner.integrations.Plex.Section(key, title, type, server(on))
+        val libs = listOf(lib("1", "Kids Films", "movie"), lib("2", "Kids TV", "show"), lib("3", "Films", "movie"), lib("3", "Films", "movie", on = "Shed"))
+        val pressed = ArrayList<String>()
+        compose.setContent { KidsPlexLibraries(libs, setOf("id-Attic/1"), null, onToggle = { pressed += it.id }, onRetry = {}) }
+        compose.waitForIdle()
+        shot("kids_plex_libraries")
+        fullyOnScreen("Plex libraries for kids")
+        fullyOnScreen("Kids Films")
+        fullyOnScreen("Allowed") // only the one that's ticked
+        fullyOnScreen("Films (Attic)")
+        fullyOnScreen("Films (Shed)")
+        compose.onNodeWithText("Kids TV", substring = true).performClick()
+        assertEquals(listOf("id-Attic/2"), pressed)
     }
 }

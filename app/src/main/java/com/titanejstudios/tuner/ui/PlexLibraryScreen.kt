@@ -57,11 +57,7 @@ fun PlexLibraryScreen(vm: TunerViewModel) {
     val kids = vm.activeProfile.kids
     // Kids' profiles only see the libraries picked for them.
     val sections = remember(plex.sections, kids, plex.kidsSections) { plex.sections.filter { vm.plexSectionAllowed(it) } }
-    // "Films" on two servers would look the same – add the server's name then.
-    val labels = remember(sections) {
-        val dupes = sections.groupBy { it.title }.filter { it.value.size > 1 }.keys
-        sections.associate { it.id to (if (it.title in dupes) "${it.title} (${it.server.name})" else it.title) }
-    }
+    val labels = remember(sections) { plexLibraryLabels(sections) }
     val categories = remember(sections, vm.myPlexItems.isNotEmpty(), plex.query.isNotEmpty()) {
         buildList {
             if (plex.query.isNotEmpty()) add(PLEX_RESULTS)
@@ -343,6 +339,12 @@ fun PlexLibraryScreen(vm: TunerViewModel) {
             onDismiss = { libraryMenu = null },
         )
     }
+}
+
+/** Each library's name, by id. "Films" on two servers would look the same – those get the server's name too. */
+internal fun plexLibraryLabels(sections: List<Plex.Section>): Map<String, String> {
+    val dupes = sections.groupBy { it.title }.filter { it.value.size > 1 }.keys
+    return sections.associate { it.id to (if (it.title in dupes) "${it.title} (${it.server.name})" else it.title) }
 }
 
 /** A row of Plex posters (Home's "New on Plex"). */
