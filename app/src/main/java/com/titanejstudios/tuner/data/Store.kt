@@ -175,6 +175,10 @@ class Store(context: Context) {
     fun recents(profileId: String): List<String> = getList(profileKey("recents_v2", profileId))
     fun setRecents(profileId: String, value: List<String>) = putList(profileKey("recents_v2", profileId), value)
 
+    /** Channels this profile settled on, newest first (see ChannelTrail). Starts from the recents it already has. */
+    fun channelTrail(profileId: String): List<String> = getList(profileKey("channel_trail", profileId)).ifEmpty { recents(profileId) }
+    fun setChannelTrail(profileId: String, value: List<String>) = putList(profileKey("channel_trail", profileId), value)
+
     fun lastChannel(profileId: String): String? = prefs.getString(profileKey("last_channel", profileId), null)
     fun setLastChannel(profileId: String, channelId: String) =
         prefs.edit().putString(profileKey("last_channel", profileId), channelId).apply()

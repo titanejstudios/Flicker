@@ -7,7 +7,8 @@
 | Guide | ◀ ▶ at the edge | Move back/forward 30 min |
 | Live TV | ▲ ▼ / CH+ CH− | Change channel |
 | Live TV | ◀ | Channel list overlay |
-| Live TV | ▶ | Previous channel |
+| Live TV | ▶ | Previous channel (the last one watched for 10 seconds or more) |
+| Live TV | Hold ▶ | Recent channels strip |
 | Live TV | 0–9 | Jump to channel number |
 | Live TV | OK | Show info · OK again opens the mini guide (or resumes if paused) |
 | Mini guide | ▲▼ / ◀▶ / OK | Other channels / their programmes / watch, remind or catch-up |
