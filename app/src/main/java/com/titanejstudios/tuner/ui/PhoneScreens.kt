@@ -1,5 +1,6 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.qualityBadge
 import com.titanejstudios.tuner.openStats
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -114,6 +115,10 @@ fun PhoneGuideScreen(vm: TunerViewModel) {
             return@Column
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
+            // The real-4K check, as on the TV (results are shared between devices).
+            if (group == com.titanejstudios.tuner.FOUR_K) item(key = "4k-check") {
+                Box(Modifier.padding(horizontal = 14.dp)) { FourKCheckBar(vm) }
+            }
             items(list.size, key = { list[it].id }) { i ->
                 val c = list[i]
                 val (cur, next) = vm.nowNext(c.id, now)
@@ -130,7 +135,25 @@ fun PhoneGuideScreen(vm: TunerViewModel) {
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(cur?.title ?: c.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                cur?.title ?: c.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                            )
+                            // Real 4K check: ✓ 4K, ✗ not 4K, ? not checked.
+                            vm.qualityBadge(c)?.let { b ->
+                                Text(
+                                    "  $b",
+                                    color = when {
+                                        b.startsWith("✓") -> TunerColors.Accent
+                                        b.startsWith("?") || b == "Off air" || b == "Couldn't check" -> TunerColors.TextSecondary
+                                        else -> TunerColors.Gold
+                                    },
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                         Text(
                             if (cur != null) "${c.name} · until ${hhmm(cur.stop)}" else c.name,
                             color = TunerColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,

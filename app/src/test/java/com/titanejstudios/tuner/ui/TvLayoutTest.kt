@@ -14,6 +14,9 @@ import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.integrations.Tmdb
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -211,6 +214,19 @@ class TvLayoutTest {
         fullyOnScreen("Check the 32 left")
         fullyOnScreen("Check all again")
         fullyOnScreen("Watching a channel checks it too")
+    }
+
+    @Test
+    fun fourKCheckSaysWhyWhenSomethingsPlaying() {
+        compose.setContent {
+            // A phone's width.
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.width(380.dp).padding(horizontal = 14.dp)) {
+                FourKCheckBar(scan = null, left = 32, total = 35, onCheck = {}, onStop = {}, busy = true)
+            }
+        }
+        compose.waitForIdle()
+        fullyOnScreen("Stop what's playing to check")
+        compose.onAllNodesWithText("Check all again", substring = true).assertCountEquals(0)
     }
 
     @Test

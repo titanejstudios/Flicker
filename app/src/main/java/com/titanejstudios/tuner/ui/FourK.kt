@@ -17,6 +17,7 @@ import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.checkFourKChannels
 import com.titanejstudios.tuner.fourKChannels
 import com.titanejstudios.tuner.fourKLeft
+import com.titanejstudios.tuner.streamBusy
 import com.titanejstudios.tuner.stopFourKCheck
 
 /** Above the 4K channel list: the check buttons (or how it's getting on), and what the badges mean. */
@@ -24,11 +25,21 @@ import com.titanejstudios.tuner.stopFourKCheck
 fun FourKCheckBar(vm: TunerViewModel) {
     val total = remember(vm.channels, vm.channelQuality) { vm.fourKChannels().size }
     val left = remember(vm.channels, vm.channelQuality) { vm.fourKLeft() }
-    FourKCheckBar(vm.fourKScan, left, total, { vm.checkFourKChannels(onlyLeft = it) }, { vm.stopFourKCheck() })
+    // (Read each time: something may have started or stopped playing.)
+    val busy = vm.fourKScan == null && vm.streamBusy()
+    FourKCheckBar(vm.fourKScan, left, total, { vm.checkFourKChannels(onlyLeft = it) }, { vm.stopFourKCheck() }, busy)
 }
 
 @Composable
-internal fun FourKCheckBar(scan: String?, left: Int, total: Int, onCheck: (onlyLeft: Boolean) -> Unit, onStop: () -> Unit) {
+internal fun FourKCheckBar(
+    scan: String?,
+    left: Int,
+    total: Int,
+    onCheck: (onlyLeft: Boolean) -> Unit,
+    onStop: () -> Unit,
+    /** Something's playing or recording here: checking would need its stream. */
+    busy: Boolean = false,
+) {
     // Some are done and some aren't: offer just the rest first.
     val some = left in 1 until total
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
@@ -37,6 +48,7 @@ internal fun FourKCheckBar(scan: String?, left: Int, total: Int, onCheck: (onlyL
             PillButton(
                 when {
                     scan != null -> "■ Stop checking"
+                    busy -> "⏸ Stop what's playing to check"
                     some -> "🔍 Check the $left left"
                     else -> "🔍 Check all 4K channels"
                 },
@@ -44,7 +56,7 @@ internal fun FourKCheckBar(scan: String?, left: Int, total: Int, onCheck: (onlyL
                 compact = true,
             )
             if (scan != null) Text(scan, color = Color.White, fontSize = 14.sp, maxLines = 2)
-            else if (some) PillButton("Check all again", { onCheck(false) }, compact = true)
+            else if (some && !busy) PillButton("Check all again", { onCheck(false) }, compact = true)
         }
         if (scan == null) Text(
             "✓ Real 4K · ✗ not really 4K · ? not checked yet. Checking opens each channel for a few seconds, " +

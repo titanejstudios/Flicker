@@ -84,8 +84,8 @@ internal fun TunerViewModel.startQualityWatch() {
 /** How many 4K channels have no answer yet (never checked, off air, or the check didn't work). */
 internal fun TunerViewModel.fourKLeft(): Int = fourKChannels().count { ChannelQuality.verdict(qualityOf(it)) == ChannelQuality.Verdict.UNKNOWN }
 
-/** Something's using this device's stream, and the account has none to spare. */
-private fun TunerViewModel.streamBusy(): Boolean =
+/** Something's using this device's stream, and the account has none to spare (so a check can't start). */
+internal fun TunerViewModel.streamBusy(): Boolean =
     (mode != null || recordings.any { it.status == com.titanejstudios.tuner.data.RecStatus.RECORDING }) && !spareStream()
 
 /**
