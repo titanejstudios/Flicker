@@ -252,15 +252,16 @@ fun FilmsPage(app: AppState) {
                         return@items
                     }
                     if (c is Cell.Ms) {
-                        PosterTile(c.i.name, c.i.image, listOfNotNull(com.titanejstudios.tuner.data.RatingRules.text(c.i.score, c.i.scoreFrom), "Silo").joinToString("  ·  ")) { app.openSilo(c.i) }
+                        PosterTile(c.i.name, c.i.image, listOfNotNull(com.titanejstudios.tuner.data.RatingRules.text(c.i.score, c.i.scoreFrom), app.mediaServer(c.i.serverId)?.label).joinToString("  ·  ")) { app.openSilo(c.i) }
                         return@items
                     }
                     val m = (c as Cell.Own<VodItem>).v
                     val r = app.config.resume[m.id]
                     WithMenu(
                         listOfNotNull(
-                            "▶ Play" to { app.playFilm(m) },
-                            if (r != null) "⏮ Play from the start" to { app.playFilm(m, fromStart = true) } else null,
+                            "▶ Play" to { app.playBest(m) },
+                            if (app.playsFrom(m) != null) "▶ Play from your provider" to { app.playFilm(m) } else null,
+                            if (r != null) "⏮ Play from the start" to { app.playBest(m, fromStart = true) } else null,
                             (if (app.inWatchlist(m.id)) "✓ Remove from My list" else "+ Add to My list") to { app.toggleWatchlist(WatchItem.of(m, System.currentTimeMillis())) },
                             if (app.downloadFor(m.id) == null) "⤓ Download" to { app.download(m.id, tidy(m.name), m.category, m.poster, m.url) } else null,
                             "ⓘ Details" to { open = m },
@@ -328,18 +329,20 @@ private fun FilmDetail(app: AppState, m: VodItem, onOpen: (VodItem) -> Unit, onC
                             PosterTile("${i + 1}. ${p.title}", p.poster, if (mine != null) "In library" else p.year, width = 100.dp) {
                                 if (mine != null) {
                                     onClose()
-                                    app.playFilm(mine)
+                                    app.playBest(mine)
                                 } else app.say("${p.title} isn't in your films")
                             }
                         }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+                val from = remember(m.id, app.plexFilms, app.siloTitles) { app.playsFrom(m) }
+                if (from != null) Text("Plays from $from", color = Soft, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (r != null && r.dur > 0) {
                         Pill("▶ Carry on from ${clock(r.pos)}", selected = true) { onClose(); app.playFilm(m) }
-                        Pill("From the start") { onClose(); app.playFilm(m, fromStart = true) }
-                    } else Pill("▶ Play", selected = true) { onClose(); app.playFilm(m) }
+                        Pill("From the start") { onClose(); app.playBest(m, fromStart = true) }
+                    } else Pill("▶ Play", selected = true) { onClose(); app.playBest(m) }
                     Pill(if (inList) "✓ In My list" else "+ My list") { app.toggleWatchlist(WatchItem.of(m, System.currentTimeMillis())) }
                     info?.trailerKey?.let { k -> Pill("Trailer ↗") { openInBrowser("https://www.youtube.com/watch?v=$k") } }
                     DownloadPill(app, m.id, tidy(m.name), m.category, m.poster, m.url)
@@ -433,12 +436,12 @@ fun SeriesPage(app: AppState) {
                         return@items
                     }
                     if (c is Cell.Ms) {
-                        PosterTile(c.i.name, c.i.image, listOfNotNull(com.titanejstudios.tuner.data.RatingRules.text(c.i.score, c.i.scoreFrom), "Silo").joinToString("  ·  ")) { app.openSilo(c.i) }
+                        PosterTile(c.i.name, c.i.image, listOfNotNull(com.titanejstudios.tuner.data.RatingRules.text(c.i.score, c.i.scoreFrom), app.mediaServer(c.i.serverId)?.label).joinToString("  ·  ")) { app.openSilo(c.i) }
                         return@items
                     }
                     val s = (c as Cell.Own<SeriesItem>).v
                     val caption = ranks[s.id]?.takeIf { category == TOP10 }?.let { "#$it in the UK" } ?: pcRating(facts, s.name, true, s.rating)
-                    PosterTile(tidy(s.name), s.cover, caption) { open = s }
+                    WithMenu(listOf("Open from your provider" to { open = s })) { PosterTile(tidy(s.name), s.cover, caption) { if (!app.openElsewhere(s)) open = s } }
                 }
             }
         }

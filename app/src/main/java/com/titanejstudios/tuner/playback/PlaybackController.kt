@@ -347,6 +347,7 @@ class PlaybackController(private val context: Context) {
                     else -> "a film or programme"
                 }
                 if (playing) {
+                    started = true
                     error = null
                     reconnecting = false
                     retries = 0
@@ -415,6 +416,7 @@ class PlaybackController(private val context: Context) {
         altIndex = 0
         stalls = 0
         stuckSince = 0L
+        started = false
         lastPosition = -1L
         stallHandler.removeCallbacks(watchdog)
         if (live || this.alternates.isNotEmpty()) stallHandler.postDelayed(watchdog, 2_000)
@@ -607,7 +609,7 @@ class PlaybackController(private val context: Context) {
             }
             else -> {
                 AppLog.warn("Can't play ${short(u)}: ${e.errorCodeName}")
-                if (!tryAlternate()) error = "Can't play this (${e.errorCodeName})"
+                if (!tryAlternate() && !neverStarts()) error = "Can't play this (${e.errorCodeName})"
             }
         }
     }
@@ -667,12 +669,22 @@ class PlaybackController(private val context: Context) {
      */
     var onGivingUp: ((positionMs: Long) -> Boolean)? = null
 
+    /** The film asked for last has played at all. */
+    var started = false; private set
+    fun expectStart() { started = false }
+
+    /** A film that hasn't played at all won't: return true to play it from somewhere else. */
+    var onNeverStarted: (() -> Boolean)? = null
+    private fun neverStarts(): Boolean = !live && !started && altIndex >= alternates.size && onNeverStarted?.invoke() == true
+
     private fun scheduleReconnect() {
         // Live: about a minute. Films keep trying for about 3 minutes.
         val delays = if (live) longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000)
         else longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000, 30_000, 30_000)
         // Live TV moves to a backup after one failed reconnect; films and catch-up keep trying a while.
         if (retries == (if (live) 1 else 3) && tryAlternate()) return
+        // Not a moment of it yet, and it's somewhere else too: no point waiting minutes for it.
+        if (retries >= 2 && neverStarts()) return
         if (retries >= delays.size) {
             reconnecting = false
             if (tryAlternate()) return

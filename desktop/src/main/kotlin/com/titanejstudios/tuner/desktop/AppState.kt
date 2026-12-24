@@ -599,6 +599,50 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         page = Page.Search
     }
 
+    /** Your Plex copy of a title (from the libraries read already). */
+    private fun plexCopy(title: String, year: String?, series: Boolean): Plex.Entry? {
+        val want = com.titanejstudios.tuner.integrations.SiloTitles.nameKey(title)
+        val y = year?.toIntOrNull()
+        val same = (if (series) plexShows else plexFilms).filter { com.titanejstudios.tuner.integrations.SiloTitles.nameKey(it.title) == want }
+        return same.firstOrNull { e -> y == null || e.year?.toIntOrNull()?.let { kotlin.math.abs(it - y) <= 1 } == true } ?: same.firstOrNull { it.year == null }
+    }
+
+    /** Jellyfin and Emby's copies, then Silo's (not on kids' profiles). */
+    private fun serverCopies(title: String, year: String?, series: Boolean): List<com.titanejstudios.tuner.integrations.MediaServer.Item> =
+        if (kids) emptyList() else siloTitles.findAll(title, year, series).sortedBy { i -> if (mediaServer(i.serverId)?.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND) 1 else 0 }
+
+    /** Where ▶ Play plays one of your provider's films from ("Plex", "Silo"…); null for the provider itself. */
+    fun playsFrom(m: VodItem): String? {
+        if ((config.resume[m.id]?.pos ?: 0L) > 0L) return null
+        val (title, year) = com.titanejstudios.tuner.data.FilmName.parse(m.name)
+        return if (plexCopy(title, year, false) != null) "Plex" else serverCopies(title, year, false).firstOrNull()?.let { mediaServer(it.serverId)?.label }
+    }
+
+    /** ▶ Play: Plex, else Jellyfin or Emby, else Silo, else your provider – or on with the provider's copy if you've started it. */
+    fun playBest(m: VodItem, fromStart: Boolean = false) {
+        if (!fromStart && (config.resume[m.id]?.pos ?: 0L) > 0L) {
+            playFilm(m)
+            return
+        }
+        val (title, year) = com.titanejstudios.tuner.data.FilmName.parse(m.name)
+        val tries = ArrayList<(() -> Unit) -> Unit>()
+        plexCopy(title, year, false)?.let { e -> tries += { next -> playPlex(e.ratingKey, e.title, e.year, e.image, e.playUrl, e.server, e.viewOffsetMs, fromStart, onFail = next) } }
+        for (i in serverCopies(title, year, false)) tries += { next -> openSilo(i, fromStart, onFail = next) }
+        fun go(n: Int) {
+            if (n < tries.size) tries[n] { say("Couldn't play it from there – trying the next place"); go(n + 1) } else playFilm(m, fromStart)
+        }
+        go(0)
+    }
+
+    /** A provider's series that's also on Plex, Jellyfin, Emby or Silo opens there (unless you've started it here). False: it isn't. */
+    fun openElsewhere(s: SeriesItem): Boolean {
+        if (kids || isFollowing(s) || config.resume.values.any { it.series == s.id }) return false
+        val (title, year) = com.titanejstudios.tuner.data.FilmName.parse(s.name)
+        plexCopy(title, year, true)?.let { openPlexEntry(it); return true }
+        serverCopies(title, year, true).firstOrNull()?.let { openSilo(it); return true }
+        return false
+    }
+
     fun playFilm(m: VodItem, fromStart: Boolean = false) {
         config.lastFilm = m.id
         watch(Watching(m.id, m.name, m.category, m.poster, m.url, null, resumable = true), fromStart)
@@ -3049,14 +3093,14 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         private set
     var mediaLatest by mutableStateOf<List<com.titanejstudios.tuner.integrations.MediaServer.Item>>(emptyList())
         private set
-    /** Everything on your Silo, for Films and Series (kept while the app's open; read again every 3 hours). */
+    /** Everything on your Silo, Jellyfin and Emby, for Films and Series (kept while the app's open; read again every 3 hours). */
     var siloTitles by mutableStateOf(com.titanejstudios.tuner.integrations.SiloTitles.NONE)
         private set
     private var siloTitlesAt = 0L
     private var siloTitlesJob: kotlinx.coroutines.Job? = null
 
     fun loadSiloTitles() {
-        val silos = mediaServers.filter { it.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND }
+        val silos = mediaServers
         if (silos.isEmpty()) {
             siloTitles = com.titanejstudios.tuner.integrations.SiloTitles.NONE
             return
@@ -3064,8 +3108,15 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         if (siloTitlesJob?.isActive == true || System.currentTimeMillis() - siloTitlesAt < 3 * 3_600_000L) return
         siloTitlesJob = scope.launch {
             withContext(Dispatchers.IO) {
-                runCatching {
-                    com.titanejstudios.tuner.integrations.SiloTitles(silos.flatMap { media.silo.titles(it, false, 20_000) }, silos.flatMap { media.silo.titles(it, true, 20_000) }).also { it.warm() }
+                // (One server that can't be reached doesn't stop the others.)
+                val read = silos.map { s ->
+                    runCatching { media.titles(s, false, 20_000) to media.titles(s, true, 20_000) }
+                        .onFailure { com.titanejstudios.tuner.data.AppLog.warn("${s.label}: couldn't read its films and shows", it) }
+                }
+                if (read.all { it.isFailure }) Result.failure(read.first().exceptionOrNull()!!)
+                else runCatching {
+                    val ok = read.mapNotNull { it.getOrNull() }
+                    com.titanejstudios.tuner.integrations.SiloTitles(ok.flatMap { it.first }, ok.flatMap { it.second }).also { it.warm() }
                 }
             }.onSuccess {
                 siloTitles = it
@@ -3076,13 +3127,13 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
 
     /** Your Silo copy of [title], if it's there (not on kids' profiles). */
     fun siloCopy(title: String, year: String?, series: Boolean): com.titanejstudios.tuner.integrations.MediaServer.Item? =
-        if (kids) null else siloTitles.find(title, year, series)
+        if (kids) null else serverCopies(title, year, series).firstOrNull()
 
     /** The show the Emby, Jellyfin & Silo page should open on. */
     var openMediaShow by mutableStateOf<com.titanejstudios.tuner.integrations.MediaServer.Item?>(null)
 
     /** A Silo film plays from where you'd got to; a show opens on its page. */
-    fun openSilo(i: com.titanejstudios.tuner.integrations.MediaServer.Item) {
+    fun openSilo(i: com.titanejstudios.tuner.integrations.MediaServer.Item, fromStart: Boolean = false, onFail: (() -> Unit)? = null) {
         if (i.isSeries) {
             openMediaShow = i
             page = Page.Media
@@ -3090,8 +3141,8 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         }
         val s = mediaServer(i.serverId) ?: return
         scope.launch {
-            val now = withContext(Dispatchers.IO) { runCatching { media.silo.itemById(s, i.id) }.getOrNull() }
-            playMedia(now ?: i)
+            val now = withContext(Dispatchers.IO) { runCatching { media.itemById(s, i.id) }.getOrNull() }
+            if (now == null && onFail != null) onFail() else playMedia(now ?: i, fromStart, onFail = onFail)
         }
     }
 
@@ -3164,7 +3215,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     }
 
     /** Plays a film or episode from Emby/Jellyfin; [queue] plays after it (the rest of a series). */
-    fun playMedia(item: com.titanejstudios.tuner.integrations.MediaServer.Item, fromStart: Boolean = false, queue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList()) {
+    fun playMedia(item: com.titanejstudios.tuner.integrations.MediaServer.Item, fromStart: Boolean = false, queue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList(), onFail: (() -> Unit)? = null) {
         val s = mediaServer(item.serverId) ?: return
         stopWatching(save = true)
         playingChannel = null
@@ -3182,7 +3233,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
                     player.setVolume(config.volume)
                 }.onFailure {
                     com.titanejstudios.tuner.data.AppLog.warn("Silo: couldn't play ${item.title}", it)
-                    say("${s.name} couldn't play ${item.title}: ${it.message}")
+                    if (onFail != null) onFail() else say("${s.name} couldn't play ${item.title}: ${it.message}")
                 }
             }
             return
@@ -3229,10 +3280,10 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         }
     }
 
-    fun playPlex(ratingKey: String, title: String, subtitle: String?, image: String?, playUrl: String?, server: Plex.Server, offsetMs: Long, fromStart: Boolean = false) {
+    fun playPlex(ratingKey: String, title: String, subtitle: String?, image: String?, playUrl: String?, server: Plex.Server, offsetMs: Long, fromStart: Boolean = false, onFail: (() -> Unit)? = null) {
         scope.launch {
             val url = playUrl ?: withContext(Dispatchers.IO) { runCatching { plex.playUrlFor(server, ratingKey) }.getOrNull() }
-            if (url == null) return@launch say("Plex didn't give the file for $title")
+            if (url == null) return@launch if (onFail != null) onFail() else say("Plex didn't give the file for $title")
             stopWatching(save = true)
             playingChannel = null
             watching = Watching("plex:$ratingKey", title, subtitle, image, url, null, resumable = false)

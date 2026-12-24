@@ -11,9 +11,9 @@ import kotlinx.coroutines.withContext
 
 /** Your Silo copy of [title], if it's there (never on kids' profiles). */
 internal fun TunerViewModel.siloCopy(title: String, year: String?, series: Boolean): MediaServer.Item? =
-    if (activeProfile.kids) null else media.titles.find(title, year, series)
+    siloCopies(title, year, series).firstOrNull()
 
-/** Films you have in more than one place play from Plex, then Silo, before your provider (Settings › Plex turns it off). */
+/** Films and shows you have in more than one place play from your own servers before your provider (Settings turns it off). */
 internal val TunerViewModel.siloFirst: Boolean get() = preferPlexFilms && preferredCopy != "iptv"
 
 /** [p] with your Silo copy, for rows matched before Silo's titles were in. */
@@ -29,28 +29,31 @@ internal fun TunerViewModel.withSilo(r: StreamRow): StreamRow = StreamRow(r.topL
 private fun TunerViewModel.siloGoing(i: MediaServer.Item): MediaServer.Item? =
     media.resume.firstOrNull { it.serverId == i.serverId && it.id == i.id && it.positionMs > 0 }
 
-/** A Silo film or show: its info first (▶ Play / Resume, or ▶ Episodes for a show). */
+/** A Silo, Jellyfin or Emby film or show: its info first (▶ Play / Resume, or ▶ Episodes for a show). */
 fun TunerViewModel.openSiloInfo(i: MediaServer.Item) {
     val name = i.name + (i.year?.let { " ($it)" } ?: "")
     if (i.isSeries) {
-        openFilmInfo(name, true, InfoPlay("▶ Episodes", { openMediaShow(i) }, onSilo = true))
+        openFilmInfo(name, true, InfoPlay("▶ Episodes", { openMediaShow(i) }, from = serverLabel(i), server = i))
         return
     }
     val partWay = siloGoing(i) != null
-    openFilmInfo(name, false, InfoPlay(if (partWay) "▶ Resume" else "▶ Play", { playSiloCopy(i) }, if (partWay) ({ playSiloCopy(i, fromStart = true) }) else null, onSilo = true))
+    openFilmInfo(name, false, InfoPlay(if (partWay) "▶ Resume" else "▶ Play", { playSiloCopy(i) }, if (partWay) ({ playSiloCopy(i, fromStart = true) }) else null, from = serverLabel(i), server = i))
 }
 
-/** Carry on watching on Silo: its info first, with ▶ Resume (an episode shows its show's info). */
+/** Carry on watching there: its info first, with ▶ Resume (an episode shows its show's info). */
 fun TunerViewModel.openSiloGoing(i: MediaServer.Item) {
     if (i.type != "Episode") {
         openSiloInfo(i)
         return
     }
     val label = (if (i.positionMs > 0) "▶ Resume" else "▶ Play") + if (i.season != null && i.episode != null) " S${i.season} E${i.episode}" else ""
-    openFilmInfo(i.seriesName ?: i.name, true, InfoPlay(label, { playMediaItem(i) }, if (i.positionMs > 0) ({ playMediaItem(i, fromStart = true) }) else null, onSilo = true))
+    openFilmInfo(
+        i.seriesName ?: i.name, true,
+        InfoPlay(label, { playMediaItem(i) }, if (i.positionMs > 0) ({ playMediaItem(i, fromStart = true) }) else null, from = serverLabel(i), strict = true),
+    )
 }
 
-/** Plays a Silo film from where you'd got to there (a show opens); [onFail] if the server can't. */
+/** Plays a server's film from where you'd got to there (a show opens); [onFail] if the server can't. */
 fun TunerViewModel.playSiloCopy(i: MediaServer.Item, fromStart: Boolean = false, onFail: (() -> Unit)? = null) {
     val s = media.server(i.serverId)
     if (i.isSeries || s == null) {
@@ -59,20 +62,24 @@ fun TunerViewModel.playSiloCopy(i: MediaServer.Item, fromStart: Boolean = false,
     }
     showNotice("Starting ${i.title} on ${s.name}…")
     viewModelScope.launch {
-        // The saved list doesn't say where you'd got to: ask.
-        val now = if (fromStart) null else withContext(Dispatchers.IO) { runCatching { media.client.silo.itemById(s, i.id) }.getOrNull() }
+        // The saved list doesn't say where you'd got to: ask. (No answer at all: the server's off.)
+        val now = withContext(Dispatchers.IO) { runCatching { media.client.itemById(s, i.id) }.getOrNull() }
+        if (now == null && onFail != null) {
+            onFail()
+            return@launch
+        }
         playMediaItem((now ?: siloGoing(i) ?: i).copy(image = i.image), fromStart, onFail = onFail)
     }
 }
 
-/** "▶ Play on Silo" / "📺 Open on Silo" on the info card. */
-fun TunerViewModel.openOnSilo() {
-    if (siloRequest?.second?.contentId != null) {
-        openSiloTitle()
-        return
+/** The same for one that's only known by its id on the server. */
+internal fun TunerViewModel.playSiloById(s: MediaServer.Server, id: String, title: String, fromStart: Boolean, onFail: (() -> Unit)?) {
+    viewModelScope.launch {
+        val found = withContext(Dispatchers.IO) { runCatching { media.client.itemById(s, id) }.getOrNull() }
+        when {
+            found != null -> playMediaItem(found, fromStart, onFail = onFail)
+            onFail != null -> onFail()
+            else -> showNotice("Couldn't open $title on ${s.name}")
+        }
     }
-    val info = filmInfo ?: return
-    val copy = siloCopy(info.title, info.year, filmInfoSeries) ?: return
-    closeFilmInfo()
-    playSiloCopy(copy)
 }

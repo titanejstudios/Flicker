@@ -15,6 +15,7 @@ import com.titanejstudios.tuner.data.buildCatIndex
 import com.titanejstudios.tuner.data.browseRows
 import com.titanejstudios.tuner.integrations.Plex
 import com.titanejstudios.tuner.openSiloInfo
+import com.titanejstudios.tuner.serverLabel
 import com.titanejstudios.tuner.plexCatalogue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -227,7 +228,7 @@ internal fun ratingsProgressText(vm: com.titanejstudios.tuner.TunerViewModel, so
 @Composable
 internal fun SiloTile(vm: com.titanejstudios.tuner.TunerViewModel, i: com.titanejstudios.tuner.integrations.MediaServer.Item, modifier: Modifier) {
     PosterCard(
-        title = i.name + (i.year?.let { " ($it)" } ?: ""), image = i.image, caption = ratedCaption(vm, titleOf(i), i.isSeries, i.score, i.scoreFrom, "Silo"), progress = null,
+        title = i.name + (i.year?.let { " ($it)" } ?: ""), image = i.image, caption = ratedCaption(vm, titleOf(i), i.isSeries, i.score, i.scoreFrom, vm.serverLabel(i)), progress = null,
         onClick = { vm.openSiloInfo(i) }, modifier = modifier, yours = true,
     )
 }

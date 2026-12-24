@@ -122,12 +122,12 @@ fun TunerViewModel.chooseLikePick(p: LikePick) {
     when {
         // Yours: its own info card (with ▶ Play) takes this one's place.
         p.film != null -> openMovieInfo(p.film)
-        p.silo != null && p.plex == null -> openSiloInfo(p.silo)
+        p.plex != null -> openPlexEntryInfo(p.plex)
+        p.silo != null -> openSiloInfo(p.silo)
         p.show != null -> {
             closeFilmInfo()
             openSeriesDetail(p.show)
         }
-        p.plex != null -> openPlexEntryInfo(p.plex)
         p.onTv != null -> likeTvMenu = p
         else -> openInfoLookingOnPlex(p)
     }
@@ -226,16 +226,11 @@ fun TunerViewModel.loadStreamingRows(isSeries: Boolean) {
 fun TunerViewModel.chooseLikePickFromBrowse(p: LikePick) {
     when {
         p.film != null -> playMovie(p.film, fromStart = false)
-        p.silo != null && p.plex == null -> playSiloCopy(p.silo)
-        p.show != null -> openSeriesDetail(p.show)
-        p.plex != null -> openPlexPick(p.plex)
+        p.series && p.yours -> openShowPlaces(p.show, p.plex, p.silo)
+        p.plex != null -> playPlexEntry(p.plex, fallback = p.silo?.let { i -> { playSiloCopy(i) } })
+        p.silo != null -> playSiloCopy(p.silo)
         else -> openFilmInfo(p.part.title, p.series)
     }
-}
-
-/** A Plex film plays; a Plex show opens its seasons. */
-private fun TunerViewModel.openPlexPick(e: com.titanejstudios.tuner.integrations.Plex.Entry) {
-    if (e.isShow) openPlexShow(e) else playPlexEntry(e)
 }
 
 /**
@@ -243,7 +238,7 @@ private fun TunerViewModel.openPlexPick(e: com.titanejstudios.tuner.integrations
  * time (the rows all asking at once read the whole library over and over); with [load] false, only
  * what's already been read.
  */
-private suspend fun TunerViewModel.plexIndex(shows: Boolean, load: Boolean = true): Map<String, List<com.titanejstudios.tuner.integrations.Plex.Entry>> {
+internal suspend fun TunerViewModel.plexIndex(shows: Boolean, load: Boolean = true): Map<String, List<com.titanejstudios.tuner.integrations.Plex.Entry>> {
     if (!plexLinked || activeProfile.kids) return emptyMap()
     val k = if (shows) 1 else 0
     fun fresh() = plexIndexCache[k]?.takeIf { (at, _) -> System.currentTimeMillis() - at < 3_600_000L }?.second
@@ -292,23 +287,28 @@ class InfoPlay(
     val label: String,
     val play: () -> Unit,
     val fromStart: (() -> Unit)? = null,
-    /** [play] is Silo's copy already. */
-    val onSilo: Boolean = false,
-    /** Plays your provider's copy, where [play] would pick another. */
-    val provider: (() -> Unit)? = null,
+    /** Where [play] plays it from ("Plex"), for the line under the buttons. */
+    val from: String? = null,
+    /** Exactly this (the episode you're part-way through), not the best copy of the title. */
+    val strict: Boolean = false,
+    /** The copy the card was opened from. */
+    val plex: com.titanejstudios.tuner.integrations.Plex.Entry? = null,
+    val server: com.titanejstudios.tuner.integrations.MediaServer.Item? = null,
+    val film: VodItem? = null,
+    val show: SeriesItem? = null,
 )
 
 /** A Plex film or show: its info first (▶ Play / Resume, or ▶ Episodes for a show). */
 fun TunerViewModel.openPlexEntryInfo(e: com.titanejstudios.tuner.integrations.Plex.Entry) {
     val name = e.title + (e.year?.let { " ($it)" } ?: "")
     if (e.isShow) {
-        openFilmInfo(name, true, InfoPlay("▶ Episodes", { openPlexShow(e) }), fromPlex = true)
+        openFilmInfo(name, true, InfoPlay("▶ Episodes", { openPlexShow(e) }, plex = e), fromPlex = true)
         return
     }
     val partWay = e.viewOffsetMs > 0
     openFilmInfo(
         name, false,
-        InfoPlay(if (partWay) "▶ Resume" else "▶ Play", { playPlexEntry(e) }, if (partWay) ({ playPlexEntry(e, fromStart = true) }) else null),
+        InfoPlay(if (partWay) "▶ Resume" else "▶ Play", { playPlexEntry(e) }, if (partWay) ({ playPlexEntry(e, fromStart = true) }) else null, plex = e),
     )
 }
 
@@ -316,7 +316,7 @@ fun TunerViewModel.openPlexEntryInfo(e: com.titanejstudios.tuner.integrations.Pl
 fun TunerViewModel.openPlexItemInfo(item: com.titanejstudios.tuner.integrations.Plex.Item) {
     val episode = item.subtitle?.let { Regex("^S\\d+ E\\d+").containsMatchIn(it) } == true
     val label = if (episode) "▶ Resume " + item.subtitle.orEmpty().substringBefore("  ") else "▶ Resume"
-    openFilmInfo(item.title, episode, InfoPlay(label, { playPlex(item) }, { playPlex(item, fromStart = true) }), fromPlex = true, plexItem = if (episode) item else null)
+    openFilmInfo(item.title, episode, InfoPlay(label, { playPlex(item) }, { playPlex(item, fromStart = true) }, from = "Plex", strict = true), fromPlex = true, plexItem = if (episode) item else null)
 }
 
 /** One of your provider's films: its info first, with ▶ Play or Resume. */
@@ -324,8 +324,7 @@ fun TunerViewModel.openMovieInfo(m: VodItem) {
     val partWay = (resume[m.id]?.positionMs ?: 0L) > 0
     openFilmInfo(
         m.name, false,
-        InfoPlay(if (partWay) "▶ Resume" else "▶ Play", { playMovie(m, fromStart = false) }, if (partWay) ({ playMovie(m, fromStart = true) }) else null,
-            provider = if (siloCopy(m.name, null, false) != null && siloFirst) ({ playMovie(m, fromStart = false, viaPlex = false) }) else null),
+        InfoPlay(if (partWay) "▶ Resume" else "▶ Play", { playMovie(m, fromStart = false) }, if (partWay) ({ playMovie(m, fromStart = true) }) else null, film = m),
     )
 }
 
@@ -362,7 +361,7 @@ internal suspend fun TunerViewModel.seriesExtras(info: Tmdb.Info, loadPlex: Bool
     } else null
     val plex = plexIndex(true, load = loadPlex)[norm(com.titanejstudios.tuner.data.FilmName.parse(info.title).first)]?.let { sameYear(it, info.year) { e -> e.year } }
     val item = filmInfoPlexItem
-    val usePlex = plex != null && (filmInfoFromPlex || provider == null)
+    val usePlex = plex != null && (filmInfoFromPlex || provider == null || siloFirst)
     val next = item?.subtitle?.substringBefore("  ")?.takeIf { it.startsWith("S") }
     val progress: String? = when {
         usePlex && plex != null && plex.leafCount > 0 ->
