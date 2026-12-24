@@ -18,29 +18,79 @@ import com.titanejstudios.tuner.plexCatalogue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Newest added first (each id read once, not once per comparison). */
+internal fun <T> newestFirst(list: List<T>, idOf: (T) -> String): List<T> =
+    list.map { it to addedOrder(idOf(it)) }.sortedByDescending { it.second }.map { it.first }
+
+/** Leaves out adult titles if [hideAdult], and picks the newest. */
+internal fun <T> shownTitles(items: List<T>, hideAdult: Boolean, idOf: (T) -> String, nameOf: (T) -> String, categoryOf: (T) -> String): com.titanejstudios.tuner.data.ShownTitles<T> {
+    val all = if (!hideAdult) items else items.filter { !com.titanejstudios.tuner.data.isAdultTitle(nameOf(it), categoryOf(it)) }
+    return com.titanejstudios.tuner.data.ShownTitles(all, newestFirst(all, idOf).take(30))
+}
+
+/**
+ * The page's titles, worked out in the background (going through them all on the screen's own thread
+ * held the page up). Null until they're ready – so an adult title is never shown first and hidden after.
+ */
+@Composable
+internal fun <T> rememberShownTitles(info: PhoneCatalogueInfo<T>, items: List<T>?, nameOf: (T) -> String, categoryOf: (T) -> String): com.titanejstudios.tuner.data.ShownTitles<T>? {
+    val vm = info.vm
+    val mem = vm.browseMemory(info.isSeries)
+    val hideAdult = vm.hideAdult || vm.activeProfile.kids
+    val opened = remember(info.isSeries) { android.os.SystemClock.elapsedRealtime() }
+    var shown by remember(info.isSeries, hideAdult, items == null) { mutableStateOf(mem.titles(items, hideAdult)) }
+    LaunchedEffect(items, hideAdult) {
+        val list = items ?: return@LaunchedEffect
+        val kept = mem.titles(list, hideAdult)
+        val first = shown == null
+        shown = kept ?: withContext(Dispatchers.Default) {
+            shownTitles(list, hideAdult, info.idOf, nameOf, categoryOf).also { mem.keepTitles(list, hideAdult, it) }
+        }
+        if (first && list.isNotEmpty()) com.titanejstudios.tuner.data.AppLog.info(
+            "Speed: ${if (info.isSeries) "Series" else "Films"} page had its titles ${android.os.SystemClock.elapsedRealtime() - opened} ms after opening",
+        )
+    }
+    return shown
+}
+
 @Composable
 internal fun <T> rememberCatIndex(info: PhoneCatalogueInfo<T>, all: List<T>, nameOf: (T) -> String, categoryOf: (T) -> String): CatIndex<T>? {
     val vm = info.vm
     val facts = vm.titleFacts
+    val mem = vm.browseMemory(info.isSeries)
+    val who = vm.activeProfile.id
     LaunchedEffect(all, vm.tmdbKey) {
         if (all.isEmpty()) return@LaunchedEffect
-        val names = withContext(Dispatchers.Default) { all.sortedByDescending { addedOrder(info.idOf(it)) }.map(nameOf) }
+        // Once the page has settled: it goes through every title.
+        kotlinx.coroutines.delay(4_000)
+        val names = withContext(Dispatchers.Default) { newestFirst(all, info.idOf).map(nameOf) }
         facts.start(vm.tmdbKey, names, info.isSeries)
     }
-    var plex by remember(info.isSeries) { mutableStateOf<List<Plex.Entry>>(emptyList()) }
-    LaunchedEffect(info.isSeries, vm.plexLinked, vm.activeProfile.id) {
+    var index by remember(info.isSeries, who) { mutableStateOf(mem.index(all, who)) }
+    var plex by remember(info.isSeries, who) { mutableStateOf(if (index != null) mem.plex else emptyList()) }
+    LaunchedEffect(info.isSeries, vm.plexLinked, who) {
         plex = runCatching { vm.plexCatalogue(info.isSeries) }.getOrDefault(emptyList())
     }
-    var index by remember(info.isSeries) { mutableStateOf<CatIndex<T>?>(null) }
     val version = facts.version
     val hidden = vm.vodHiddenCats
     val christmas = facts.christmas
     val halloween = facts.halloween
-    LaunchedEffect(all, plex, version, hidden, christmas, halloween) {
+    LaunchedEffect(all, plex, version, hidden, christmas, halloween, who) {
+        if (all.isEmpty()) return@LaunchedEffect
+        // What's known about each title first, or the categories are worked out twice.
+        // (Reading it moves the version on, which starts this again.)
+        runCatching { facts.load() }
+        if (facts.version != version) return@LaunchedEffect
         // If it ever fails (short of memory, say), keep what's there – the provider's lists still work.
         withContext(Dispatchers.Default) {
-            runCatching { buildCatIndex(all, plex, info.isSeries, nameOf, categoryOf, hidden, christmas, halloween) { k -> facts.getKey(k) } }
-                .onFailure { com.titanejstudios.tuner.data.AppLog.warn("Couldn't sort Films & TV into categories", it) }
+            val key = listOf(plex, version, hidden, christmas, halloween)
+            mem.index(all, who, key) ?: runCatching {
+                val t0 = android.os.SystemClock.elapsedRealtime()
+                buildCatIndex(all, plex, info.isSeries, nameOf, categoryOf, hidden, christmas, halloween) { k -> facts.getKey(k) }.also {
+                    mem.keepIndex(all, who, key, plex, it)
+                    com.titanejstudios.tuner.data.AppLog.info("Speed: ${if (info.isSeries) "series" else "films"} sorted into categories in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
+                }
+            }.onFailure { com.titanejstudios.tuner.data.AppLog.warn("Couldn't sort Films & TV into categories", it) }
                 .getOrNull()
         }?.let { index = it }
     }
@@ -160,10 +210,23 @@ internal fun <R> rememberInBackground(vararg keys: Any?, initial: R, calc: () ->
 
 /** The tiles for each category row on the Films & TV page (newest first, 20 each), worked out in the background. */
 @Composable
-internal fun <T> rememberBrowseRows(index: CatIndex<T>?, all: List<T>, info: PhoneCatalogueInfo<T>, nameOf: (T) -> String): Map<String, List<Cell<T>>> =
-    rememberInBackground(index, all, initial = emptyMap<String, List<Cell<T>>>()) {
-        index?.let { ix -> browseRows(ix.cats).associate { c -> c.id to sortCells(ix.cells(c.id, all), "new", info, nameOf).take(20) } }.orEmpty()
+internal fun <T> rememberBrowseRows(index: CatIndex<T>?, all: List<T>, info: PhoneCatalogueInfo<T>, nameOf: (T) -> String): Map<String, List<Cell<T>>> {
+    val mem = info.vm.browseMemory(info.isSeries)
+    return rememberInBackground(index, all, initial = mem.rows(index).orEmpty()) {
+        index?.let { ix ->
+            mem.rows(ix) ?: browseRows(ix.cats).associate { c -> c.id to sortCells(ix.cells(c.id, all), "new", info, nameOf).take(20) }.also { mem.keepRows(ix, it) }
+        }.orEmpty()
     }
+}
+
+/** The best-rated titles, worked out in the background (last time's meanwhile). */
+@Composable
+internal fun <T> rememberTopRated(info: PhoneCatalogueInfo<T>, all: List<T>, nameOf: (T) -> String): List<T> {
+    val mem = info.vm.browseMemory(info.isSeries)
+    return rememberInBackground(all, info.vm.vodRatings.size, info.vm.titleFacts.version, initial = mem.top(all).orEmpty()) {
+        topRated(info, all, nameOf).also { mem.keepTop(all, it) }
+    }
+}
 
 /**
  * Up onto the big feature: show all of it. Waits for Android's own "keep the button on screen"

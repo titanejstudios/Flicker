@@ -64,7 +64,8 @@ class TitleFactsFeature(dir: File, private val scope: CoroutineScope) {
 
     fun getKey(key: String): TitleFacts? = facts[key]
 
-    private suspend fun load() {
+    /** Reads what's been looked up before (once). */
+    suspend fun load() {
         if (loaded) return
         loadLock.withLock {
             if (loaded) return

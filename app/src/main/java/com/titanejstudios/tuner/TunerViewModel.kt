@@ -2068,6 +2068,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         plexFeature.refresh()
         media.refresh()
         checkNewEpisodes()
+        warmFilms()
         startSync()
     }
 
@@ -3699,8 +3700,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             refreshYouTube()
             recomputeVisible()
             publishFavouritesRow()
-            movies = null
-            series = null
+            // (Films and series stay: they're the playlist's, and each profile's page leaves out what it shouldn't show.)
             resetTo(Screen.Home)
             startupHandled = false
             handleStartup()
@@ -4241,8 +4241,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         recomputeVisible()
         reloadGuideForHidden()
         // Films and series are filtered as they load: load them again from the saved lists.
-        movies = null
-        series = null
+        resetVod()
     }
 
     /** Hides every country/language that isn't English (things with no country tag stay). */
@@ -4351,24 +4350,70 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     // ---------------- Films & series ----------------
 
+    private var moviesJob: Job? = null
+    private var seriesJob: Job? = null
+    /** The films were read early ([warmFilms]) and are due a fresh download when the page is opened. */
+    private var moviesStale = false
+
+    /** What the Films and Series pages worked out last time. */
+    private val filmsMemory = com.titanejstudios.tuner.data.BrowseMemory()
+    private val seriesMemory = com.titanejstudios.tuner.data.BrowseMemory()
+    internal fun browseMemory(isSeries: Boolean) = if (isSeries) seriesMemory else filmsMemory
+
+    /** The playlist (or what's hidden) changed: the films and series lists are read again when next needed. */
+    internal fun resetVod() {
+        moviesJob?.cancel()
+        seriesJob?.cancel()
+        moviesJob = null
+        seriesJob = null
+        vodStatus = null
+        vodUpdating = false
+        moviesStale = false
+        movies = null
+        series = null
+        filmsMemory.clear()
+        seriesMemory.clear()
+    }
+
+    private fun noteSpeed(what: String, count: Int, since: Long) =
+        AppLog.info(String.format(java.util.Locale.UK, "Speed: %s, %,d titles in %,d ms", what, count, android.os.SystemClock.elapsedRealtime() - since))
+
     /**
      * Films: shows the saved list straight away, then downloads a fresh one in the background if
      * it's over 12 hours old (or you pressed Reload). Only downloads with a wait the very first time.
+     * One at a time: Home and the Films page often ask together. [savedOnly]: no download.
      */
-    fun loadMovies(force: Boolean = false) {
-        if (movies != null && !force) return
+    fun loadMovies(force: Boolean = false, savedOnly: Boolean = false) {
+        if (movies != null && !force && (!moviesStale || savedOnly)) return
+        if (moviesJob?.isActive == true && !force) {
+            // (Read early, and now wanted: the page asks for the rest once it's in.)
+            if (!savedOnly) moviesWanted = true
+            return
+        }
+        moviesJob?.cancel()
+        moviesWanted = !savedOnly
         val srcs = activeSources().filterIsInstance<Source.Xtream>()
-        viewModelScope.launch {
+        moviesJob = viewModelScope.launch {
+            val t0 = android.os.SystemClock.elapsedRealtime()
             val cached = withContext(Dispatchers.IO) { srcs.map { it to vodCache.loadMovies(it.id) } }
             val complete = cached.all { it.second != null }
-            if (complete && movies == null) movies = withContext(Dispatchers.Default) { langFilter(cached.flatMap { it.second!!.items }) { it.category to it.name } }
+            if (complete && movies == null) {
+                movies = withContext(Dispatchers.Default) { langFilter(cached.flatMap { it.second!!.items }) { it.category to it.name } }
+                noteSpeed("films read", movies?.size ?: 0, t0)
+            }
             val stale = cached.any { it.second == null || System.currentTimeMillis() - it.second!!.savedAt > VodCache.MAX_AGE_MS }
-            if (!force && complete && !stale) return@launch
+            moviesStale = stale
+            if (!force && ((complete && !stale) || !moviesWanted)) return@launch
+            moviesStale = false
             if (complete) vodUpdating = true else vodStatus = "Loading films…"
             try {
-                movies = withContext(Dispatchers.IO) {
+                val fresh = withContext(Dispatchers.IO) {
                     langFilter(srcs.flatMap { src -> XtreamClient.loadMovies(src).also { runCatching { vodCache.saveMovies(src.id, it) } } }) { it.category to it.name }
                 }
+                filmsMemory.clear()
+                movies = fresh
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (!complete) movies = emptyList()
                 showNotice("Couldn't load films – ${com.titanejstudios.tuner.data.NetError.brief(e)}")
@@ -4377,22 +4422,43 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             vodUpdating = false
         }
     }
+    private var moviesWanted = false
+
+    /** Reads the saved films a while after starting, so the page is ready when you open it (not on boxes short of memory). */
+    private fun warmFilms() {
+        if (liteOn || smallMemory) return
+        viewModelScope.launch {
+            delay(20_000)
+            waitWhilePlaying()
+            if (hasVod && movies == null) loadMovies(savedOnly = true)
+        }
+    }
 
     /** Series: same saved-list approach as [loadMovies]. */
     fun loadSeries(force: Boolean = false) {
         if (series != null && !force) return
+        if (seriesJob?.isActive == true && !force) return
+        seriesJob?.cancel()
         val srcs = activeSources().filterIsInstance<Source.Xtream>()
-        viewModelScope.launch {
+        seriesJob = viewModelScope.launch {
+            val t0 = android.os.SystemClock.elapsedRealtime()
             val cached = withContext(Dispatchers.IO) { srcs.map { it to vodCache.loadSeries(it.id) } }
             val complete = cached.all { it.second != null }
-            if (complete && series == null) series = withContext(Dispatchers.Default) { langFilter(cached.flatMap { it.second!!.items }) { it.category to it.name } }
+            if (complete && series == null) {
+                series = withContext(Dispatchers.Default) { langFilter(cached.flatMap { it.second!!.items }) { it.category to it.name } }
+                noteSpeed("series read", series?.size ?: 0, t0)
+            }
             val stale = cached.any { it.second == null || System.currentTimeMillis() - it.second!!.savedAt > VodCache.MAX_AGE_MS }
             if (!force && complete && !stale) return@launch
             if (complete) vodUpdating = true else vodStatus = "Loading series…"
             try {
-                series = withContext(Dispatchers.IO) {
+                val fresh = withContext(Dispatchers.IO) {
                     langFilter(srcs.flatMap { src -> XtreamClient.loadSeries(src).also { runCatching { vodCache.saveSeries(src.id, it) } } }) { it.category to it.name }
                 }
+                seriesMemory.clear()
+                series = fresh
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (!complete) series = emptyList()
                 showNotice("Couldn't load series – ${com.titanejstudios.tuner.data.NetError.brief(e)}")
@@ -6621,8 +6687,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
         // Saved film/series lists contain the login in their links – start afresh.
         vodCache.clear(s.id)
-        movies = null
-        series = null
+        resetVod()
         if (stack.size == 1) resetTo(Screen.Home) else back()
         refreshJob?.cancel()
         refresh(listOf(s))
@@ -6638,8 +6703,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             activeSourceId = ALL_SOURCES
             store.activeSourceId = ALL_SOURCES
         }
-        movies = null
-        series = null
+        resetVod()
         if (sources.isEmpty()) {
             stopPlayback()
             allChannels = emptyList()
@@ -6654,8 +6718,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     fun selectSource(id: String) {
         activeSourceId = id
         store.activeSourceId = id
-        movies = null
-        series = null
+        resetVod()
         viewModelScope.launch {
             loadActive()
             val missing = activeSources().filter { store.lastRefresh(it.id) == 0L || !db.hasChannels(it.id) }
