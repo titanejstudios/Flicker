@@ -85,7 +85,7 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
      */
     fun signIn(address: String, username: String, password: String): Server {
         // Silo's own web page is on 8090; apps talk to it on 8096 – try that first.
-        val tries = normalise(address).let { listOfNotNull(siloAppAddress(it), it) }
+        val tries = addressesToTry(address)
         var url = tries.last()
         var info: JSONObject? = null
         var problem: IOException? = null
@@ -364,6 +364,23 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
             val hostPort = afterScheme.substringBefore('/')
             if (!hostPort.endsWith(":8090")) return null
             return url.substringBefore("://") + "://" + hostPort.removeSuffix(":8090") + ":8096"
+        }
+
+        /**
+         * The addresses to try for what was typed, best first: a server on the internet typed without
+         * "https://" is tried with https (the normal port) and then like a home one (http, :8096);
+         * Silo's web page port (8090) is swapped for its apps' (8096) first.
+         */
+        fun addressesToTry(address: String): List<String> {
+            val typed = address.trim()
+            val bare = !typed.startsWith("http://", true) && !typed.startsWith("https://", true)
+            val home = normalise(typed)
+            val hostPort = typed.substringBefore('/')
+            val list = ArrayList<String>()
+            // No scheme or port, and not on the home network: probably hosted, behind https.
+            if (bare && !hostPort.contains(':') && !isLocalAddress(home)) list += normalise("https://$typed")
+            list += home
+            return list.flatMap { listOfNotNull(siloAppAddress(it), it) }.distinct()
         }
 
         /** "192.168.1.5" → "http://192.168.1.5:8096"; trailing slashes and "/web/…" taken off. */
