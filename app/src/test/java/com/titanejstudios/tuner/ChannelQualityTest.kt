@@ -108,4 +108,23 @@ class ChannelQualityTest {
         assertEquals(2, m.size)
         assertEquals(m.keys, ChannelQuality.decode(ChannelQuality.encode(m)).keys)
     }
+
+    @Test
+    fun playerBadgeIsWhatsReallyPlaying() {
+        val name = "UK: BBC ONE LONDON 4K ◉"
+        // Playing: 1080p, though the name says 4K.
+        assertEquals("1080p · not 4K" to true, ChannelQuality.pictureBadge(name, "UK", 1920, 1080, null))
+        // Really 4K.
+        assertEquals("4K" to false, ChannelQuality.pictureBadge(name, "UK", 3840, 2160, null))
+        // Before the picture arrives: what the check found…
+        val checked = ChannelQuality.Q(1920, 1080, 6.0, 1L)
+        assertEquals("1080p · not 4K" to true, ChannelQuality.pictureBadge(name, "UK", 0, 0, checked))
+        // …or, not checked, what the name says.
+        assertEquals("4K" to false, ChannelQuality.pictureBadge(name, "UK", 0, 0, null))
+        assertEquals("HD" to false, ChannelQuality.pictureBadge("Cartoonio FHD (5.1)", "Kids", 0, 0, null))
+        // Ordinary channels: their real size, nothing amber.
+        assertEquals("720p" to false, ChannelQuality.pictureBadge("Dave HD", "UK", 1280, 720, null))
+        assertEquals("SD" to false, ChannelQuality.pictureBadge("Old Channel", "UK", 720, 576, null))
+        assertEquals(null, ChannelQuality.pictureBadge("Old Channel", "UK", 0, 0, null))
+    }
 }

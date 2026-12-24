@@ -42,20 +42,47 @@ object ChannelQuality {
     fun detail(q: Q): String =
         "${q.w}×${q.h}" + (if (q.mbps > 0.0) " · " + String.format(java.util.Locale.UK, "%.1f Mbps", q.mbps) else "")
 
+    /**
+     * The player's picture badge: what's really playing ([w]×[h], 0 while it starts), else what a
+     * check found ([checked]), else what the name says. Second: it's not what the name claims (amber).
+     */
+    fun pictureBadge(name: String, group: String, w: Int, h: Int, checked: Q?): Pair<String, Boolean>? {
+        val size = when {
+            w > 0 && h > 0 -> w to h
+            verdict(checked) != Verdict.UNKNOWN -> checked!!.w to checked.h
+            else -> null
+        }
+        val claims = claims4k(name, group)
+        if (size == null) return when {
+            claims -> "4K" to false
+            hasWord(name, hdWords) -> "HD" to false
+            else -> null
+        }
+        val (sw, sh) = size
+        val label = when {
+            sh >= 2000 || sw >= 3500 -> "4K"
+            sh >= 1000 || sw >= 1900 -> "1080p"
+            sh >= 700 || sw >= 1200 -> "720p"
+            else -> "SD"
+        }
+        return if (claims && label != "4K") "$label · not 4K" to true else label to false
+    }
+
+    private val hdWords = setOf("hd", "fhd", "1080p", "1080", "720p", "720")
     private val fourKWords = setOf("4k", "uhd", "2160p", "2160")
 
     /** The name or category says 4K ("Sky Sports 4K", "UK | UHD", "… 2160p"). Read by hand, no regex. */
     fun claims4k(name: String, group: String): Boolean = hasWord(name) || hasWord(group)
 
-    private fun hasWord(text: String): Boolean {
+    private fun hasWord(text: String, words: Set<String> = fourKWords): Boolean {
         val lower = text.lowercase()
-        if ("ultra hd" in lower) return true
+        if (words === fourKWords && "ultra hd" in lower) return true
         var i = 0
         while (i < lower.length) {
             while (i < lower.length && !lower[i].isLetterOrDigit()) i++
             val start = i
             while (i < lower.length && lower[i].isLetterOrDigit()) i++
-            if (i > start && lower.substring(start, i) in fourKWords) return true
+            if (i > start && lower.substring(start, i) in words) return true
         }
         return false
     }
