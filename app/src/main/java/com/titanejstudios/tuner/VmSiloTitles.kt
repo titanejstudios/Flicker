@@ -63,7 +63,7 @@ fun TunerViewModel.playSiloCopy(i: MediaServer.Item, fromStart: Boolean = false,
     showNotice("Starting ${i.title} on ${s.name}…")
     viewModelScope.launch {
         // The saved list doesn't say where you'd got to: ask. (No answer at all: the server's off.)
-        val now = withContext(Dispatchers.IO) { runCatching { media.client.itemById(s, i.id) }.getOrNull() }
+        val now = withContext(Dispatchers.IO) { runCatching { media.itemNow(s, i.id) }.getOrNull() }
         if (now == null && onFail != null) {
             onFail()
             return@launch
@@ -75,7 +75,7 @@ fun TunerViewModel.playSiloCopy(i: MediaServer.Item, fromStart: Boolean = false,
 /** The same for one that's only known by its id on the server. */
 internal fun TunerViewModel.playSiloById(s: MediaServer.Server, id: String, title: String, fromStart: Boolean, onFail: (() -> Unit)?) {
     viewModelScope.launch {
-        val found = withContext(Dispatchers.IO) { runCatching { media.client.itemById(s, id) }.getOrNull() }
+        val found = withContext(Dispatchers.IO) { runCatching { media.itemNow(s, id) }.getOrNull() }
         when {
             found != null -> playMediaItem(found, fromStart, onFail = onFail)
             onFail != null -> onFail()

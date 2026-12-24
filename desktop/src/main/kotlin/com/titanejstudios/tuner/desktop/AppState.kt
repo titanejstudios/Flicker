@@ -122,6 +122,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         config.activeProfile = p.id
         config.save()
         profileId = p.id
+        mediaProfileChanged()
         askWhoIsWatching = false
         listsVersion++
     }
@@ -3017,7 +3018,10 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
                     com.titanejstudios.tuner.data.AppLog.info("Channel layout from another device")
                 }
                 if (config.activeProfile == null && config.profiles.size > 1) askWhoIsWatching = true
-                profileId = config.profileKey
+                if (profileId != config.profileKey) {
+                    profileId = config.profileKey
+                    mediaProfileChanged()
+                }
                 if (res.playlistsChanged) reload()
                 else if (res.guideChanged) fillBackupGuide()
             }.onFailure { syncStatus = "Couldn't sync: ${it.message}" }
@@ -3077,14 +3081,66 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     // ---------------- Emby and Jellyfin ----------------
 
     val media = com.titanejstudios.tuner.integrations.MediaServer(config.mediaDeviceId, "Flicker on " + (System.getenv("COMPUTERNAME") ?: "PC"), Keys.VERSION, tv = false)
-    var mediaServers by mutableStateOf(com.titanejstudios.tuner.integrations.MediaServer.serversFromJson(config.mediaServersJson) { null })
-        private set
+    /** This PC's sign-ins, whoever they're for. */
+    private var mediaAccounts by mutableStateOf(com.titanejstudios.tuner.integrations.MediaServer.serversFromJson(config.mediaServersJson) { null })
+
+    /** Each profile is its own person on a server (see MediaWho), by name as ids differ between devices. */
+    private var mediaWho by mutableStateOf(config.mediaWho?.let { com.titanejstudios.tuner.integrations.MediaWho.parse(it) } ?: run {
+        // From before each profile had its own: the sign-in stays with whoever's name is on it.
+        val grownUps = config.profiles.filter { !it.kids }.map { it.name.lowercase().trim() to it.name }.ifEmpty { listOf("" to "") }
+        mediaAccounts.mapNotNull { s -> com.titanejstudios.tuner.integrations.MediaWho.ownerOf(s, grownUps)?.let { com.titanejstudios.tuner.integrations.MediaWho.key(it, s.id) to com.titanejstudios.tuner.integrations.MediaWho.of(s) } }.toMap()
+            .also { config.mediaWho = com.titanejstudios.tuner.integrations.MediaWho.toJson(it) }
+    })
+    private val mediaKey: String get() = profile?.name?.lowercase()?.trim().orEmpty()
+
+    /** The servers, as the profile watching. */
+    val mediaServers: List<com.titanejstudios.tuner.integrations.MediaServer.Server>
+        get() = mediaAccounts.map { com.titanejstudios.tuner.integrations.MediaWho.asProfile(it, if (kids) null else mediaWho[com.titanejstudios.tuner.integrations.MediaWho.key(mediaKey, it.id)]) }
+
+    private fun saveMediaWho(map: Map<String, com.titanejstudios.tuner.integrations.MediaWho.Who>) {
+        mediaWho = map
+        config.mediaWho = com.titanejstudios.tuner.integrations.MediaWho.toJson(map)
+        saveSoon()
+    }
+
+    /** This profile is [s] on its server (null: nobody – its place is kept in Flicker). */
+    fun watchAs(serverId: String, s: com.titanejstudios.tuner.integrations.MediaServer.Server?) {
+        val key = com.titanejstudios.tuner.integrations.MediaWho.key(mediaKey, serverId)
+        saveMediaWho(if (s == null) mediaWho - key else mediaWho + (key to com.titanejstudios.tuner.integrations.MediaWho.of(s)))
+        mediaProfileChanged()
+    }
+
+    /** The Silo profiles to pick from (on the IO thread), and picking one: false if the PIN's wrong. */
+    fun siloProfiles(serverId: String): List<com.titanejstudios.tuner.integrations.SiloApi.Profile> =
+        mediaAccounts.firstOrNull { it.id == serverId }?.let { media.silo.profiles(it) }.orEmpty()
+
+    suspend fun pickSiloProfile(serverId: String, p: com.titanejstudios.tuner.integrations.SiloApi.Profile, pin: String?): Boolean {
+        val account = mediaAccounts.firstOrNull { it.id == serverId } ?: return false
+        val key = mediaKey
+        val s = withContext(Dispatchers.IO) { media.silo.useProfile(account, p, pin) } ?: return false
+        if (key == mediaKey) watchAs(serverId, s)
+        return true
+    }
+
+    /** The user this PC signed in as, for a Jellyfin or Emby that's nobody's yet. */
+    fun useMediaSignIn(serverId: String) = watchAs(serverId, mediaAccounts.firstOrNull { it.id == serverId })
+
+    /** Nothing of the last person's stays on screen. */
+    private fun mediaProfileChanged() {
+        mediaResume = emptyList()
+        mediaLatest = emptyList()
+        refreshMedia()
+    }
+
+    /** [i] with this profile's own place on it (the server's, where it's signed in as itself). */
+    fun mineOnServer(i: com.titanejstudios.tuner.integrations.MediaServer.Item): com.titanejstudios.tuner.integrations.MediaServer.Item =
+        if (mediaServer(i.serverId)?.own == true) i else com.titanejstudios.tuner.integrations.MediaWho.mine(config.mediaPlaces(mediaKey), i)
 
     init {
         // Silo renews its keys by itself: keep the new one.
         media.silo.onTokens = { id, token ->
             scope.launch {
-                mediaServers = mediaServers.map { if (it.id == id) it.copy(token = token) else it }
+                mediaAccounts = mediaAccounts.map { if (it.id == id) it.copy(token = com.titanejstudios.tuner.integrations.SiloApi.Auth.withKeysOf(it.token, token)) else it }
                 saveMediaServers()
             }
         }
@@ -3100,7 +3156,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     private var siloTitlesJob: kotlinx.coroutines.Job? = null
 
     fun loadSiloTitles() {
-        val silos = mediaServers
+        val silos = mediaAccounts
         if (silos.isEmpty()) {
             siloTitles = com.titanejstudios.tuner.integrations.SiloTitles.NONE
             return
@@ -3141,7 +3197,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         }
         val s = mediaServer(i.serverId) ?: return
         scope.launch {
-            val now = withContext(Dispatchers.IO) { runCatching { media.itemById(s, i.id) }.getOrNull() }
+            val now = withContext(Dispatchers.IO) { runCatching { media.itemById(s, i.id) }.getOrNull() }?.let { mineOnServer(it) }
             if (now == null && onFail != null) onFail() else playMedia(now ?: i, fromStart, onFail = onFail)
         }
     }
@@ -3151,6 +3207,9 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     /** (server, item, session) of what's playing from Emby/Jellyfin. */
     private var mediaPlaying: Triple<com.titanejstudios.tuner.integrations.MediaServer.Server, com.titanejstudios.tuner.integrations.MediaServer.Item, String>? = null
 
+    /** Whose it is (it stays theirs if the profile changes). */
+    private var mediaPlayingFor = ""
+
     /** Signs in; returns why not, or null when it worked. */
     suspend fun signInMedia(address: String, user: String, password: String): String? {
         val r = withContext(Dispatchers.IO) {
@@ -3158,15 +3217,33 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
                 try {
                     media.signIn(address, user, password)
                 } catch (e: com.titanejstudios.tuner.integrations.MediaServer.NeedsProfile) {
-                    // Silo with several profiles: the main one (choosing, and PINs, are on the TV for now).
-                    val p = e.profiles.firstOrNull { it.primary && !it.hasPin } ?: e.profiles.firstOrNull { !it.hasPin }
+                    // Silo with several profiles: the one of the same name, or the main one until yours is picked (see below).
+                    val p = e.profiles.firstOrNull { !it.hasPin && it.name.trim().equals(profile?.name?.trim(), ignoreCase = true) }
+                        ?: e.profiles.firstOrNull { it.primary && !it.hasPin } ?: e.profiles.firstOrNull { !it.hasPin }
                         ?: throw java.io.IOException("Every profile on that Silo account has a PIN – sign in on the TV for now")
                     media.silo.useProfile(e.server, p, null) ?: e.server
                 }
             }
         }
         return r.fold({ s ->
-            mediaServers = mediaServers.filter { it.id != s.id } + s
+            val silo = s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND
+            val before = mediaAccounts.firstOrNull { it.id == s.id }
+            val key = com.titanejstudios.tuner.integrations.MediaWho.key(mediaKey, s.id)
+            fun here(k: String) = k.substringAfter('\t') == s.id
+            // Somebody else's own user on a Jellyfin or Emby that's here already: just theirs.
+            if (before != null && !silo && before.userId != s.userId) {
+                watchAs(s.id, s)
+                return@fold null
+            }
+            mediaAccounts = mediaAccounts.filter { it.id != s.id } + s
+            // Yours if the name says so; otherwise the page asks which Silo profile you are.
+            val isMe = !kids && (!silo || profile == null || com.titanejstudios.tuner.integrations.MediaWho.personOf(s.userName).equals(profile?.name?.trim(), ignoreCase = true))
+            saveMediaWho(
+                mediaWho.filter { (k, w) ->
+                    // (A PIN only counts for the sign-in it was given to.)
+                    k != key && (!silo || !here(k) || (w.userId == s.userId && com.titanejstudios.tuner.integrations.SiloApi.Auth.decode(w.token)?.profileToken == null))
+                }.mapValues { (k, w) -> if (!silo && here(k) && w.userId == s.userId) com.titanejstudios.tuner.integrations.MediaWho.of(s) else w } + if (isMe) mapOf(key to com.titanejstudios.tuner.integrations.MediaWho.of(s)) else emptyMap(),
+            )
             saveMediaServers()
             siloTitlesAt = 0L
             com.titanejstudios.tuner.data.AppLog.info("${s.label}: signed in to ${s.name} as ${s.userName}")
@@ -3176,8 +3253,12 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     }
 
     fun signOutMedia(s: com.titanejstudios.tuner.integrations.MediaServer.Server) {
-        scope.launch(Dispatchers.IO) { media.signOut(s) }
-        mediaServers = mediaServers.filter { it.id != s.id }
+        // (For everybody: each Jellyfin or Emby user's own sign-in too.)
+        val all = (listOfNotNull(mediaAccounts.firstOrNull { it.id == s.id }) + if (s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND) emptyList() else
+            mediaWho.filterKeys { it.substringAfter('\t') == s.id }.values.map { com.titanejstudios.tuner.integrations.MediaWho.asProfile(s, it) }).distinctBy { it.token }
+        scope.launch(Dispatchers.IO) { all.forEach { media.signOut(it) } }
+        mediaAccounts = mediaAccounts.filter { it.id != s.id }
+        saveMediaWho(mediaWho.filterKeys { it.substringAfter('\t') != s.id })
         mediaResume = mediaResume.filter { it.serverId != s.id }
         mediaLatest = mediaLatest.filter { it.serverId != s.id }
         siloTitlesJob?.cancel()
@@ -3187,7 +3268,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     }
 
     private fun saveMediaServers() {
-        config.mediaServersJson = com.titanejstudios.tuner.integrations.MediaServer.serversToJson(mediaServers, withTokens = true)
+        config.mediaServersJson = com.titanejstudios.tuner.integrations.MediaServer.serversToJson(mediaAccounts, withTokens = true)
         saveSoon()
     }
 
@@ -3195,20 +3276,26 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     fun refreshMedia() {
         val list = mediaServers
         if (list.isEmpty()) return
+        val key = mediaKey
+        val kept = config.mediaPlaces(key)
         scope.launch {
             val (r, l) = withContext(Dispatchers.IO) {
                 val r = ArrayList<com.titanejstudios.tuner.integrations.MediaServer.Item>()
                 val l = ArrayList<com.titanejstudios.tuner.integrations.MediaServer.Item>()
                 for (s in list) {
-                    runCatching {
+                    // (Kept here: a fresh picture for each, as Silo's links run out.)
+                    if (!s.own) r += com.titanejstudios.tuner.integrations.MediaWho.going(kept, s.id).map { i -> runCatching { media.itemById(s, i.id) }.getOrNull()?.let { i.copy(image = it.image, backdrop = it.backdrop) } ?: i }
+                    else runCatching {
                         val part = media.resume(s)
                         r += part
                         r += runCatching { media.nextUp(s) }.getOrDefault(emptyList()).filter { n -> part.none { it.seriesId != null && it.seriesId == n.seriesId } }
                     }.onFailure { com.titanejstudios.tuner.data.AppLog.warn("${s.label}: couldn't read Carry on watching from ${s.name}", it) }
-                    runCatching { l += media.latest(s) }
+                    runCatching { l += media.latest(s).map { if (s.own) it else com.titanejstudios.tuner.integrations.MediaWho.mine(kept, it) } }
                 }
                 r to l
             }
+            // (Somebody else is watching by now.)
+            if (key != mediaKey) return@launch
             mediaResume = r.distinctBy { it.serverId + it.id }.sortedByDescending { it.lastPlayedMs }
             mediaLatest = l.distinctBy { it.serverId + it.id }
         }
@@ -3228,6 +3315,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
                     val next: (() -> Unit)? = queue.firstOrNull()?.let { n -> { playMedia(n, fromStart = true, queue = queue.drop(1)) } }
                     watching = Watching("ms:${s.id}:${item.id}", if (item.type == "Episode") item.seriesName ?: item.title else item.title, item.subtitle, item.image, p.url, null, resumable = false, next = next)
                     mediaPlaying = Triple(s, item, p.session)
+                    mediaPlayingFor = mediaKey
                     com.titanejstudios.tuner.data.AppLog.info("Silo: playing ${item.title} (${p.note})")
                     player.play(p.url, p.startMs)
                     player.setVolume(config.volume)
@@ -3245,6 +3333,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         val next: (() -> Unit)? = queue.firstOrNull()?.let { n -> { playMedia(n, fromStart = true, queue = queue.drop(1)) } }
         watching = Watching("ms:${s.id}:${item.id}", if (item.type == "Episode") item.seriesName ?: item.title else item.title, item.subtitle, item.image, url, null, resumable = false, next = next)
         mediaPlaying = Triple(s, item, session)
+        mediaPlayingFor = mediaKey
         com.titanejstudios.tuner.data.AppLog.info("${s.label}: playing ${item.title}" + if (url == direct) " (original file)" else " (converted to fit, away from home)")
         player.play(url, start)
         player.setVolume(config.volume)
@@ -3256,6 +3345,11 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         val (s, item, session) = mediaPlaying ?: return
         val pos = positionMs ?: player.positionMs
         val dur = player.durationMs
+        if (!s.own) {
+            val at = pos + if (s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND) media.silo.offsetMs(session) else 0L
+            config.setMediaPlaces(mediaPlayingFor, com.titanejstudios.tuner.integrations.MediaWho.mark(config.mediaPlaces(mediaPlayingFor), item, at, dur, System.currentTimeMillis()))
+            saveSoon()
+        }
         scope.launch(Dispatchers.IO) {
             if (stopped) {
                 media.stopped(s, item.id, pos, session)
@@ -3273,6 +3367,10 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
 
     fun setMediaWatched(item: com.titanejstudios.tuner.integrations.MediaServer.Item, watched: Boolean, then: () -> Unit = {}) {
         val s = mediaServer(item.serverId) ?: return
+        if (!s.own) {
+            config.setMediaPlaces(mediaKey, com.titanejstudios.tuner.integrations.MediaWho.watched(config.mediaPlaces(mediaKey), item, watched, System.currentTimeMillis()))
+            saveSoon()
+        }
         scope.launch {
             withContext(Dispatchers.IO) { if (watched) media.markWatched(s, item.id) else media.markUnwatched(s, item.id) }
             refreshMedia()

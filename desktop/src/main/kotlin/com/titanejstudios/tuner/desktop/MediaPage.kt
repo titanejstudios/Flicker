@@ -46,7 +46,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun MediaPage(app: AppState) {
     val scope = rememberCoroutineScope()
-    var server by remember { mutableStateOf(app.mediaServers.firstOrNull()) }
+    var serverId by remember { mutableStateOf(app.mediaServers.firstOrNull()?.id) }
+    val server = serverId?.let { app.mediaServer(it) }
     var libraries by remember { mutableStateOf<List<MediaServer.Library>>(emptyList()) }
     var library by remember { mutableStateOf<MediaServer.Library?>(null) }
     var items by remember { mutableStateOf<List<MediaServer.Item>?>(null) }
@@ -55,9 +56,12 @@ fun MediaPage(app: AppState) {
     var filter by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(app.mediaServers.isEmpty()) }
 
-    LaunchedEffect(server?.id) {
-        val s = server ?: return@LaunchedEffect
+    // (Another profile, or another person on the server: from the top.)
+    LaunchedEffect(server?.id, server?.userName, server?.own, app.profileId) {
         library = null
+        items = null
+        if (app.openMediaShow == null) show = null
+        val s = server ?: return@LaunchedEffect
         libraries = withContext(Dispatchers.IO) { runCatching { app.media.libraries(s) }.getOrDefault(emptyList()) }
     }
     fun openLibrary(l: MediaServer.Library) {
@@ -72,7 +76,7 @@ fun MediaPage(app: AppState) {
                 var start = 0
                 while (true) {
                     val (page, total) = runCatching { app.media.libraryItems(s, l.id, start, 500) }.getOrNull() ?: break
-                    all += page
+                    all += page.map { app.mineOnServer(it) }
                     start += page.size
                     if (page.isEmpty() || start >= total || start >= 5_000) break
                 }
@@ -85,7 +89,7 @@ fun MediaPage(app: AppState) {
         val id = if (i.isSeries) i.id else i.seriesId ?: return
         show = if (i.isSeries) i else i.copy(id = id, type = "Series", name = i.seriesName ?: i.name)
         episodes = null
-        scope.launch { episodes = withContext(Dispatchers.IO) { runCatching { app.media.episodes(s, id) }.getOrDefault(emptyList()) } }
+        scope.launch { episodes = withContext(Dispatchers.IO) { runCatching { app.media.episodes(s, id) }.getOrDefault(emptyList()) }.map { app.mineOnServer(it) } }
     }
     // Picked from Films, Series or an actor's page.
     LaunchedEffect(app.openMediaShow) {
@@ -104,19 +108,24 @@ fun MediaPage(app: AppState) {
     var requestsOf by remember { mutableStateOf<MediaServer.Server?>(null) }
     requestsOf?.let { s -> MyRequests(app, s) { requestsOf = null } }
 
+    var picking by remember { mutableStateOf(false) }
+    if (picking && server != null) PickSiloProfile(app, server) { picking = false }
+
     Column(Modifier.fillMaxSize().padding(24.dp)) {
         Text("Emby, Jellyfin & Silo", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
         Spacer(Modifier.height(10.dp))
         if (adding || app.mediaServers.isEmpty()) {
             SignInForm(app, canCancel = app.mediaServers.isNotEmpty(), onDone = {
                 adding = false
-                server = app.mediaServers.lastOrNull()
+                serverId = app.mediaServers.lastOrNull()?.id
+                // Which of its profiles are you?
+                if (app.mediaServers.lastOrNull()?.let { it.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND && !it.own } == true && !app.kids) picking = true
             }, onCancel = { adding = false })
             return@Column
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (app.mediaServers.size > 1) items(app.mediaServers, key = { "srv" + it.id }) { s ->
-                Pill("${s.label}: ${s.name}", selected = server?.id == s.id) { server = s; show = null }
+                Pill("${s.label}: ${s.name}", selected = server?.id == s.id) { serverId = s.id; show = null }
             }
             item { Pill("Carry on watching", selected = library == null && show == null) { library = null; show = null } }
             items(libraries, key = { it.id }) { l -> Pill(l.name, selected = library?.id == l.id && show == null) { openLibrary(l) } }
@@ -126,11 +135,19 @@ fun MediaPage(app: AppState) {
                     app.saveSoon()
                 }
             }
-            server?.takeIf { it.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND && !app.kids }?.let { s ->
+            server?.takeIf { it.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND && it.own }?.let { s ->
                 item { Pill("＋ My requests") { requestsOf = s } }
             }
+            if (!app.kids) server?.let { s ->
+                val person = com.titanejstudios.tuner.integrations.MediaWho.personOf(s.userName)
+                item {
+                    if (s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND) Pill(if (s.own) "👤 Watching as $person" else "👤 Choose your Silo profile", selected = !s.own) { picking = true }
+                    else if (s.own) Pill("👤 Watching as $person – stop") { app.watchAs(s.id, null) }
+                    else Pill("👤 Watch as $person") { app.useMediaSignIn(s.id) }
+                }
+            }
             item { Pill("＋ Add a server") { adding = true } }
-            server?.let { s -> item { Pill("Sign out of ${s.name}") { app.signOutMedia(s); server = app.mediaServers.firstOrNull() } } }
+            server?.let { s -> item { Pill("Sign out of ${s.name}") { app.signOutMedia(s); serverId = app.mediaServers.firstOrNull()?.id } } }
         }
         Spacer(Modifier.height(14.dp))
         val sh = show
@@ -258,6 +275,44 @@ fun MediaResumeTile(app: AppState, i: MediaServer.Item) {
 fun MediaNewTile(app: AppState, i: MediaServer.Item) {
     PosterTile(i.name, i.image, i.year?.toString() ?: if (i.isSeries) "TV" else null, width = 140.dp) {
         if (i.isSeries) app.page = Page.Media else app.playMedia(i)
+    }
+}
+
+/** Which of the account's Silo profiles is the person watching (or none: their place is kept in Flicker)? */
+@Composable
+private fun PickSiloProfile(app: AppState, s: MediaServer.Server, onClose: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var profiles by remember(s.id) { mutableStateOf<List<com.titanejstudios.tuner.integrations.SiloApi.Profile>?>(null) }
+    var problem by remember(s.id) { mutableStateOf<String?>(null) }
+    var pinFor by remember(s.id) { mutableStateOf<com.titanejstudios.tuner.integrations.SiloApi.Profile?>(null) }
+    var pin by remember(s.id) { mutableStateOf("") }
+    LaunchedEffect(s.id) {
+        val r = withContext(Dispatchers.IO) { runCatching { app.siloProfiles(s.id) } }
+        problem = r.exceptionOrNull()?.let { "Couldn't read the profiles: ${com.titanejstudios.tuner.integrations.SiloApi.reason(it)}" }
+        profiles = r.getOrDefault(emptyList())
+    }
+    fun pick(p: com.titanejstudios.tuner.integrations.SiloApi.Profile, code: String?) {
+        problem = null
+        scope.launch {
+            runCatching { app.pickSiloProfile(s.id, p, code) }
+                .onSuccess { if (it) onClose() else problem = "That PIN isn't right – try again" }
+                .onFailure { problem = "Couldn't open ${p.name}: ${com.titanejstudios.tuner.integrations.SiloApi.reason(it)}" }
+        }
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
+        Column(Modifier.clip(RoundedCornerShape(16.dp)).background(Panel).padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Who's ${app.profile?.name ?: "watching"} on ${s.name}?", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            val asking = pinFor
+            if (profiles == null) Text("Loading…", color = Soft, fontSize = 15.sp)
+            if (asking == null) profiles?.forEach { p -> Pill(p.name + if (p.hasPin) "  🔒" else "") { if (p.hasPin) pinFor = p else pick(p, null) } }
+            else {
+                OutlinedTextField(pin, { pin = it }, singleLine = true, placeholder = { Text("PIN for ${asking.name}") }, visualTransformation = PasswordVisualTransformation())
+                Pill("OK", selected = true) { pick(asking, pin.trim()); pin = "" }
+            }
+            problem?.let { Text("⚠ $it", color = Color(0xFFFF8A8A), fontSize = 15.sp) }
+            Pill("None of these – keep my place in Flicker") { app.watchAs(s.id, null); onClose() }
+            Pill("Close") { onClose() }
+        }
     }
 }
 

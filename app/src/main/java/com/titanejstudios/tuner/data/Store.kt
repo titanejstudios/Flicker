@@ -510,6 +510,20 @@ class Store(context: Context) {
     fun mediaServerToken(id: String): String? = prefs.getString("ms_token_$id", null)
     fun setMediaServerToken(id: String, token: String?) = prefs.edit().apply { if (token == null) remove("ms_token_$id") else putString("ms_token_$id", token) }.apply()
 
+    /** Who each profile is on each server (see MediaWho); null: from before they each had their own. Never in backups. */
+    var mediaWhoJson: String?
+        get() = prefs.getString("ms_who", null)
+        set(value) = prefs.edit().putString("ms_who", value).apply()
+
+    /** Profiles told where to pick theirs ("profile\tserver"). */
+    var mediaWhoTold: Set<String>
+        get() = prefs.getStringSet("ms_who_told", emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet("ms_who_told", value).apply()
+
+    /** Where a profile has got to on servers that aren't told (see MediaWho). */
+    fun mediaPlaces(profileId: String): String? = prefs.getString("mspriv_$profileId", null)
+    fun setMediaPlaces(profileId: String, json: String?) = prefs.edit().putString("mspriv_$profileId", json).apply()
+
     /** "auto" (converted to fit away from home) or "original". */
     var mediaServerQuality: String
         get() = prefs.getString("ms_quality", "auto") ?: "auto"
@@ -1435,7 +1449,7 @@ class Store(context: Context) {
 
     // ---------------- Backup & restore ----------------
 
-    private val notBackedUp = listOf("preview_channel_id", "watch_next_ids", "last_refresh_", "guide_extra_", "usage_", "bonus_", "schema", "dead_channels", "health_checked_at", "recordings", "watch_stats", "live_tab_rows", "plex_client_id", "flaky_streams", "db_tidy_at", "new_eps_checked_at", "crash_reported_at", "sport_auto_done", "sync_stamp_", "synced_at", "nas_backup_at", "update_checked_at", "update_dismissed", "vpn_", "device_mode", "link_device_id", "link_name", "downloads", "habits_", "widget_now", "football_team_list", "football_fixtures", "team_announced", "text_scale", "gdrive_", "cloud_", "yt_", "plex_user_", "watching_slots", "blocked_log_", "trakt_", "ms_token_", "ms_device_id", "ha_")
+    private val notBackedUp = listOf("preview_channel_id", "watch_next_ids", "last_refresh_", "guide_extra_", "usage_", "bonus_", "schema", "dead_channels", "health_checked_at", "recordings", "watch_stats", "live_tab_rows", "plex_client_id", "flaky_streams", "db_tidy_at", "new_eps_checked_at", "crash_reported_at", "sport_auto_done", "sync_stamp_", "synced_at", "nas_backup_at", "update_checked_at", "update_dismissed", "vpn_", "device_mode", "link_device_id", "link_name", "downloads", "habits_", "widget_now", "football_team_list", "football_fixtures", "team_announced", "text_scale", "gdrive_", "cloud_", "yt_", "plex_user_", "watching_slots", "blocked_log_", "trakt_", "ms_token_", "ms_who", "ms_device_id", "ha_")
 
     /** Every setting as JSON (playlists, profiles, favourites, PIN, reminders, guide fixes…). */
     fun exportBackup(): String {

@@ -197,6 +197,15 @@ class Config {
 
     // Emby and Jellyfin: the servers you've signed in to (this PC only, with their sign-in tokens).
     var mediaServersJson: String get() = more.optString("mediaServers", "[]"); set(v) { more.put("mediaServers", v) }
+    /** Who each profile is on each server, and its own places on servers that aren't told (see MediaWho). */
+    var mediaWho: String? get() = more.optString("mediaWho").ifEmpty { null }; set(v) { more.put("mediaWho", v) }
+    fun mediaPlaces(profile: String): Map<String, com.titanejstudios.tuner.integrations.MediaServer.Item> =
+        com.titanejstudios.tuner.integrations.MediaWho.placesFrom(more.optJSONObject("mediaPlaces")?.optString(profile))
+    fun setMediaPlaces(profile: String, places: Map<String, com.titanejstudios.tuner.integrations.MediaServer.Item>) {
+        val all = more.optJSONObject("mediaPlaces") ?: JSONObject()
+        all.put(profile, com.titanejstudios.tuner.integrations.MediaWho.placesToJson(places))
+        more.put("mediaPlaces", all)
+    }
     var mediaQuality: String get() = more.optString("mediaQuality", "auto"); set(v) { more.put("mediaQuality", v) }
     val mediaDeviceId: String get() = more.optString("mediaDeviceId").ifEmpty { java.util.UUID.randomUUID().toString().also { more.put("mediaDeviceId", it) } }
     var layoutAt: Long get() = more.optLong("layoutAt"); set(v) { more.put("layoutAt", v) }

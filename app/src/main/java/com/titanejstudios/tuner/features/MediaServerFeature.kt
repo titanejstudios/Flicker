@@ -6,6 +6,8 @@ import androidx.compose.runtime.setValue
 import com.titanejstudios.tuner.data.AppLog
 import com.titanejstudios.tuner.data.Store
 import com.titanejstudios.tuner.integrations.MediaServer
+import com.titanejstudios.tuner.integrations.MediaWho
+import com.titanejstudios.tuner.integrations.SiloApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,18 +17,97 @@ import kotlinx.coroutines.withContext
 
 /**
  * Your Emby and Jellyfin servers: signing in, Carry on watching, what's new, browsing a library,
- * search, and keeping each server up to date with where you got to.
+ * search, and keeping each server up to date with where you got to. Each profile is its own person
+ * there (see MediaWho).
  */
 class MediaServerFeature(private val store: Store, private val scope: CoroutineScope, private val cache: com.titanejstudios.tuner.data.VodCache) {
     val client = MediaServer(store.mediaDeviceId, "Flicker on " + android.os.Build.MODEL, com.titanejstudios.tuner.BuildConfig.VERSION_NAME)
 
-    var servers by mutableStateOf(MediaServer.serversFromJson(store.mediaServersJson) { store.mediaServerToken(it) }); private set
+    /** This device's sign-ins, whoever they're for (reading the library, posters and new keys go by these). */
+    private var accounts = MediaServer.serversFromJson(store.mediaServersJson) { store.mediaServerToken(it) }
+
+    /** Flicker's profile watching now. */
+    private var profile = store.profiles.let { l -> l.firstOrNull { it.id == store.activeProfileId } ?: l.first() }
+
+    private var who: Map<String, MediaWho.Who> = store.mediaWhoJson?.let { MediaWho.parse(it) } ?: run {
+        // From before each profile had its own: the sign-in stays with whoever's name is on it.
+        val grownUps = store.profiles.filter { !it.kids }.map { it.id to it.name }
+        accounts.mapNotNull { s -> MediaWho.ownerOf(s, grownUps)?.let { MediaWho.key(it, s.id) to MediaWho.of(s) } }.toMap()
+            .also { store.mediaWhoJson = MediaWho.toJson(it) }
+    }
+
+    /** This profile's places on servers that aren't told. */
+    private var places by mutableStateOf(MediaWho.placesFrom(store.mediaPlaces(profile.id)))
+
+    private fun mineOf(): List<MediaServer.Server> = accounts.map { MediaWho.asProfile(it, if (profile.kids) null else who[MediaWho.key(profile.id, it.id)]) }
+
+    /** The servers, as the profile watching. */
+    var servers by mutableStateOf(mineOf()); private set
+
+    private fun saveWho(map: Map<String, MediaWho.Who>) {
+        who = map
+        store.mediaWhoJson = MediaWho.toJson(map)
+        servers = mineOf()
+    }
+
+    /** Another profile: its own person on each server, and nothing left of the last one's. */
+    fun useProfile(p: com.titanejstudios.tuner.data.Profile) {
+        profile = p
+        refreshJob?.cancel()
+        refreshJob = null
+        browseJob?.cancel()
+        loading = false
+        resume = emptyList()
+        latest = emptyList()
+        browsing = null
+        library = null
+        libraryItems = emptyList()
+        show = null
+        episodes = emptyList()
+        requests = null
+        cancelProfileChoice()
+        places = MediaWho.placesFrom(store.mediaPlaces(p.id))
+        servers = mineOf()
+        refreshedAt = 0L
+    }
+
+    val profileId: String get() = profile.id
+
+    /** The profile watching was renamed, or made a child's. */
+    fun profileEdited(p: com.titanejstudios.tuner.data.Profile) {
+        profile = p
+        servers = mineOf()
+    }
+
+    /** A deleted profile's sign-ins and places go with it. */
+    fun forgetProfile(id: String) {
+        saveWho(who.filterKeys { !it.startsWith(id + "\t") })
+        store.setMediaPlaces(id, null)
+    }
+
+    /** [item] with this profile's own place on it (the server's, where it's signed in as itself). */
+    fun mine(item: MediaServer.Item): MediaServer.Item = if (server(item.serverId)?.own == true) item else MediaWho.mine(places, item)
+
+    /** One title as it is now, with this profile's place (on the IO thread). */
+    fun itemNow(s: MediaServer.Server, id: String): MediaServer.Item? = client.itemById(s, id)?.let { mine(it) }
+
+    /** Once for each profile: where to pick who it is on a server. */
+    private fun tellAboutWho() {
+        if (profile.kids) return
+        val s = servers.firstOrNull { !it.own && MediaWho.key(profile.id, it.id) !in store.mediaWhoTold } ?: return
+        store.mediaWhoTold = store.mediaWhoTold + MediaWho.key(profile.id, s.id)
+        onNotice("${profile.name} hasn't picked who they are on ${s.label} – Settings › Emby, Jellyfin & Silo")
+    }
 
     init {
         // Silo renews its keys by itself: keep the new one (it never goes in backups either).
         client.silo.onTokens = { id, token ->
-            store.setMediaServerToken(id, token)
-            scope.launch(Dispatchers.Main) { servers = servers.map { if (it.id == id) it.copy(token = token) else it } }
+            val kept = store.mediaServerToken(id)?.let { SiloApi.Auth.withKeysOf(it, token) } ?: token
+            store.setMediaServerToken(id, kept)
+            scope.launch(Dispatchers.Main) {
+                accounts = accounts.map { if (it.id == id) it.copy(token = SiloApi.Auth.withKeysOf(it.token, token)) else it }
+                servers = mineOf()
+            }
         }
     }
 
@@ -84,14 +165,77 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
     private var pendingDone: (() -> Unit)? = null
 
     private fun signedIn(s: MediaServer.Server) {
-        store.setMediaServerToken(s.id, s.token)
-        servers = servers.filter { it.id != s.id } + s
-        save()
-        forgetTitles()
+        val before = accounts.firstOrNull { it.id == s.id }
+        val silo = s.kind == SiloApi.KIND
         status = null
-        AppLog.info("${s.label}: signed in to ${s.name} as ${s.userName}")
+        AppLog.info("${s.label}: signed in to ${s.name}")
+        val others = who.filterKeys { it != MediaWho.key(profile.id, s.id) }
+        val mine = if (profile.kids) emptyMap() else mapOf(MediaWho.key(profile.id, s.id) to MediaWho.of(s))
+        // Somebody else's own user on a Jellyfin or Emby that's here already: just theirs.
+        if (before != null && !silo && before.userId != s.userId) {
+            saveWho(others + mine)
+            onNotice("${profile.name} now watches on ${s.label} as ${s.userName}")
+            refresh(force = true)
+            return
+        }
+        store.setMediaServerToken(s.id, s.token)
+        accounts = accounts.filter { it.id != s.id } + s
+        save()
+        saveWho(
+            others.filter { (k, w) ->
+                // (A PIN only counts for the sign-in it was given to; another account's profiles aren't on this one.)
+                !silo || !k.endsWith("\t" + s.id) || (w.userId == s.userId && SiloApi.Auth.decode(w.token)?.profileToken == null)
+            }.mapValues { (k, w) -> if (!silo && k.endsWith("\t" + s.id) && w.userId == s.userId) MediaWho.of(s) else w } + mine,
+        )
+        forgetTitles()
         tellTitles = true
         onNotice("Signed in to ${s.label} as ${s.userName.substringAfter(" · ")}" + " – now reading its films and shows")
+        refresh(force = true)
+    }
+
+    /** Choosing for somebody already signed in (so giving up doesn't sign the device out). */
+    var changing by mutableStateOf(false); private set
+
+    /** Which of the account's Silo profiles is this Flicker profile? */
+    fun pickProfile(s: MediaServer.Server) {
+        val account = accounts.firstOrNull { it.id == s.id } ?: return
+        val asking = profile.id
+        status = null
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { client.silo.profiles(account) } }
+            if (profile.id != asking) return@launch
+            r.onSuccess {
+                status = null
+                changing = true
+                profileChoice = MediaServer.NeedsProfile(account, it)
+            }.onFailure {
+                AppLog.warn("Silo: couldn't read the profiles", it)
+                status = "Couldn't read the profiles: ${SiloApi.reason(it)}"
+            }
+        }
+    }
+
+    /** This profile is nobody on [serverId]: its place is kept in Flicker. */
+    fun beNobody(serverId: String) {
+        profileChoice = null
+        changing = false
+        status = null
+        saveWho(who - MediaWho.key(profile.id, serverId))
+        store.mediaWhoTold = store.mediaWhoTold + MediaWho.key(profile.id, serverId)
+        changedWho()
+    }
+
+    /** Jellyfin or Emby: this profile is the user the device signed in as. */
+    fun useSignIn(s: MediaServer.Server) {
+        val account = accounts.firstOrNull { it.id == s.id } ?: return
+        saveWho(who + (MediaWho.key(profile.id, s.id) to MediaWho.of(account)))
+        changedWho()
+    }
+
+    private fun changedWho() {
+        refreshJob?.cancel()
+        refreshJob = null
+        resume = emptyList()
         refresh(force = true)
     }
 
@@ -112,6 +256,14 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
                     return@onSuccess
                 }
                 profileChoice = null
+                if (changing) {
+                    changing = false
+                    status = null
+                    saveWho(who + (MediaWho.key(profile.id, s.id) to MediaWho.of(s)))
+                    onNotice("${profile.name} now watches on ${s.label} as ${p.name}")
+                    changedWho()
+                    return@onSuccess
+                }
                 signedIn(s)
                 pendingDone?.invoke()
                 pendingDone = null
@@ -125,16 +277,21 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
     private var openingProfile = false
 
     fun cancelProfileChoice() {
-        profileChoice?.let { c -> scope.launch(Dispatchers.IO) { client.silo.signOut(c.server) } }
+        if (!changing) profileChoice?.let { c -> scope.launch(Dispatchers.IO) { client.silo.signOut(c.server) } }
+        changing = false
         profileChoice = null
         status = null
     }
 
     fun remove(s: MediaServer.Server) {
-        scope.launch(Dispatchers.IO) { client.signOut(s) }
+        // (For everybody: each Jellyfin or Emby user's own sign-in too.)
+        val all = (listOfNotNull(accounts.firstOrNull { it.id == s.id }) + if (s.kind == SiloApi.KIND) emptyList() else
+            who.filterKeys { it.endsWith("\t" + s.id) }.values.map { MediaWho.asProfile(s, it) }).distinctBy { it.token }
+        scope.launch(Dispatchers.IO) { all.forEach { client.signOut(it) } }
         store.setMediaServerToken(s.id, null)
-        servers = servers.filter { it.id != s.id }
+        accounts = accounts.filter { it.id != s.id }
         save()
+        saveWho(who.filterKeys { !it.endsWith("\t" + s.id) })
         resume = resume.filter { it.serverId != s.id }
         latest = latest.filter { it.serverId != s.id }
         forgetTitles()
@@ -142,7 +299,7 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
     }
 
     private fun save() {
-        store.mediaServersJson = MediaServer.serversToJson(servers, withTokens = false)
+        store.mediaServersJson = MediaServer.serversToJson(accounts, withTokens = false)
     }
 
     fun clearStatus() {
@@ -165,20 +322,22 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         if (!force && System.currentTimeMillis() - refreshedAt < 120_000) return
         refreshedAt = System.currentTimeMillis()
         loading = true
+        tellAboutWho()
+        val kept = places
         refreshJob = scope.launch {
             val list = servers
             val (r, l) = withContext(Dispatchers.IO) {
                 val r = ArrayList<MediaServer.Item>()
                 val l = ArrayList<MediaServer.Item>()
                 for (s in list) {
-                    runCatching {
+                    if (!s.own) r += MediaWho.going(kept, s.id) else runCatching {
                         val part = client.resume(s)
                         val next = runCatching { client.nextUp(s) }.getOrDefault(emptyList())
                             .filter { n -> part.none { it.seriesId != null && it.seriesId == n.seriesId } }
                         r += part
                         r += next
                     }.onFailure { AppLog.warn("${s.label}: couldn't read Carry on watching from ${s.name}", it) }
-                    runCatching { l += client.latest(s) }.onFailure { AppLog.warn("${s.label}: couldn't read what's new on ${s.name}", it) }
+                    runCatching { l += client.latest(s).map { if (s.own) it else MediaWho.mine(kept, it) } }.onFailure { AppLog.warn("${s.label}: couldn't read what's new on ${s.name}", it) }
                 }
                 r to l
             }
@@ -223,11 +382,11 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
 
     /** The saved titles straight away, then the server's if they're over 6 hours old. */
     fun loadTitles() {
-        val from = servers
+        val from = accounts
         if (from.isEmpty() || titlesJob?.isActive == true) return
         val now = System.currentTimeMillis()
         if (now - titlesAt < TITLES_FOR_MS || now - titlesTriedAt < 10 * 60_000L) return
-        com.titanejstudios.tuner.integrations.SiloPosters.ask = { on, id -> servers.firstOrNull { it.id == on }?.let { client.itemById(it, id)?.image } }
+        com.titanejstudios.tuner.integrations.SiloPosters.ask = { on, id -> accounts.firstOrNull { it.id == on }?.let { client.itemById(it, id)?.image } }
         // Boxes that give Flicker little memory keep the newest few thousand.
         val most = if (com.titanejstudios.tuner.smallMemory) 3_000 else 20_000
         val what = from.map { it.label }.distinct().joinToString(" and ")
@@ -320,7 +479,7 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
                     libraryStatus = "Couldn't load ${l.name}: ${MediaServer.reason(it)}"
                     return@launch
                 }
-                libraryItems = libraryItems + page
+                libraryItems = libraryItems + page.map { mine(it) }
                 libraryStatus = if (libraryItems.isEmpty()) "${l.name} is empty" else null
                 start += page.size
                 if (page.isEmpty() || start >= total || start >= 5_000) break
@@ -334,7 +493,7 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         show = if (item.isSeries) item else item.copy(id = seriesId, type = "Series", name = item.seriesName ?: item.name)
         episodes = emptyList()
         scope.launch {
-            episodes = withContext(Dispatchers.IO) { runCatching { client.episodes(s, seriesId) }.getOrDefault(emptyList()) }
+            episodes = withContext(Dispatchers.IO) { runCatching { client.episodes(s, seriesId) }.getOrDefault(emptyList()) }.map { mine(it) }
         }
     }
 
@@ -360,13 +519,21 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
     /** Films, series and episodes on every server matching [q] (on the IO thread). */
     fun searchNow(q: String): List<MediaServer.Item> = servers.flatMap { s ->
         runCatching { client.search(s, q) }.onFailure { AppLog.warn("${s.label}: search failed on ${s.name}", it) }.getOrDefault(emptyList())
-    }
+    }.map { mine(it) }
 
     // ---------------- Playing ----------------
 
-    /** What's playing now: (server, item, session id). */
+    /** What's playing now: (server, item, session id), and whose it is (it stays theirs if the profile changes). */
     var playing: Triple<MediaServer.Server, MediaServer.Item, String>? = null
         private set
+    private var playingFor = ""
+
+    /** Keeps where [profileId] has got to in Flicker, for a server that isn't told. */
+    private fun keepPlace(profileId: String, change: (Map<String, MediaServer.Item>) -> Map<String, MediaServer.Item>) {
+        val all = change(if (profileId == profile.id) places else MediaWho.placesFrom(store.mediaPlaces(profileId)))
+        store.setMediaPlaces(profileId, MediaWho.placesToJson(all))
+        if (profileId == profile.id) places = all
+    }
 
     /** The address to play [item] at: the original file at home, converted to fit away (Settings). */
     fun urlFor(s: MediaServer.Server, item: MediaServer.Item, session: String): Pair<String, List<String>> {
@@ -382,12 +549,19 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
 
     fun startedPlaying(s: MediaServer.Server, item: MediaServer.Item, session: String, positionMs: Long) {
         playing = Triple(s, item, session)
+        playingFor = profile.id
         scope.launch(Dispatchers.IO) { client.started(s, item.id, positionMs, session) }
     }
 
     /** Where you've got to; [stopped] when you've finished or left it. */
     fun report(positionMs: Long, durationMs: Long, paused: Boolean, stopped: Boolean) {
         val (s, item, session) = playing ?: return
+        if (!s.own) {
+            val at = positionMs + if (s.kind == SiloApi.KIND) client.silo.offsetMs(session) else 0L
+            // (Silo's picture links run out: kept by name.)
+            val i = if (s.kind == SiloApi.KIND && item.image?.startsWith("http") == true) com.titanejstudios.tuner.integrations.SiloPosters.named(item) else item
+            keepPlace(playingFor) { MediaWho.mark(it, i, at, durationMs, System.currentTimeMillis()) }
+        }
         scope.launch(Dispatchers.IO) {
             if (stopped) {
                 client.stopped(s, item.id, positionMs, session)
@@ -407,6 +581,7 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
 
     fun markWatched(item: MediaServer.Item, watched: Boolean) {
         val s = server(item.serverId) ?: return
+        if (!s.own) keepPlace(profile.id) { MediaWho.watched(it, item, watched, System.currentTimeMillis()) }
         scope.launch {
             withContext(Dispatchers.IO) { if (watched) client.markWatched(s, item.id) else client.markUnwatched(s, item.id) }
             if (watched) resume = resume.filter { it.id != item.id }

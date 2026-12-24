@@ -2106,6 +2106,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     internal fun loadSettingsFromStore() {
         profiles = store.profiles
         activeProfile = profiles.firstOrNull { it.id == store.activeProfileId } ?: profiles.first()
+        // (A backup restored: perhaps another profile.)
+        if (media.profileId != activeProfile.id) media.useProfile(activeProfile)
         favourites = store.favourites(activeProfile.id)
         favouriteSet = favourites.toSet()
         plexPrivate = com.titanejstudios.tuner.data.PlexPrivate.parse(store.plexPrivate(activeProfile.id))
@@ -3713,6 +3715,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             youtube.useProfile(p.id)
             loadLanguages()
             plexFeature.useUser(store.plexUserOf(p.id)?.third)
+            media.useProfile(p)
             favourites = store.favourites(p.id)
             favouriteSet = favourites.toSet()
             taste = Taste.fromJson(store.taste(p.id))
@@ -3728,6 +3731,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             unlocked = false
             timesUp = false
             stopPlayback()
+            if (!SafeMode.active) media.refresh(force = true)
             refreshYouTube()
             recomputeVisible()
             publishFavouritesRow()
@@ -3759,6 +3763,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         profilesChanged()
         if (p.id == activeProfile.id) {
             activeProfile = p
+            media.profileEdited(p)
             recomputeVisible()
             refreshYouTube()
         }
@@ -3775,6 +3780,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
         profiles = profiles.filter { it.id != p.id }
         store.profiles = profiles
+        media.forgetProfile(p.id)
         com.titanejstudios.tuner.ui.ProfilePhotos.file(p.id)?.delete()
         store.profilesGone = store.profilesGone + (p.name.trim().lowercase() to System.currentTimeMillis())
         profilesChanged()

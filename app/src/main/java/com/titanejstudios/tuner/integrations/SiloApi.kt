@@ -33,6 +33,13 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
                 val o = JSONObject(token.removePrefix(PREFIX))
                 Auth(o.getString("a"), o.getString("r"), o.optString("p").takeIf { it.isNotBlank() && it != "null" }, o.optString("pt").takeIf { it.isNotBlank() && it != "null" })
             }.getOrNull()
+
+            /** [token]'s profile, with the key of [newer] (one sign-in, whoever's watching). */
+            fun withKeysOf(token: String, newer: String): String {
+                val mine = decode(token) ?: return token
+                val keys = decode(newer) ?: return token
+                return mine.copy(access = keys.access, refresh = keys.refresh).encode()
+            }
         }
     }
 
@@ -45,8 +52,9 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
     /** The newest token of each server (a renewed key, before the saved Server catches up). */
     private val tokens = ConcurrentHashMap<String, String>()
 
+    // (Only the key comes from a renewal: the profile is always the one [s] is for.)
     private fun auth(s: MediaServer.Server): Auth =
-        Auth.decode(tokens[s.id] ?: s.token) ?: throw IOException("Sign in to ${s.name} again")
+        Auth.decode(tokens[s.id]?.let { Auth.withKeysOf(s.token, it) } ?: s.token) ?: throw IOException("Sign in to ${s.name} again")
 
     // ---------------- Signing in ----------------
 
@@ -97,7 +105,6 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
             proof = o.optString("profile_token").ifBlank { null }
         }
         val token = auth(s).copy(profileId = p.id, profileToken = proof).encode()
-        tokens[s.id] = token
         return s.copy(token = token, userName = s.userName.substringBefore(" · ") + " · " + p.name)
     }
 
@@ -109,10 +116,10 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
     // ---------------- Home and browsing ----------------
 
     /** Carry on watching and Next up, from the Home page's sections. */
-    fun resume(s: MediaServer.Server): List<MediaServer.Item> =
+    fun resume(s: MediaServer.Server): List<MediaServer.Item> = if (!s.own) emptyList() else
         homeCards(s).filter { it.second == "in_progress" }.map { it.first }
 
-    fun nextUp(s: MediaServer.Server): List<MediaServer.Item> =
+    fun nextUp(s: MediaServer.Server): List<MediaServer.Item> = if (!s.own) emptyList() else
         homeCards(s).filter { it.second == "next_up" }.map { it.first }
 
     fun latest(s: MediaServer.Server): List<MediaServer.Item> {
@@ -123,10 +130,12 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
     }
 
     // Home's cards are read once for both rows (each row asks within a moment of the other).
+    private fun homeKey(s: MediaServer.Server) = s.id + "|" + Auth.decode(s.token)?.profileId
+
     private val homeCache = ConcurrentHashMap<String, Pair<Long, List<Pair<MediaServer.Item, String>>>>()
 
     private fun homeCards(s: MediaServer.Server): List<Pair<MediaServer.Item, String>> {
-        homeCache[s.id]?.let { (at, cards) -> if (System.currentTimeMillis() - at < 20_000) return cards }
+        homeCache[homeKey(s)]?.let { (at, cards) -> if (System.currentTimeMillis() - at < 20_000) return cards }
         val sections = objects(JSONObject(get(s, "/api/v2/home/sections?item_limit=30&poster_width=300&backdrop_width=960")).optJSONArray("sections"))
         val cards = sections.flatMap { sec ->
             objects(sec.optJSONArray("items")).mapNotNull { c ->
@@ -134,7 +143,7 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
                 item(s, c)?.let { it to source }
             }
         }.distinctBy { it.first.id }
-        homeCache[s.id] = System.currentTimeMillis() to cards
+        homeCache[homeKey(s)] = System.currentTimeMillis() to cards
         return cards
     }
 
@@ -204,9 +213,10 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
                     seriesName = seriesName, seriesId = seriesId, season = e.optInt("season_number"), episode = e.optInt("episode_number"),
                     year = null, overview = e.optString("overview").ifBlank { null },
                     image = e.optString("still_url").ifBlank { null }?.let { abs(s, it) } ?: poster, backdrop = null,
-                    positionMs = ((ud?.optDouble("position_seconds", 0.0) ?: 0.0) * 1000).toLong(),
+                    // (Nobody's sign-in: where somebody else got to isn't yours to see.)
+                    positionMs = if (!s.own) 0L else ((ud?.optDouble("position_seconds", 0.0) ?: 0.0) * 1000).toLong(),
                     durationMs = e.optLong("runtime") * 60_000L,
-                    played = ud?.optBoolean("played") == true, lastPlayedMs = 0L, rating = null,
+                    played = s.own && ud?.optBoolean("played") == true, lastPlayedMs = 0L, rating = null,
                 )
             }
         }
@@ -218,12 +228,12 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
 
     fun markWatched(s: MediaServer.Server, itemId: String) {
         send(s, "POST", "/api/v2/watched/${enc(itemId)}", "{}")
-        homeCache.remove(s.id)
+        homeCache.remove(homeKey(s))
     }
 
     fun markUnwatched(s: MediaServer.Server, itemId: String) {
         send(s, "DELETE", "/api/v2/watched/${enc(itemId)}", null)
-        homeCache.remove(s.id)
+        homeCache.remove(homeKey(s))
     }
 
     fun itemById(s: MediaServer.Server, id: String): MediaServer.Item? =
@@ -327,7 +337,7 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         val installation = caps.optString("installation_id").ifBlank { throw IOException("${s.name} can't play to apps yet") }
         val versions = objects(JSONObject(get(s, "/api/v2/catalog/items/${enc(itemId)}/versions")).optJSONArray("items"))
         val file = versions.firstOrNull()?.optString("file_id")?.ifBlank { null } ?: throw IOException("${s.name} has no file for that")
-        val body = startBody(installation, file, profile, positionMs)
+        val body = startBody(installation, file, profile, positionMs, keep = s.own)
         val d = JSONObject(send(s, "POST", "/api/v2/playback/start", body.toString()))
         if (d.optString("outcome") != "playable") {
             val t = d.optJSONObject("terminal")
@@ -348,6 +358,9 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         return Play(abs(s, stream.optString("url")), startMs, session, note)
     }
 
+    /** How far into the title the playing [session]'s stream starts. */
+    fun offsetMs(session: String): Long = running[session]?.offsetMs ?: 0L
+
     /** Where you've got to in the playing [session]. */
     fun progress(s: MediaServer.Server, session: String, positionMs: Long, paused: Boolean) {
         val r = running[session] ?: return
@@ -364,11 +377,11 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         val body = JSONObject().put("installation_id", r.installation).put("stop_id", UUID.randomUUID().toString())
             .put("sequence", r.sequence).put("position", (positionMs + r.offsetMs) / 1000.0).put("is_paused", false)
         send(s, "DELETE", "/api/v2/playback/${enc(session)}", body.toString())
-        homeCache.remove(s.id)
+        homeCache.remove(homeKey(s))
     }
 
     /** The start request: this device and what it plays (protocol 3, as Silo's own Android TV app sends). */
-    internal fun startBody(installation: String, fileId: String, profileId: String, positionMs: Long): JSONObject {
+    internal fun startBody(installation: String, fileId: String, profileId: String, positionMs: Long, keep: Boolean = true): JSONObject {
         val video = JSONArray(listOf("h264", "hevc"))
         val audio = JSONArray(listOf("aac", "ac3", "eac3", "mp3"))
         fun decode(codec: String, profiles: List<String>, depths: List<Int>) = JSONObject()
@@ -390,7 +403,8 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
             .put("quality_preference", "auto")
             .put("subtitle_fidelity_preference", "compatible")
             .put("start_position", positionMs / 1000.0)
-            .put("progress_persistence", "server")
+            // ("client": Silo saves no place or history for this play – Flicker keeps it.)
+            .put("progress_persistence", if (keep) "server" else "client")
             .put(
                 "client_capabilities", JSONObject()
                     .put("video_evidence", "declared").put("audio_evidence", "declared")
@@ -439,10 +453,10 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
             image = (c.optString("series_poster_url").takeIf { episode && it.isNotBlank() } ?: c.optString("poster_url").ifBlank { null })?.let { abs(s, it) },
             backdrop = c.optString("backdrop_url").ifBlank { null }?.let { abs(s, it) },
             // (A title's own page has where you got to under "user_data".)
-            positionMs = ((if (c.has("position_seconds")) c else c.optJSONObject("user_data") ?: c).optDouble("position_seconds", 0.0) * 1000).toLong(),
+            positionMs = if (!s.own) 0L else ((if (c.has("position_seconds")) c else c.optJSONObject("user_data") ?: c).optDouble("position_seconds", 0.0) * 1000).toLong(),
             durationMs = (c.optDouble("duration_seconds", 0.0) * 1000).toLong().takeIf { it > 0 } ?: c.optLong("runtime") * 60_000L,
-            played = state?.optBoolean("played") == true,
-            lastPlayedMs = parseTime(c.optString("progress_updated_at")),
+            played = s.own && state?.optBoolean("played") == true,
+            lastPlayedMs = if (!s.own) 0L else parseTime(c.optString("progress_updated_at")),
             rating = c.optString("content_rating").ifBlank { null },
             genres = c.optJSONArray("genres")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty(),
             score = c.optDouble("rating_imdb", 0.0).takeIf { it > 0 } ?: c.optDouble("rating_tmdb", 0.0).takeIf { it > 0 },

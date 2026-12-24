@@ -36,6 +36,8 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
         val userId: String,
         val userName: String,
         val token: String,
+        /** Signed in as the person watching; false: somebody else's (see [MediaWho]) – nothing of theirs is shown, or added to. */
+        val own: Boolean = true,
     ) {
         /** "Emby" or "Jellyfin". */
         val label: String get() = labelOf(kind)
@@ -151,11 +153,11 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
     // ---------------- What's on the server ----------------
 
     /** Carry on watching: part-watched films and episodes, most recent first. */
-    fun resume(s: Server, limit: Int = 20): List<Item> = if (s.kind == SiloApi.KIND) silo.resume(s) else
+    fun resume(s: Server, limit: Int = 20): List<Item> = if (!s.own) emptyList() else if (s.kind == SiloApi.KIND) silo.resume(s) else
         items(s, JSONObject(get(s.url, "/Users/${s.userId}/Items/Resume?Limit=$limit&MediaTypes=Video&Recursive=true&Fields=$FIELDS&EnableImageTypes=Primary,Backdrop,Thumb", s.token)))
 
     /** Next up: the next episode of series you're part-way through. */
-    fun nextUp(s: Server, limit: Int = 20): List<Item> = if (s.kind == SiloApi.KIND) silo.nextUp(s) else
+    fun nextUp(s: Server, limit: Int = 20): List<Item> = if (!s.own) emptyList() else if (s.kind == SiloApi.KIND) silo.nextUp(s) else
         items(s, JSONObject(get(s.url, "/Shows/NextUp?UserId=${s.userId}&Limit=$limit&Fields=$FIELDS", s.token)))
 
     /** Recently added films and series. */
@@ -247,30 +249,34 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
     /** Started playing (so the server shows it as playing and keeps your place). */
     fun started(s: Server, itemId: String, positionMs: Long, session: String) {
         // (Silo's start already told it.)
-        if (s.kind == SiloApi.KIND) return
+        if (s.kind == SiloApi.KIND || !s.own) return
         runCatching { post(s.url, "/Sessions/Playing", s.token, progressJson(itemId, positionMs, false, session).toString()) }
     }
 
     /** Where you've got to (every so often while playing, and when paused). */
     fun progress(s: Server, itemId: String, positionMs: Long, paused: Boolean, session: String) {
         if (s.kind == SiloApi.KIND) return runCatching { silo.progress(s, session, positionMs, paused) }.let { }
+        if (!s.own) return
         runCatching { post(s.url, "/Sessions/Playing/Progress", s.token, progressJson(itemId, positionMs, paused, session).toString()) }
     }
 
     /** Stopped: the server saves your place (or marks it watched if you got to the end). */
     fun stopped(s: Server, itemId: String, positionMs: Long, session: String) {
         if (s.kind == SiloApi.KIND) return runCatching { silo.stopped(s, session, positionMs) }.let { }
+        if (!s.own) return
         runCatching { post(s.url, "/Sessions/Playing/Stopped", s.token, progressJson(itemId, positionMs, false, session).toString()) }
     }
 
     /** Marks a film or episode as watched. */
     fun markWatched(s: Server, itemId: String) {
+        if (!s.own) return
         if (s.kind == SiloApi.KIND) return runCatching { silo.markWatched(s, itemId) }.let { }
         runCatching { post(s.url, "/Users/${s.userId}/PlayedItems/$itemId", s.token, "") }
     }
 
     /** Marks a film or episode as not watched. */
     fun markUnwatched(s: Server, itemId: String) {
+        if (!s.own) return
         if (s.kind == SiloApi.KIND) return runCatching { silo.markUnwatched(s, itemId) }.let { }
         runCatching { request(s.url, "/Users/${s.userId}/PlayedItems/$itemId", s.token, "DELETE", null) }
     }
@@ -354,10 +360,10 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
             overview = o.optString("Overview").ifEmpty { null },
             image = image,
             backdrop = backdrop,
-            positionMs = (user?.optLong("PlaybackPositionTicks") ?: 0L) / 10_000L,
+            positionMs = if (!s.own) 0L else (user?.optLong("PlaybackPositionTicks") ?: 0L) / 10_000L,
             durationMs = o.optLong("RunTimeTicks") / 10_000L,
-            played = user?.optBoolean("Played") == true,
-            lastPlayedMs = user?.optString("LastPlayedDate")?.let { parseDate(it) } ?: 0L,
+            played = s.own && user?.optBoolean("Played") == true,
+            lastPlayedMs = user?.takeIf { s.own }?.optString("LastPlayedDate")?.let { parseDate(it) } ?: 0L,
             rating = o.optString("OfficialRating").ifEmpty { null },
             genres = o.optJSONArray("Genres")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty(),
             score = o.optDouble("CommunityRating", 0.0).takeIf { it > 0 },
