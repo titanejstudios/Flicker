@@ -127,7 +127,9 @@ internal fun PosterCard(
     ) { focused ->
         // "#1 Cheerleader Camp - 2010" → "#1 Cheerleader Camp", with 2010 underneath.
         val (clean, year) = remember(title) { com.titanejstudios.tuner.integrations.Tmdb.cleanTitle(title).let { (t, y) -> t.trim('"', '\'', ' ').ifBlank { title } to y } }
-        Column(Modifier.fillMaxWidth().padding(if (focused) 4.dp else 0.dp)) {
+        // On Films & TV on the TV every card's the same height, highlighted or not (see BrowseHero).
+        val compact = report != null
+        Column(Modifier.fillMaxWidth().padding(if (compact) 3.dp else if (focused) 4.dp else 0.dp)) {
             Box(
                 Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp))
                     .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF26335C), Color(0xFF0B0E12)))),
@@ -152,7 +154,9 @@ internal fun PosterCard(
                     ProgressBar(progress, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp))
                 }
             }
-            Text(
+            val line = listOfNotNull(year?.toString(), caption).joinToString("  ·  ")
+            if (compact) PosterWords(clean, line, bright = focused)
+            else Text(
                 clean,
                 color = Color.White,
                 fontSize = 14.sp,
@@ -160,8 +164,7 @@ internal fun PosterCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
             )
-            val line = listOfNotNull(year?.toString(), caption).joinToString("  ·  ")
-            if (line.isNotEmpty()) {
+            if (!compact && line.isNotEmpty()) {
                 Text(line, color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))
             }
         }
@@ -1319,20 +1322,20 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.streamRows(
         val r = rows[svc] ?: continue
         if (r.top.isNotEmpty()) {
             item(key = "th-" + svc.key) {
-                Text(r.topLabel, color = Color.White, fontSize = titleSize, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                RowHeading(r.topLabel, titleSize)
             }
             item(key = "tr-" + svc.key) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PosterRow(6.dp) {
                     items(r.top.size) { i -> RankedTile(i + 1, r.top[i], tileWidth) { vm.openLikePickInfo(r.top[i]) } }
                 }
             }
         }
         if (r.rest.isNotEmpty()) {
             item(key = "sh-" + svc.key) {
-                Text("Popular on ${svc.name}", color = Color.White, fontSize = titleSize, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                RowHeading("Popular on ${svc.name}", titleSize)
             }
             item(key = "sr-" + svc.key) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PosterRow(10.dp) {
                     items(r.rest.size) { i -> LikeTile(r.rest[i], tileWidth) { vm.openLikePickInfo(r.rest[i]) } }
                 }
             }
@@ -1362,6 +1365,7 @@ internal fun RankedTile(rank: Int, pick: com.titanejstudios.tuner.LikePick, widt
  * Recently added, Popular on Netflix / Apple TV+ / …, Top rated and your provider's categories.
  * "☰ Categories" opens the old list-and-grid view.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun <T> TvBrowse(
     info: PhoneCatalogueInfo<T>,
@@ -1404,7 +1408,8 @@ private fun <T> TvBrowse(
     val rowsFocus = remember { FocusRequester() }
     // The big panel at the top follows the highlighted poster (BrowseHero); until one's highlighted,
     // one of the popular titles you have.
-    val browseFocus = remember(info.isSeries) { BrowseFocus(info.isSeries) }
+    val rowSpec = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+    val browseFocus = remember(info.isSeries, rowSpec) { BrowseFocus(info.isSeries, rowSpec) }
     LaunchedEffect(hero.firstOrNull()?.pick?.part?.title) {
         val p = hero.firstOrNull()?.pick ?: return@LaunchedEffect
         if (browseFocus.target == null) {
@@ -1474,7 +1479,7 @@ private fun <T> TvBrowse(
             if (found.isEmpty() && plexExtra.isEmpty()) {
                 CenterMessage(if (plexFound == null) "Searching…" else "Nothing found for \"$query\"")
             } else LazyVerticalGrid(
-                columns = GridCells.Adaptive(140.dp),
+                columns = GridCells.Adaptive(112.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.weight(1f),
@@ -1490,21 +1495,29 @@ private fun <T> TvBrowse(
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         // A fixed height, so the rows don't move as the panel's words change.
         Box(Modifier.fillMaxWidth().height(196.dp).padding(top = 4.dp)) { HeroDetails(vm, browseFocus, heroShown) }
-        LazyColumn(Modifier.weight(1f).focusRequester(rowsFocus), state = listState, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f)) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        // A whole row fits, whatever the space; the highlighted one lines up with its title at the top.
+        val tileWidth = browseTileWidth(maxHeight, density)
+        val headroom = with(density) { browseHeadingHeight(density).toPx() }
+        val rowsSpec = remember(rowSpec, headroom) { rowTitleSpec(rowSpec, headroom) }
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowsSpec) {
+        LazyColumn(Modifier.fillMaxSize().focusRequester(rowsFocus), state = listState, verticalArrangement = Arrangement.spacedBy(ROW_GAP), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
             // Carry on watching: your provider's and your Plex's, part-watched.
             val plexGoing = vm.myPlexItems.filter { (it.subtitle?.let { s -> Regex("^S\\d+ E\\d+").containsMatchIn(s) } == true) == info.isSeries }
             if (continueEntries.isNotEmpty() || plexGoing.isNotEmpty()) {
-                item(key = "h-cont") { Text("Carry on watching", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+                item(key = "h-cont") { RowHeading("Carry on watching", 20.sp) }
                 item(key = "r-cont") {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PosterRow(12.dp) {
                         items(plexGoing.size) { pi ->
                             val it = plexGoing[pi]
                             PosterCard(
                                 title = it.title, image = it.image,
                                 caption = listOfNotNull(it.subtitle?.substringBefore("  "), "Plex").joinToString(" · "),
                                 progress = if (it.durationMs > 0) it.viewOffsetMs.toFloat() / it.durationMs else null,
-                                onClick = { vm.openPlexItemInfo(it) }, modifier = Modifier.width(140.dp),
-                                heroNote = it.subtitle?.substringBefore("  "), yours = true,
+                                onClick = { vm.openPlexItemInfo(it) }, modifier = Modifier.width(tileWidth),
+                                // (A film's is its year, which the panel shows already.)
+                                heroNote = it.subtitle?.substringBefore("  ")?.takeIf { info.isSeries }, yours = true,
                             )
                         }
                         items(continueEntries.size) { ci ->
@@ -1513,7 +1526,7 @@ private fun <T> TvBrowse(
                                 title = e.title, image = e.poster,
                                 caption = e.subtitle ?: "${clock(e.positionMs)} of ${clock(e.durationMs)}",
                                 progress = if (e.durationMs > 0) e.positionMs.toFloat() / e.durationMs else null,
-                                onClick = { onResume(e) }, modifier = Modifier.width(140.dp),
+                                onClick = { onResume(e) }, modifier = Modifier.width(tileWidth),
                                 heroNote = e.subtitle ?: "${clock(e.positionMs)} of ${clock(e.durationMs)}",
                             )
                         }
@@ -1524,26 +1537,26 @@ private fun <T> TvBrowse(
             fun row(name: String, list: List<T>) {
                 if (list.isEmpty()) return
                 val n = rowNo++
-                item(key = "h$n") { Text(name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+                item(key = "h$n") { RowHeading(name, 20.sp) }
                 item(key = "r$n") {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(list.size) { i -> tile(list[i], Modifier.width(140.dp)) }
+                    PosterRow(12.dp) {
+                        items(list.size) { i -> tile(list[i], Modifier.width(tileWidth)) }
                     }
                 }
             }
-            trendingRow(vm, info.isSeries, 140.dp, 20.sp)
-            myListRow(vm, info.isSeries, myList, tile, 140.dp, 20.sp) { haHold = it }
-            streamRows(vm, rowsMap, if (info.isSeries) vm.streamBusySeries else vm.streamBusyFilms, 140.dp, 20.sp)
+            trendingRow(vm, info.isSeries, tileWidth, 20.sp)
+            myListRow(vm, info.isSeries, myList, tile, tileWidth, 20.sp) { haHold = it }
+            streamRows(vm, rowsMap, if (info.isSeries) vm.streamBusySeries else vm.streamBusyFilms, tileWidth, 20.sp)
             // Christmas (in season) and New releases first, then Recently added, Top rated and the genres.
             val smartRows = index?.let { browseRows(it.cats) }.orEmpty()
             fun cellRow(id: String, label: String) {
                 val cells = rowCells[id].orEmpty()
                 if (cells.isEmpty()) return
                 val n = rowNo++
-                item(key = "h$n") { Text(label, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+                item(key = "h$n") { RowHeading(label, 20.sp) }
                 item(key = "r$n") {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(cells.size) { i -> CellTile(cells[i], vm, tile, Modifier.width(140.dp)) }
+                    PosterRow(12.dp) {
+                        items(cells.size) { i -> CellTile(cells[i], vm, tile, Modifier.width(tileWidth)) }
                     }
                 }
             }
@@ -1551,6 +1564,8 @@ private fun <T> TvBrowse(
             row("Recently added", recent)
             row("Top rated", top)
             smartRows.filter { it.section != com.titanejstudios.tuner.data.SmartCategories.SEC_TOP }.forEach { cellRow(it.id, it.label) }
+        }
+        }
         }
         }
     }
@@ -1632,9 +1647,9 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.trendingRow(
 ) {
     val picks = trendingPicks(vm, series)
     if (picks.isEmpty()) return
-    item(key = "h-trending") { Text("🔥 Trending now", color = Color.White, fontSize = titleSize, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+    item(key = "h-trending") { RowHeading("🔥 Trending now", titleSize) }
     item(key = "r-trending") {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        PosterRow(10.dp) {
             items(picks.size) { i -> LikeTile(picks[i], tileWidth) { vm.openLikePickInfo(picks[i]) } }
         }
     }
@@ -1661,9 +1676,9 @@ internal fun <T> androidx.compose.foundation.lazy.LazyListScope.myListRow(
 ) {
     val ha = haPicksFor(vm, series)
     if (ha.isEmpty() && myList.isEmpty()) return
-    item(key = "h-mylist") { Text("★ My list", color = Color.White, fontSize = titleSize, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+    item(key = "h-mylist") { RowHeading("★ My list", titleSize) }
     item(key = "r-mylist") {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        PosterRow(10.dp) {
             items(ha.size) { i -> LikeTile(ha[i], tileWidth, onLongClick = { onHold(ha[i]) }) { vm.openLikePickInfo(ha[i]) } }
             items(myList.size) { i -> tile(myList[i], Modifier.width(tileWidth)) }
         }

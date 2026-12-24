@@ -13,6 +13,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.integrations.Tmdb
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.assertCountEquals
@@ -214,6 +215,48 @@ class TvLayoutTest {
         fullyOnScreen("Check the 32 left")
         fullyOnScreen("Check all again")
         fullyOnScreen("Watching a channel checks it too")
+    }
+
+    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+    @Test
+    fun aWholeRowOfPostersFitsUnderThePanel() {
+        // What's left under the big panel on a 960×540 dp TV.
+        val space = 252.dp
+        compose.setContent {
+            androidx.compose.material3.MaterialTheme {
+                val w = browseTileWidth(space, androidx.compose.ui.platform.LocalDensity.current)
+                assertTrue("posters are $w wide", w >= 90.dp && w <= 100.dp)
+                androidx.compose.runtime.CompositionLocalProvider(LocalBrowseFocus provides BrowseFocus(false)) {
+                    androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(ROW_GAP)) {
+                        RowHeading("Carry on watching", 20.sp)
+                        PosterRow(12.dp) {
+                            item { PosterCard("A Film With Quite A Long Name (2026)", null, "Plex", 0.4f, {}, androidx.compose.ui.Modifier.width(w)) }
+                            item { LikeTile(com.titanejstudios.tuner.LikePick(Tmdb.Part("Another", "2025", null), false, null, null, null), w) {} }
+                            items(8) { PosterCard("Film $it", null, null, null, {}, androidx.compose.ui.Modifier.width(w)) }
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        shot("films-row")
+        val h = compose.onRoot().fetchSemanticsNode().size.height
+        val max = with(compose.density) { space.toPx() }
+        assertTrue("a row is $h px tall, $max px to fit in", h <= max)
+        // The line under the name (a name is on its blank poster too, so it's there twice).
+        fullyOnScreen("Plex")
+        compose.onAllNodesWithText("Film 5", substring = true).assertCountEquals(2)
+    }
+
+    @Test
+    fun scrollingSettles() {
+        // (offset, size, space): too tall, only just fitting, small; above, below and in view.
+        for (size in listOf(40f, 480f, 503.5f, 504f, 580f, 1200f)) for (start in listOf(-900f, -3f, 0f, 60f, 300f, 2000f)) {
+            var offset = start
+            repeat(2) { offset -= tvScrollDistance(offset, size, 504f) }
+            assertEquals("size $size from $start still moves", 0f, tvScrollDistance(offset, size, 504f), 0f)
+            if (size >= 504f) assertEquals(0f, offset, 1f)
+        }
     }
 
     @Test
