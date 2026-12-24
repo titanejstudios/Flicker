@@ -249,4 +249,19 @@ class CrashAndSubtitlesTest {
         val s = com.titanejstudios.tuner.integrations.MediaServer.Server("id2", "silo", "Home", "http://192.168.1.20:8096", "u", "Mark", "tok")
         assertEquals("Silo", s.label)
     }
+
+    @Test
+    fun hostedServersTriedWithHttpsFirst() {
+        val m = com.titanejstudios.tuner.integrations.MediaServer
+        // On the internet, typed bare: https first, then like a home server.
+        assertEquals(listOf("https://media.example.com", "http://media.example.com:8096"), m.addressesToTry("media.example.com"))
+        assertEquals(listOf("https://media.example.com/jellyfin", "http://media.example.com/jellyfin"), m.addressesToTry("media.example.com/jellyfin/"))
+        // At home, or with a scheme or port given: as typed.
+        assertEquals(listOf("http://192.168.1.20:8096"), m.addressesToTry("192.168.1.20"))
+        assertEquals(listOf("http://nas.local:8096"), m.addressesToTry("nas.local"))
+        assertEquals(listOf("https://media.example.com"), m.addressesToTry("https://media.example.com"))
+        assertEquals(listOf("http://media.example.com:8920"), m.addressesToTry("media.example.com:8920"))
+        // Silo's web page port still swapped first.
+        assertEquals(listOf("http://192.168.1.20:8096", "http://192.168.1.20:8090"), m.addressesToTry("192.168.1.20:8090"))
+    }
 }
