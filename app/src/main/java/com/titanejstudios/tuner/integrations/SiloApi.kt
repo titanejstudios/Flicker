@@ -69,6 +69,8 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         val user = reply.optJSONObject("user")
         val id = runCatching { JSONObject(request(base, "/api/v2/system/identity", null, null, "GET", null)).optString("server_id") }.getOrNull()
             ?.takeIf { it.isNotBlank() } ?: base
+        // (Not a key left from last time.)
+        tokens.remove(id)
         val server = MediaServer.Server(
             id = id,
             kind = KIND,
@@ -450,7 +452,24 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
 
     // ---------------- Requests to the server ----------------
 
-    private fun get(s: MediaServer.Server, path: String, profile: Boolean = true): String = send(s, "GET", path, null, profile)
+    /** Servers too old for [OPTIONAL] (Silo turns down a whole request over one option it doesn't know). */
+    private val older: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private fun get(s: MediaServer.Server, path: String, profile: Boolean = true): String {
+        val plain = withoutOptions(path)
+        if (plain == path) return send(s, "GET", path, null, profile)
+        if (s.id in older) return send(s, "GET", plain, null, profile)
+        return try {
+            send(s, "GET", path, null, profile)
+        } catch (e: IOException) {
+            val m = e.message.orEmpty()
+            if (!m.startsWith("HTTP 422") && !m.startsWith("HTTP 400")) throw e
+            send(s, "GET", plain, null, profile).also {
+                older += s.id
+                com.titanejstudios.tuner.data.AppLog.info("Silo: an older server – asking it more simply")
+            }
+        }
+    }
 
     /** A call as the signed-in account (and its profile), renewing the key once if it has run out. */
     private fun send(s: MediaServer.Server, method: String, path: String, body: String?, profile: Boolean = true): String {
@@ -524,6 +543,16 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         private const val ALL_SERIES = "silo:series"
 
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+        /** Options that only save data or time: left out for servers that don't know them. */
+        private val OPTIONAL = setOf("poster_width", "backdrop_width", "skip_total", "item_limit")
+
+        internal fun withoutOptions(path: String): String {
+            val q = path.substringAfter('?', "")
+            if (q.isEmpty()) return path
+            val kept = q.split('&').filter { it.substringBefore('=') !in OPTIONAL }
+            return path.substringBefore('?') + if (kept.isEmpty()) "" else "?" + kept.joinToString("&")
+        }
 
         /** How a request's getting on, in words. */
         fun requestLabel(state: String?, percent: Int?): String = when (state) {

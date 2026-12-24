@@ -78,6 +78,7 @@ fun MediaServersScreen(vm: TunerViewModel) {
                     PillButton("Sign out", { media.remove(s) }, compact = true)
                 }
             }
+            media.titlesStatus?.let { Text(it, fontSize = 16.sp, color = TunerColors.TextSecondary) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PillButton(
                     "Quality away from home: " + if (media.quality == "auto") "Auto (fits your connection)" else "Original",
@@ -116,18 +117,30 @@ fun MediaServersScreen(vm: TunerViewModel) {
         }
         Text("Tip: the Google TV app on your phone lets you type or paste into these boxes.", fontSize = 14.sp, color = TunerColors.TextSecondary)
     }
-    // Silo: which of the account's profiles (and its PIN, if it has one).
+    SiloProfileBox(media)
+}
+
+/** Silo: which of the account's profiles to use (and its PIN, if it has one). Only Back gives up signing in. */
+@Composable
+internal fun SiloProfileBox(media: com.titanejstudios.tuner.features.MediaServerFeature) {
     var pinFor by remember { mutableStateOf<com.titanejstudios.tuner.integrations.SiloApi.Profile?>(null) }
     val choice = media.profileChoice
-    if (choice != null && pinFor == null) {
+    if (choice == null) {
+        // (Signed in, or given up: no PIN box left behind.)
+        if (pinFor != null) LaunchedEffect(Unit) { pinFor = null }
+        return
+    }
+    if (pinFor == null) {
         MenuDialog(
             title = "Who's watching on ${choice.server.name}?",
+            subtitle = media.status,
             items = choice.profiles.map { p ->
                 MenuItem(p.name, listOfNotNull(if (p.primary) "main" else null, if (p.child) "child" else null, if (p.hasPin) "🔒 PIN" else null).joinToString(" · ").ifEmpty { null }) {
                     if (p.hasPin) pinFor = p else media.chooseProfile(p, null)
                 }
             },
             onDismiss = { media.cancelProfileChoice() },
+            closeOnPick = false,
         )
     }
     pinFor?.let { p ->
