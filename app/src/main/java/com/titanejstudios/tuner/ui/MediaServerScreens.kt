@@ -163,6 +163,7 @@ fun MediaLibraryScreen(vm: TunerViewModel) {
     var showingResume by remember { mutableStateOf(media.resume.any { it.serverId == s.id }) }
     var focused by remember { mutableStateOf<MediaServer.Item?>(null) }
     var menuFor by remember { mutableStateOf<MediaServer.Item?>(null) }
+    var showingRequests by remember { mutableStateOf(false) }
     val resume = media.resume.filter { it.serverId == s.id }
     Column(Modifier.fillMaxSize().skyBackground().padding(horizontal = if (compact) 12.dp else 40.dp, vertical = if (compact) 10.dp else 24.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -170,6 +171,10 @@ fun MediaLibraryScreen(vm: TunerViewModel) {
             Spacer(Modifier.width(14.dp))
             Text(if (showingResume) "Carry on watching" else media.library?.name ?: "", fontSize = 18.sp, color = TunerColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.weight(1f))
+            if (s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND && !vm.activeProfile.kids) {
+                PillButton("＋ My requests", { media.loadRequests(s); showingRequests = true }, compact = true)
+                Spacer(Modifier.width(8.dp))
+            }
             PillButton("Reload", {
                 media.refresh(force = true)
                 media.library?.let { media.openLibrary(it) } ?: media.openServer(s)
@@ -246,6 +251,16 @@ fun MediaLibraryScreen(vm: TunerViewModel) {
         }
     }
     menuFor?.let { MediaItemMenu(vm, it) { menuFor = null } }
+    // What you've asked this Silo for; OK opens its info card (which plays it once it's there).
+    if (showingRequests) MenuDialog(
+        title = "My requests",
+        subtitle = media.requestsStatus,
+        items = media.requests.orEmpty().map { r ->
+            val which = if (r.seasons.isEmpty()) "" else if (r.seasons.size == 1) " · season ${r.seasons[0]}" else " · ${r.seasons.size} seasons"
+            MenuItem(r.title + (r.year?.let { " ($it)" } ?: "") + which, r.label) { vm.openFilmInfo(r.title + (r.year?.let { " ($it)" } ?: ""), r.series) }
+        } + MenuItem("Close") {},
+        onDismiss = { showingRequests = false },
+    )
 }
 
 /** A series on Emby/Jellyfin: its episodes, season by season. */

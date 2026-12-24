@@ -232,6 +232,23 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         }
     }
 
+    // ---------------- Silo: what you've asked for ----------------
+
+    /** My requests on the open Silo server (null: not looked yet). */
+    var requests by mutableStateOf<List<com.titanejstudios.tuner.integrations.SiloApi.Asked>?>(null); private set
+    var requestsStatus by mutableStateOf<String?>(null); private set
+
+    fun loadRequests(s: MediaServer.Server) {
+        requests = null
+        requestsStatus = "Loading…"
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { client.silo.myRequests(s) } }
+            requests = r.getOrDefault(emptyList())
+            requestsStatus = r.exceptionOrNull()?.let { "Couldn't load your requests: ${com.titanejstudios.tuner.integrations.SiloApi.reason(it)}" }
+                ?: if (requests.isNullOrEmpty()) "Nothing asked for yet – ＋ Request is on the info card of films and shows this server doesn't have" else null
+        }
+    }
+
     // ---------------- Search ----------------
 
     /** Films, series and episodes on every server matching [q] (on the IO thread). */

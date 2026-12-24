@@ -47,4 +47,58 @@ class SiloTest {
         assertEquals(1_798_097_400_000L, SiloApi.parseTime("2026-12-24T07:30:00.123Z"))
         assertEquals(0L, SiloApi.parseTime(""))
     }
+
+    private fun detail(extra: String, request: String) = org.json.JSONObject(
+        """{"media_type":"series","tmdb_id":1399,"title":"A Show","year":2011,"poster_path":"/p.jpg","request":{$request}$extra,
+           "seasons":[{"season_number":1,"episode_count":10,"air_date":"2011-04-17","availability":"available","requested":false},
+                      {"season_number":2,"episode_count":10,"air_date":"2012-04-01","availability":"missing","requested":true},
+                      {"season_number":3,"episode_count":10,"air_date":"2013-03-31","availability":"partial","requested":false},
+                      {"season_number":4,"episode_count":0,"air_date":"2027-01-01","availability":"missing","requested":false}]}""",
+    )
+
+    @Test
+    fun requestButtonSaysHowItStands() {
+        val can = """"requestable":true,"following":false,"requested_by_viewer":false"""
+        val missing = SiloApi.parseRequestInfo(detail(""","availability":"missing"""", can), true, "2026-12-24")
+        assertTrue(missing.requestable && missing.shown)
+        assertEquals("Request", missing.label)
+        assertNull(missing.contentId)
+        // Not the ones it has, or that are asked for already; the one not shown yet isn't ticked.
+        assertEquals(listOf(3, 4), missing.choices.map { it.number })
+        assertEquals(listOf(3), missing.choices.filter { it.aired }.map { it.number })
+        assertEquals("Declined – ask again", missing.copy(state = "declined").label)
+        // A server that doesn't take seasons one by one: asked for as a whole.
+        assertTrue(SiloApi.parseRequestInfo(detail("", can), false, "2026-12-24").choices.isEmpty())
+
+        val there = SiloApi.parseRequestInfo(detail(""","availability":"available","library_content_id":"series:x"""", can), true, "2026-12-24")
+        assertEquals("series:x", there.contentId)
+        assertEquals("Request more seasons", there.label)
+
+        val asked = SiloApi.parseRequestInfo(detail("", """"requestable":false,"request_id":"9","state":"processing","download":{"percent":43}"""), true, "2026-12-24")
+        assertEquals("Requested – 43% there", asked.label)
+        assertTrue(asked.shown && asked.choices.isEmpty())
+        // Can't be asked for and nobody has: no button.
+        assertTrue(!SiloApi.parseRequestInfo(detail("", """"requestable":false"""), true, "2026-12-24").shown)
+    }
+
+    @Test
+    fun requestSendsWhatSiloNeeds() {
+        val r = SiloApi.parseRequestInfo(detail("", """"requestable":true"""), true, "2026-12-24")
+        val b = SiloApi.requestBody(r, listOf(4, 3))
+        assertEquals("series", b.getString("media_type"))
+        assertEquals(1399L, b.getLong("tmdb_id"))
+        assertEquals("A Show", b.getString("title"))
+        assertEquals("[3,4]", b.getJSONArray("seasons").toString())
+        // A film, or everything that's missing: no seasons.
+        assertTrue(!SiloApi.requestBody(r, emptyList()).has("seasons"))
+        assertTrue(!SiloApi.requestBody(r.copy(series = false), listOf(1)).has("seasons"))
+    }
+
+    @Test
+    fun myRequestsInWords() {
+        val a = SiloApi.parseAsked(org.json.JSONObject("""{"media_type":"movie","tmdb_id":949,"title":"Heat","year":1995,"state":"declined","outcome_reason":"No room","seasons":[]}"""))
+        assertEquals("Declined: No room", a.label)
+        assertEquals("In library", SiloApi.requestLabel("available", null))
+        assertEquals("already requested", SiloApi.reason(java.io.IOException("HTTP 409 from media.example.com: already requested")))
+    }
 }

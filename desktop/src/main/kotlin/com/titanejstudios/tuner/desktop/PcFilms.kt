@@ -194,6 +194,7 @@ fun TmdbExtras(app: AppState, info: Tmdb.Info, isSeries: Boolean, onOpenFilm: (V
             if (isSeries) matchParts(parts, app.series.orEmpty()) { it.name } else matchParts(parts, app.movies.orEmpty()) { it.name }
         }
     }
+    SiloRequest(app, info, isSeries)
     if (like.isNotEmpty()) {
         Text("More like this", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -224,6 +225,65 @@ fun TmdbExtras(app: AppState, info: Tmdb.Info, isSeries: Boolean, onOpenFilm: (V
                     Text(name, color = Soft, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 }
             }
+        }
+    }
+}
+
+/** ＋ Request (and Play, once it's there) for your Silo server; nothing without one that takes requests. */
+@Composable
+private fun SiloRequest(app: AppState, info: Tmdb.Info, isSeries: Boolean) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var state by remember(info.id) { mutableStateOf<Pair<com.titanejstudios.tuner.integrations.MediaServer.Server, com.titanejstudios.tuner.integrations.SiloApi.RequestInfo>?>(null) }
+    var choosing by remember(info.id) { mutableStateOf(false) }
+    var chosen by remember(info.id) { mutableStateOf<Set<Int>>(emptySet()) }
+    var busy by remember(info.id) { mutableStateOf(false) }
+    suspend fun load() {
+        state = if (info.id == 0L || app.kids) null
+        else withContext(Dispatchers.IO) { app.media.requestInfo(app.mediaServers, info.id, isSeries) }
+    }
+    LaunchedEffect(info.id) { load() }
+    val (s, r) = state ?: return
+    fun send(seasons: List<Int>) {
+        if (busy) return
+        busy = true
+        choosing = false
+        scope.launch {
+            val sent = withContext(Dispatchers.IO) { runCatching { app.media.silo.request(s, r, seasons) } }
+            busy = false
+            app.say(sent.fold({ "Requested ${r.title}" }, { "Couldn't request ${r.title}: ${com.titanejstudios.tuner.integrations.SiloApi.reason(it)}" }))
+            load()
+        }
+    }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        r.contentId?.takeIf { !isSeries }?.let { id ->
+            item {
+                Pill("▶ Play on Silo") {
+                    scope.launch {
+                        val film = withContext(Dispatchers.IO) { runCatching { app.media.silo.itemById(s, id) }.getOrNull() }
+                        if (film != null) app.playMedia(film) else app.say("Couldn't open ${r.title} on ${s.name}")
+                    }
+                }
+            }
+        }
+        if (r.shown) item {
+            Pill((if (r.requestable) "＋ " else "✓ ") + r.label, selected = !r.requestable) {
+                when {
+                    !r.requestable -> app.say(r.label)
+                    r.choices.size > 1 -> {
+                        chosen = r.choices.filter { it.aired }.ifEmpty { r.choices }.map { it.number }.toSet()
+                        choosing = !choosing
+                    }
+                    else -> send(r.choices.map { it.number })
+                }
+            }
+        }
+    }
+    if (choosing) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { Pill(if (chosen.size == 1) "Request 1 season" else "Request ${chosen.size} seasons") { if (chosen.isNotEmpty()) send(chosen.sorted()) } }
+        items(r.choices.size) { i ->
+            val c = r.choices[i]
+            val on = c.number in chosen
+            Pill((if (on) "✓ " else "") + c.name, selected = on) { chosen = if (on) chosen - c.number else chosen + c.number }
         }
     }
 }
