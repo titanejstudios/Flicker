@@ -250,9 +250,9 @@ fun FilmsPage(app: AppState) {
         (if (category == TOP10) base else pcSorted(base, sort, false, facts, { c -> cellName(c) { it.name } }) { c -> (c as? Cell.Own)?.v?.rating?.toDoubleOrNull() ?: 0.0 }).take(3000)
     }
     // 🔍 Under where they are, your provider's last (see SearchPlaces); otherwise the category, with no heading.
-    val sections: List<Pair<String?, List<Cell<VodItem>>>> = remember(shown, search, films, app.plexFilms, silo, sort, facts.version / 25) {
+    val sections: List<Pair<String?, List<Cell<VodItem>>>> = remember(shown, search, films, app.plexFilms, app.siloTitles, sort, facts.version / 25) {
         if (search.isBlank()) listOf(null to shown)
-        else foundSections(app, search, films, app.plexFilms, silo, false) { it.name }.map { (h, cells) ->
+        else foundSections(app, search, films, app.plexFilms, app.siloTitles, false) { it.name }.map { (h, cells) ->
             h to pcSorted(cells, sort, false, facts, { c -> cellName(c) { it.name } }) { c -> (c as? Cell.Own)?.v?.rating?.toDoubleOrNull() ?: 0.0 }.take(3000)
         }
     }
@@ -449,9 +449,9 @@ fun SeriesPage(app: AppState) {
         (if (category == TOP10) base else pcSorted(base, sort, true, facts, { c -> cellName(c) { it.name } }) { c -> (c as? Cell.Own)?.v?.rating?.toDoubleOrNull() ?: 0.0 }).take(3000)
     }
     // 🔍 Under where they are, your provider's last (see SearchPlaces); otherwise the category, with no heading.
-    val sections: List<Pair<String?, List<Cell<SeriesItem>>>> = remember(shown, search, all, app.plexShows, silo, sort, facts.version / 25) {
+    val sections: List<Pair<String?, List<Cell<SeriesItem>>>> = remember(shown, search, all, app.plexShows, app.siloTitles, sort, facts.version / 25) {
         if (search.isBlank()) listOf(null to shown)
-        else foundSections(app, search, all, app.plexShows, silo, true) { it.name }.map { (h, cells) ->
+        else foundSections(app, search, all, app.plexShows, app.siloTitles, true) { it.name }.map { (h, cells) ->
             h to pcSorted(cells, sort, true, facts, { c -> cellName(c) { it.name } }) { c -> (c as? Cell.Own)?.v?.rating?.toDoubleOrNull() ?: 0.0 }.take(3000)
         }
     }
