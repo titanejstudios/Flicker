@@ -119,6 +119,8 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
             askPin("Enter the PIN to switch to ${p.name}") { chooseProfile(p) }
             return
         }
+        // What's playing is the last person's: their place is saved before anything's the next one's.
+        if (p.id != profileId) stopWatching(save = true)
         config.activeProfile = p.id
         config.save()
         profileId = p.id
@@ -354,7 +356,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     }
 
     fun removeFromContinue(id: String) {
-        config.resume = config.resume - id
+        config.forgetPlace(id)
         config.done = config.done + (id to System.currentTimeMillis())
         changed()
     }
@@ -505,7 +507,6 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         player.play(c.url)
         player.setVolume(config.volume)
         pickLanguages()
-        config.lastChannel = c.id
         config.recents = (listOf(c.id) + config.recents.filter { it != c.id }).take(20)
         scope.launch(Dispatchers.IO) { config.save() }
     }
@@ -3149,6 +3150,31 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         private set
     var mediaLatest by mutableStateOf<List<com.titanejstudios.tuner.integrations.MediaServer.Item>>(emptyList())
         private set
+    /** A Silo, Jellyfin or Emby film from a list of results: ▶ Play as usual if your provider has it too (so that's there if it won't start). */
+    fun openServerResult(i: com.titanejstudios.tuner.integrations.MediaServer.Item) {
+        val m = if (i.type == "Movie") providerFilm(i.name, i.year?.toString()) else null
+        if (m != null) playBest(m) else if (i.type == "Episode") playMedia(i) else openSilo(i)
+    }
+
+    /** Your provider's copy of a film or show that's listed under one of your own servers. */
+    fun providerFilm(title: String, year: String?): VodItem? = movies.orEmpty().firstOrNull { sameTitle(it.name, title, year) }
+    private fun sameTitle(name: String, title: String, year: String?): Boolean =
+        com.titanejstudios.tuner.integrations.SiloTitles.nameKey(name) == com.titanejstudios.tuner.integrations.SiloTitles.nameKey(title) &&
+            com.titanejstudios.tuner.data.SearchPlaces.Listed().apply { add(title, year, false) }.has(name, null, false)
+
+    /** Right-click on one of those: your provider's copy instead. */
+    fun fromProvider(title: String, year: String?, series: Boolean): List<Pair<String, () -> Unit>> = listOf(
+        (if (series) "Open from your provider" else "▶ Play from your provider") to {
+            val m = if (series) null else providerFilm(title, year)
+            val s = if (series) this.series.orEmpty().firstOrNull { sameTitle(it.name, title, year) } else null
+            when {
+                m != null -> playFilm(m)
+                s != null -> { openSeriesId = s.id; page = Page.Series }
+                else -> say("Your provider doesn't have it")
+            }
+        },
+    )
+
     /** Everything on your Silo, Jellyfin and Emby, for Films and Series (kept while the app's open; read again every 3 hours). */
     var siloTitles by mutableStateOf(com.titanejstudios.tuner.integrations.SiloTitles.NONE)
         private set

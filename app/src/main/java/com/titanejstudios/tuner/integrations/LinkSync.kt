@@ -1,5 +1,6 @@
 package com.titanejstudios.tuner.integrations
 
+import com.titanejstudios.tuner.data.OwnPlaces
 import com.titanejstudios.tuner.data.ResumeEntry
 import com.titanejstudios.tuner.data.Store
 import org.json.JSONArray
@@ -151,6 +152,65 @@ object LinkSync {
         store.resumeDone = all.entries.sortedByDescending { it.value.toLongOrNull() ?: 0L }.take(200).associate { it.key to it.value }
     }
 
+    /** Each profile's own places and finished list, by name (ids differ between devices). */
+    fun ownPlaces(store: Store): JSONObject = JSONObject().also { all ->
+        for (p in store.profiles) {
+            val places = JSONArray()
+            store.resumeOf(p.id).values.sortedWith(compareByDescending<ResumeEntry> { it.updatedAt }.thenBy { it.contentId }).forEach { places.put(TvSync.resumeToJson(it)) }
+            val done = store.resumeDoneOf(p.id)
+            if (places.length() == 0 && done.isEmpty()) continue
+            all.put(OwnPlaces.nameKey(p.name), JSONObject().put("r", places).put("d", JSONObject().also { o -> done.toSortedMap().forEach { (k, v) -> o.put(k, v) } }))
+        }
+    }
+
+    /**
+     * Films and episodes from another device: each profile's own go to the profile of the same name.
+     * An older version sends one list for the house: shared out by who started what. True if anything changed.
+     */
+    fun applyPlaces(store: Store, sections: JSONObject): Boolean {
+        fun entries(a: JSONArray?): Map<String, ResumeEntry> =
+            if (a == null) emptyMap() else (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { TvSync.resumeFromJson(it) } }.associateBy { it.contentId }
+        fun times(o: JSONObject?): Map<String, Long> =
+            if (o == null) emptyMap() else o.keys().asSequence().mapNotNull { k -> o.optString(k).toLongOrNull()?.let { k to it } }.toMap()
+        val everybody = store.profiles
+        val own = sections.optJSONObject(OwnPlaces.SECTION)
+        val places: Map<String, Map<String, ResumeEntry>>
+        val done: Map<String, Map<String, Long>>
+        if (own != null) {
+            fun of(p: com.titanejstudios.tuner.data.Profile) = own.optJSONObject(OwnPlaces.nameKey(p.name))
+            places = everybody.associate { it.id to entries(of(it)?.optJSONArray("r")) }
+            done = everybody.associate { it.id to times(of(it)?.optJSONObject("d")) }
+        } else {
+            val theirStarted = sections.optJSONObject(STARTED)
+            val startedBy = everybody.associate { p ->
+                val a = theirStarted?.optJSONArray(OwnPlaces.nameKey(p.name))
+                p.id to store.started(p.id) + (0 until (a?.length() ?: 0)).map { a!!.optString(it) }
+            }
+            val fallback = (everybody.firstOrNull { it.id == Store.MAIN_PROFILE } ?: everybody.firstOrNull { !it.kids } ?: everybody.first()).id
+            val house = entries(sections.optJSONObject(TvSync.RESUME)?.optJSONArray("data"))
+            places = OwnPlaces.share(house, { it.seriesId }, startedBy, fallback)
+            done = OwnPlaces.share(times(sections.optJSONObject(DONE)), { null }, startedBy, fallback)
+        }
+        var changed = false
+        for (p in everybody) {
+            val before = store.resumeDoneOf(p.id).mapNotNull { (k, v) -> v.toLongOrNull()?.let { k to it } }.toMap()
+            val finished = OwnPlaces.finished(before, done[p.id].orEmpty())
+            if (finished != before) {
+                store.setResumeDoneOf(p.id, finished.mapValues { it.value.toString() })
+                changed = true
+            }
+            // The newest place in each (unless this profile's finished it since).
+            fun going(m: Map<String, ResumeEntry>) = m.filter { (id, e) -> (finished[id] ?: 0L) < e.updatedAt }
+            val had = store.resumeOf(p.id)
+            val merged = TvSync.mergeResume(going(had), going(places[p.id].orEmpty()))
+            if (merged != had) {
+                store.setResumeOf(p.id, merged)
+                changed = true
+            }
+        }
+        return changed
+    }
+
     /** When the Plex libraries kids may see were last chosen (they travel with the profiles). */
     const val PLEX_KIDS = "plex_kids"
 
@@ -177,7 +237,10 @@ object LinkSync {
         for (p in store.profiles) store.taste(p.id)?.let { taste.put(p.name.lowercase().trim(), it) }
         sections.put(TASTE, taste)
         val resume = JSONArray()
-        store.resume.values.forEach { resume.put(TvSync.resumeToJson(it)) }
+        // (The house's together, for devices on an older version: the rest go by each profile's own.)
+        val house = store.resumeOfHouse()
+        house.values.sortedByDescending { it.updatedAt }.take(50).forEach { resume.put(TvSync.resumeToJson(it)) }
+        sections.put(OwnPlaces.SECTION, ownPlaces(store))
         sections.put(TvSync.RESUME, JSONObject().put("data", resume))
         sections.put(INTROS, JSONObject(store.introEnds))
         // Each profile's own Continue watching, by profile name (ids differ between devices).
@@ -217,7 +280,10 @@ object LinkSync {
             JSONObject().put("at", store.syncStamp(TEAMS)).put("names", JSONArray(store.footballTeams.toList()))
                 .put("espn", runCatching { JSONObject(store.espnTeams ?: "{}") }.getOrDefault(JSONObject())),
         )
-        sections.put(DONE, JSONObject(store.resumeDone))
+        // (Not what somebody else is still part-way through.)
+        val finished = store.profiles.map { p -> store.resumeDoneOf(p.id).mapNotNull { (k, v) -> v.toLongOrNull()?.let { k to it } }.toMap() }
+            .fold(emptyMap<String, Long>()) { a, b -> OwnPlaces.finished(a, b) }.filterKeys { it !in house }
+        sections.put(DONE, JSONObject(finished.mapValues { it.value.toString() }))
         // The offline list, so one device's channel check saves the others running it.
         sections.put(
             OFFLINE,
@@ -457,30 +523,8 @@ object LinkSync {
             }
         }
 
-        // Finished on the other device: drop it here too.
-        sections.optJSONObject(DONE)?.let { o ->
-            val mineDone = store.resumeDone
-            val add = HashMap<String, String>()
-            for (k in o.keys()) {
-                val t = o.optString(k).toLongOrNull() ?: continue
-                if ((mineDone[k]?.toLongOrNull() ?: 0L) < t) add[k] = t.toString()
-            }
-            if (add.isNotEmpty()) store.resumeDone = mineDone + add
-        }
-        val done = store.resumeDone
-
-        // Resume points: the newest entry for each film or episode (unless it's been finished since).
-        sections.optJSONObject(TvSync.RESUME)?.optJSONArray("data")?.let { a ->
-            val theirs = HashMap<String, ResumeEntry>()
-            for (i in 0 until a.length()) a.optJSONObject(i)?.let { TvSync.resumeFromJson(it) }?.let { theirs[it.contentId] = it }
-            val mine = store.resume.filter { (id, e) -> (done[id]?.toLongOrNull() ?: 0L) < e.updatedAt }
-            theirs.entries.removeAll { (id, e) -> (done[id]?.toLongOrNull() ?: 0L) >= e.updatedAt }
-            val merged = TvSync.mergeResume(mine, theirs)
-            if (merged != store.resume) {
-                store.resume = merged
-                changed += TvSync.RESUME
-            }
-        }
+        // Where each profile's got to, and what it's finished.
+        if (applyPlaces(store, sections)) changed += TvSync.RESUME
 
         // Your teams (My teams): the newest choice wins.
         sections.optJSONObject(TEAMS)?.let { r ->

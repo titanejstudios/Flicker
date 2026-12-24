@@ -1,5 +1,6 @@
 package com.titanejstudios.tuner.desktop
 
+import com.titanejstudios.tuner.data.OwnPlaces
 import com.titanejstudios.tuner.data.Source
 import org.json.JSONArray
 import org.json.JSONObject
@@ -62,9 +63,12 @@ class Config {
     /** Backup guide: what worked for each channel on this PC. */
     var backupGuideRemembered = "{}"
     var mergeVersions = true
-    var lastChannel: String? = null
-    /** Channels watched lately, newest first. */
-    var recents: List<String> = emptyList()
+    /** Profile id → channels watched lately, newest first. */
+    private var recentsBy: Map<String, List<String>> = emptyMap()
+    var recents: List<String>
+        get() = recentsBy[profileKey].orEmpty()
+        set(v) { recentsBy = recentsBy + (profileKey to v) }
+    val lastChannel: String? get() = recents.firstOrNull()
     var volume = 80
 
     // From your TV through Google Drive (see Sync).
@@ -82,9 +86,116 @@ class Config {
     var watchlistAt = 0L
     var followedJson = "[]"
     var followedAt = 0L
-    var resume: Map<String, Resume> = emptyMap()
+    /** Profile id → where it's got to, and what it's finished (id → when). */
+    var resumeBy: Map<String, Map<String, Resume>> = emptyMap()
+    var doneBy: Map<String, Map<String, Long>> = emptyMap()
+    /**
+     * From when there was one place for everybody: the first profile's, until a TV says who started
+     * what (this PC doesn't know). What was finished stays ticked for everybody.
+     */
+    var resumeOld: Map<String, Resume> = emptyMap()
+    var doneOld: Map<String, Long> = emptyMap()
+
+    /** The first profile there was (the TVs' "main"). */
+    val originalKey: String get() = (profiles.firstOrNull { it.id == "main" } ?: profiles.firstOrNull { !it.kids })?.id ?: "default"
+    /** The whole house's profile ("Everyone", until it's renamed) sees everybody's. */
+    private val seesEverybodys: Boolean
+        get() = profileKey == originalKey && OwnPlaces.isEveryone(profiles.firstOrNull { it.id == originalKey }?.name)
+
+    /** Where the profile watching has got to. */
+    var resume: Map<String, Resume>
+        get() {
+            if (profileKey != originalKey) return resumeBy[profileKey].orEmpty()
+            val all = listOf(resumeOld) + if (seesEverybodys) resumeBy.values else listOf(resumeBy[profileKey].orEmpty())
+            val finished = done
+            return OwnPlaces.together(all) { it.at }.filter { (id, e) -> (finished[id] ?: 0L) < e.at }
+        }
+        set(v) {
+            // (Other people's in Everyone's list stay theirs, and the old ones wait to be shared out.)
+            val others = if (profileKey != originalKey) emptyList() else listOf(resumeOld) + if (seesEverybodys) (resumeBy - profileKey).values else emptyList()
+            resumeBy = resumeBy + (profileKey to v.filter { (id, e) -> others.none { it[id]?.at == e.at } })
+            if (profileKey == originalKey) resumeOld = resumeOld.filterKeys { it in v }
+        }
+
+    /** Takes a place off the list; Everyone's list shows everybody's, so it goes for them too. */
+    fun forgetPlace(id: String) {
+        resumeBy = if (seesEverybodys) resumeBy.mapValues { it.value - id } else resumeBy + (profileKey to resumeBy[profileKey].orEmpty() - id)
+        if (profileKey == originalKey) resumeOld = resumeOld - id
+    }
+
     /** Finished films and episodes: id → when. */
-    var done: Map<String, Long> = emptyMap()
+    var done: Map<String, Long>
+        get() = OwnPlaces.finished(doneOld, doneBy[profileKey].orEmpty())
+        set(v) { doneBy = doneBy + (profileKey to v.filter { (id, t) -> doneOld[id] != t }) }
+
+    /** What was kept before the profiles came from a TV is the first profile's. */
+    fun tidyPlaces() {
+        val to = originalKey
+        if (to == "default") return
+        resumeBy["default"]?.let { resumeBy = (resumeBy - "default") + (to to OwnPlaces.together(listOf(it, resumeBy[to].orEmpty())) { r -> r.at }) }
+        doneBy["default"]?.let { doneBy = (doneBy - "default") + (to to OwnPlaces.finished(it, doneBy[to].orEmpty())) }
+        recentsBy["default"]?.let { recentsBy = (recentsBy - "default") + (to to (recentsBy[to].orEmpty() + it).distinct().take(20)) }
+    }
+
+    /** Each profile's own, by name, for your other devices (as the TV's LinkSync.ownPlaces). */
+    fun ownPlaces(): JSONObject = JSONObject().also { all ->
+        for (p in profiles) {
+            val places = resumeBy[p.id].orEmpty().values.sortedByDescending { it.at }.take(50)
+            val finished = doneBy[p.id].orEmpty().entries.sortedByDescending { it.value }.take(200)
+            if (places.isEmpty() && finished.isEmpty()) continue
+            all.put(
+                OwnPlaces.nameKey(p.name),
+                JSONObject().put("r", JSONArray().apply { places.forEach { put(it.toJson()) } }).put("d", JSONObject().apply { finished.forEach { (k, t) -> put(k, t.toString()) } }),
+            )
+        }
+    }
+
+    /** The same from another device (one on an older version sends one list for the house: shared out by who started what). */
+    fun applyPlaces(sections: JSONObject): Boolean {
+        if (profiles.isEmpty() && sections.optJSONObject(OwnPlaces.SECTION) != null) return false
+        fun entries(a: JSONArray?): Map<String, Resume> =
+            if (a == null) emptyMap() else (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { Resume.fromJson(it) } }.associateBy { it.id }
+        fun times(o: JSONObject?): Map<String, Long> =
+            if (o == null) emptyMap() else o.keys().asSequence().mapNotNull { k -> o.optString(k).toLongOrNull()?.let { k to it } }.toMap()
+        val ids = profiles.associate { it.id to OwnPlaces.nameKey(it.name) }.ifEmpty { mapOf("default" to "") }
+        val started = sections.optJSONObject("started")
+        val startedBy = ids.mapValues { (_, name) -> started?.optJSONArray(name)?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() }.orEmpty() }
+        // A TV that knows who started what: this PC's old ones can be shared out now.
+        var changed = false
+        if (started != null && started.length() > 0 && resumeOld.isNotEmpty()) {
+            for ((id, l) in OwnPlaces.share(resumeOld, { it.series }, startedBy, originalKey)) resumeBy = resumeBy + (id to OwnPlaces.together(listOf(resumeBy[id].orEmpty(), l)) { it.at })
+            resumeOld = emptyMap()
+            changed = true
+        }
+        val own = sections.optJSONObject(OwnPlaces.SECTION)
+        val places: Map<String, Map<String, Resume>>
+        val finished: Map<String, Map<String, Long>>
+        if (own != null) {
+            places = ids.mapValues { (_, name) -> entries(own.optJSONObject(name)?.optJSONArray("r")) }
+            finished = ids.mapValues { (_, name) -> times(own.optJSONObject(name)?.optJSONObject("d")) }
+        } else {
+            places = OwnPlaces.share(entries(sections.optJSONObject("resume")?.optJSONArray("data")), { it.series }, startedBy, originalKey)
+            finished = OwnPlaces.share(times(sections.optJSONObject("done")), { null }, startedBy, originalKey)
+        }
+        for (id in ids.keys) {
+            val doneBefore = doneBy[id].orEmpty()
+            val doneNow = OwnPlaces.finished(doneBefore, finished[id].orEmpty())
+            val had = resumeBy[id].orEmpty()
+            val now = OwnPlaces.together(listOf(had, places[id].orEmpty())) { it.at }.filter { (k, e) -> (doneNow[k] ?: 0L) < e.at }
+            if (doneNow != doneBefore) {
+                doneBy = doneBy + (id to doneNow)
+                changed = true
+            }
+            if (now.keys != had.keys || now.any { (k, e) -> had[k]?.at != e.at }) {
+                resumeBy = resumeBy + (id to now)
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    /** Everybody's together, for devices on an older version. */
+    fun resumeOfHouse(): Map<String, Resume> = OwnPlaces.together(resumeBy.values + listOf(resumeOld)) { it.at }
     /** Profile name (lower case) → its YouTube sign-in from the TV. */
     var youtubeTokens: Map<String, String> = emptyMap()
     var lastSync = 0L
@@ -390,8 +501,6 @@ class Config {
             backupGuide = o.optString("backupGuide", "{}")
             backupGuideRemembered = o.optString("backupGuideRemembered", "{}")
             mergeVersions = o.optBoolean("merge", true)
-            lastChannel = o.optString("last").ifBlank { null }
-            recents = o.optJSONArray("recents")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
             volume = o.optInt("volume", 80)
             googleRefresh = o.optString("gRefresh").ifBlank { null }
             googleEmail = o.optString("gEmail").ifBlank { null }
@@ -411,9 +520,18 @@ class Config {
             watchlistAt = o.optLong("watchlistAt")
             followedJson = o.optString("followed", "[]")
             followedAt = o.optLong("followedAt")
-            resume = o.optJSONArray("resume")?.let { a -> (0 until a.length()).mapNotNull { Resume.fromJson(a.getJSONObject(it)) } }
-                ?.associateBy { it.id } ?: emptyMap()
-            done = o.optJSONObject("done")?.let { d -> d.keys().asSequence().associateWith { d.optLong(it) } } ?: emptyMap()
+            fun places(a: JSONArray?): Map<String, Resume> = a?.let { l -> (0 until l.length()).mapNotNull { Resume.fromJson(l.getJSONObject(it)) }.associateBy { it.id } } ?: emptyMap()
+            fun times(d: JSONObject?): Map<String, Long> = d?.let { x -> x.keys().asSequence().associateWith { x.optLong(it) } } ?: emptyMap()
+            // (The names from before each profile had its own, which are now the ones waiting to be shared out.)
+            resumeOld = places(o.optJSONArray("resume"))
+            doneOld = times(o.optJSONObject("done"))
+            resumeBy = o.optJSONObject("resumeBy")?.let { r -> r.keys().asSequence().associateWith { places(r.optJSONArray(it)) } } ?: emptyMap()
+            doneBy = o.optJSONObject("doneBy")?.let { r -> r.keys().asSequence().associateWith { times(r.optJSONObject(it)) } } ?: emptyMap()
+            fun ids(a: JSONArray?): List<String> = a?.let { l -> (0 until l.length()).map { l.getString(it) } }.orEmpty()
+            recentsBy = o.optJSONObject("recentsBy")?.let { r -> r.keys().asSequence().associateWith { ids(r.optJSONArray(it)) } }
+                // (The last channel came first in the old list too.)
+                ?: ids(o.optJSONArray("recents")).let { if (it.isEmpty()) emptyMap() else mapOf(originalKey to it) }
+            tidyPlaces()
             youtubeTokens = o.optJSONObject("ytTokens")?.let { d -> d.keys().asSequence().associateWith { d.optString(it) } } ?: emptyMap()
             lastSync = o.optLong("lastSync")
             plexClientId = o.optString("plexClient").ifBlank { plexClientId }
@@ -483,7 +601,7 @@ class Config {
         for ((k, v) in favourites) favs.put(k, JSONArray(v))
         val o = JSONObject().put("device", deviceId).put("sources", sourcesToJson()).put("englishOnly", englishOnly).put("merge", mergeVersions)
             .put("backupGuide", backupGuide).put("backupGuideRemembered", backupGuideRemembered)
-            .put("last", lastChannel ?: "").put("recents", JSONArray(recents)).put("volume", volume)
+            .put("recentsBy", JSONObject().apply { recentsBy.forEach { (k, v) -> put(k, JSONArray(v)) } }).put("volume", volume)
             .put("gRefresh", googleRefresh ?: "").put("gEmail", googleEmail ?: "").put("gFile", driveFileId ?: "")
             .put("tvPlaylists", useTvPlaylists)
             .put("profiles", JSONArray().apply {
@@ -495,8 +613,10 @@ class Config {
             .put("favs", favs).put("favsAt", favouritesAt)
             .put("watchlist", watchlistJson).put("watchlistAt", watchlistAt)
             .put("followed", followedJson).put("followedAt", followedAt)
-            .put("resume", JSONArray().apply { resume.values.forEach { put(it.toJson()) } })
-            .put("done", JSONObject(done))
+            .put("resume", JSONArray().apply { resumeOld.values.forEach { put(it.toJson()) } })
+            .put("done", JSONObject(doneOld))
+            .put("resumeBy", JSONObject().apply { resumeBy.forEach { (k, v) -> put(k, JSONArray().apply { v.values.forEach { put(it.toJson()) } }) } })
+            .put("doneBy", JSONObject().apply { doneBy.forEach { (k, v) -> put(k, JSONObject(v)) } })
             .put("ytTokens", JSONObject(youtubeTokens))
             .put("lastSync", lastSync)
             .put("plexClient", plexClientId).put("plexToken", plexToken ?: "")

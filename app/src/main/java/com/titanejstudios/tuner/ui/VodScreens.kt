@@ -949,26 +949,17 @@ private fun <T> PhoneCatalogue(
                     CategoryChips(listOf(ALL_ITEMS) + index?.cats?.map { it.id }.orEmpty(), category, label = { id -> if (id == ALL_ITEMS) id else index?.label(id) ?: id }) { category = it }
                 }
                 Spacer(Modifier.height(8.dp))
-                val plexExtra = if (query.isBlank()) emptyList() else plexOnly(plexFound.orEmpty(), grid.mapNotNull { (it as? Cell.Own<T>)?.v }.map(nameOf))
-                val siloExtra = remember(vm.media.titles, query, grid, plexExtra) {
-                    if (query.isBlank()) emptyList() else siloOnly(vm, query, info.isSeries, grid.mapNotNull { (it as? Cell.Own<T>)?.v }.map(nameOf) + plexExtra.map { it.title })
-                }
-                if (grid.isEmpty() && plexExtra.isEmpty() && siloExtra.isEmpty()) CenterMessage(if (gridCalc == null) "Sorting…" else if (query.isNotBlank() && plexFound == null) "Searching…" else "Nothing found")
+                val own = remember(grid) { grid.mapNotNull { (it as? Cell.Own<T>)?.v } }
+                val results = rememberFoundGroups(vm, query, info.isSeries, own, plexFound, nameOf)
+                if (if (query.isBlank()) grid.isEmpty() else results.isEmpty) CenterMessage(if (gridCalc == null) "Sorting…" else if (query.isNotBlank() && plexFound == null) "Searching…" else "Nothing found")
                 else LazyVerticalGrid(
                     columns = GridCells.Adaptive(104.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    items(grid.size) { i -> CellTile(grid[i], vm, tile, Modifier) }
-                    if (plexExtra.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) { Text("On your Plex", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
-                        items(plexExtra.size) { i -> PlexResultTile(vm, plexExtra[i], Modifier) }
-                    }
-                    if (siloExtra.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) { Text("On ${vm.media.label}", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
-                        items(siloExtra.size) { i -> SiloTile(vm, siloExtra[i], Modifier) }
-                    }
+                    if (query.isBlank()) items(grid.size) { i -> CellTile(grid[i], vm, tile, Modifier) }
+                    else foundGroups(vm, results, 16.sp) { x -> tile(x, Modifier) }
                 }
             }
             else -> {
@@ -1504,9 +1495,8 @@ private fun <T> TvBrowse(
         }
         Spacer(Modifier.height(12.dp))
         if (query.isNotBlank()) {
-            val plexExtra = plexOnly(plexFound.orEmpty(), found.map(nameOf))
-            val siloExtra = remember(vm.media.titles, query, found, plexExtra) { siloOnly(vm, query, info.isSeries, found.map(nameOf) + plexExtra.map { it.title }) }
-            if (found.isEmpty() && plexExtra.isEmpty() && siloExtra.isEmpty()) {
+            val results = rememberFoundGroups(vm, query, info.isSeries, found, plexFound, nameOf)
+            if (results.isEmpty) {
                 CenterMessage(if (plexFound == null || loading != null) "Searching…" else "Nothing found for \"$query\"")
             } else LazyVerticalGrid(
                 columns = GridCells.Adaptive(112.dp),
@@ -1514,15 +1504,7 @@ private fun <T> TvBrowse(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                items(found.size) { i -> tile(found[i], Modifier) }
-                if (plexExtra.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) { Text("On your Plex", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
-                    items(plexExtra.size) { i -> PlexResultTile(vm, plexExtra[i], Modifier) }
-                }
-                if (siloExtra.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) { Text("On ${vm.media.label}", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
-                    items(siloExtra.size) { i -> SiloTile(vm, siloExtra[i], Modifier) }
-                }
+                foundGroups(vm, results, 20.sp) { x -> tile(x, Modifier) }
                 if (plexFound == null) item(span = { GridItemSpan(maxLineSpan) }) { Text("Looking on your Plex…", color = TunerColors.TextSecondary, fontSize = 14.sp) }
             }
         } else {
@@ -1654,11 +1636,52 @@ internal fun rememberPlexMatches(vm: TunerViewModel, query: String, series: Bool
     return found
 }
 
-/** Silo's for [query] that aren't among [haveNames]. */
-internal fun siloOnly(vm: TunerViewModel, query: String, series: Boolean, haveNames: List<String>): List<com.titanejstudios.tuner.integrations.MediaServer.Item> {
-    if (vm.activeProfile.kids) return emptyList()
-    val have = haveNames.map(::searchKey).toSet()
-    return vm.media.titles.search(query, series).filter { searchKey(it.name) !in have }.distinctBy { searchKey(it.name) + "|" + it.year }
+/** Search results by where they are (see SearchPlaces): Plex's, each server's, then your provider's that nobody else has. */
+internal class FoundGroups<T>(
+    val plex: List<com.titanejstudios.tuner.integrations.Plex.Entry>,
+    val servers: List<Pair<String, List<com.titanejstudios.tuner.integrations.MediaServer.Item>>>,
+    val provider: List<T>,
+) {
+    val isEmpty: Boolean get() = plex.isEmpty() && servers.isEmpty() && provider.isEmpty()
+}
+
+/** Worked out in the background: a short search can find thousands. */
+@Composable
+internal fun <T> rememberFoundGroups(
+    vm: TunerViewModel, query: String, series: Boolean, found: List<T>, plexFound: List<com.titanejstudios.tuner.integrations.Plex.Entry>?, nameOf: (T) -> String,
+): FoundGroups<T> {
+    val titles = if (vm.activeProfile.kids) com.titanejstudios.tuner.integrations.SiloTitles.NONE else vm.media.titles
+    return rememberInBackground(query, series, found, plexFound, titles, initial = FoundGroups<T>(emptyList(), emptyList(), emptyList())) {
+        if (query.isBlank()) FoundGroups(emptyList(), emptyList(), emptyList())
+        else {
+            val listed = com.titanejstudios.tuner.data.SearchPlaces.Listed()
+            val plex = plexFound.orEmpty().distinctBy { searchKey(it.title) + "|" + it.year }.onEach { listed.add(it.title, it.year, series) }
+            val onServers = com.titanejstudios.tuner.data.SearchPlaces.servers(
+                titles.search(query, series) + com.titanejstudios.tuner.data.SearchPlaces.copies(titles, found.map(nameOf), series), listed, vm::serverLabel,
+            )
+            FoundGroups(plex, onServers, found.filter { !listed.has(nameOf(it), null, series) })
+        }
+    }
+}
+
+internal fun <T> androidx.compose.foundation.lazy.grid.LazyGridScope.foundGroups(
+    vm: TunerViewModel, g: FoundGroups<T>, headingSize: androidx.compose.ui.unit.TextUnit, tile: @Composable (T) -> Unit,
+) {
+    fun heading(text: String) = item(span = { GridItemSpan(maxLineSpan) }) {
+        Text(text, color = Color.White, fontSize = headingSize, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+    }
+    if (g.plex.isNotEmpty()) {
+        heading("On Plex")
+        items(g.plex.size) { i -> PlexResultTile(vm, g.plex[i], Modifier) }
+    }
+    for ((label, items) in g.servers) {
+        heading("On $label")
+        items(items.size) { i -> SiloTile(vm, items[i], Modifier) }
+    }
+    if (g.provider.isNotEmpty()) {
+        heading("Your provider")
+        items(g.provider.size) { i -> tile(g.provider[i]) }
+    }
 }
 
 /** Part-watched on your Silo, Jellyfin or Emby (and the next episode of its shows), for Carry on watching. */
@@ -1684,12 +1707,6 @@ internal fun rememberStreamRows(vm: TunerViewModel, series: Boolean): Map<com.ti
     val rows = if (series) vm.streamRowsSeries else vm.streamRowsFilms
     val kids = vm.activeProfile.kids
     return remember(rows, vm.media.titles, kids) { if (kids) emptyMap() else rows.mapValues { vm.withSilo(it.value) } }
-}
-
-/** Plex results that aren't already among your provider's ([haveNames]). */
-internal fun plexOnly(plex: List<com.titanejstudios.tuner.integrations.Plex.Entry>, haveNames: List<String>): List<com.titanejstudios.tuner.integrations.Plex.Entry> {
-    val have = haveNames.map(::searchKey).toSet()
-    return plex.filter { searchKey(it.title) !in have }.distinctBy { searchKey(it.title) + "|" + it.year }
 }
 
 @Composable

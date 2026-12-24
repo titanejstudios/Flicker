@@ -62,6 +62,9 @@ import com.titanejstudios.tuner.ALL
 import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.data.Channel
 import com.titanejstudios.tuner.data.Programme
+import com.titanejstudios.tuner.openSeriesBest
+import com.titanejstudios.tuner.openSiloInfo
+import com.titanejstudios.tuner.serverLabel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -103,11 +106,24 @@ fun SearchScreen(vm: TunerViewModel) {
         androidx.compose.runtime.withFrameNanos { }
         list.scrollToItem(0)
     }
+    // Films and shows under where they are; your provider's are only what none of the others has.
+    val places = remember(results, vm.searchPlex, vm.searchMedia, vm.media.titles, vm.activeProfile.kids) {
+        val listed = com.titanejstudios.tuner.data.SearchPlaces.Listed()
+        vm.searchPlex.forEach { listed.add(it.title, it.year, it.isShow) }
+        val titles = if (vm.activeProfile.kids) com.titanejstudios.tuner.integrations.SiloTitles.NONE else vm.media.titles
+        val servers = com.titanejstudios.tuner.data.SearchPlaces.servers(
+            vm.searchMedia + com.titanejstudios.tuner.data.SearchPlaces.copies(titles, results.films.map { it.name }, false) +
+                com.titanejstudios.tuner.data.SearchPlaces.copies(titles, results.seriesFound.map { it.name }, true),
+            listed, vm::serverLabel,
+        )
+        Triple(servers, results.films.filter { !listed.has(it.name, null, false) }, results.seriesFound.filter { !listed.has(it.name, null, true) })
+    }
+    val (onServers, providerFilms, providerSeries) = places
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val channelsLabel = "📺 ${results.channels.size} " + if (results.channels.size == 1) "channel" else "channels"
     fun jumpToChannels() {
         // Each row of posters is a heading and the posters.
-        val above = listOf(vm.searchPlex, vm.searchMedia, results.films, results.seriesFound).count { it.isNotEmpty() } * 2 + if (vm.isPhone) 1 else 0
+        val above = (listOf(vm.searchPlex, providerFilms, providerSeries).count { it.isNotEmpty() } + onServers.size) * 2 + if (vm.isPhone) 1 else 0
         scope.launch {
             scrolled = true
             list.scrollToItem(above)
@@ -309,10 +325,9 @@ fun SearchScreen(vm: TunerViewModel) {
                     }
                 }
             }
-            val serverFound = vm.searchMedia
-            if (serverFound.isNotEmpty()) {
-                item(key = "mst") { SectionTitle("On ${vm.media.label}") }
-                item(key = "msrow") {
+            for ((place, serverFound) in onServers) {
+                item(key = "mst$place") { SectionTitle("On $place") }
+                item(key = "msrow$place") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp)) {
                         items(serverFound.size, key = { "ms" + serverFound[it].serverId + serverFound[it].id }) { i ->
                             val e = serverFound[i]
@@ -321,19 +336,19 @@ fun SearchScreen(vm: TunerViewModel) {
                                 image = e.image,
                                 caption = if (e.type == "Episode") listOfNotNull(e.subtitle?.substringAfter(" · ", "")?.ifEmpty { null }, e.title).joinToString(" · ") else listOfNotNull(e.year?.toString(), if (e.isSeries) "TV" else "Film").joinToString("  ·  "),
                                 progress = if (!e.isSeries && e.durationMs > 0 && e.positionMs > 0 && !e.played) e.positionMs.toFloat() / e.durationMs else null,
-                                onClick = { vm.rememberSearch(vm.searchQuery); vm.playMediaItem(e) },
+                                onClick = { vm.rememberSearch(vm.searchQuery); if (e.type == "Movie" || e.isSeries) vm.openSiloInfo(e) else vm.playMediaItem(e) },
                                 modifier = Modifier.width(118.dp),
                             )
                         }
                     }
                 }
             }
-            if (results.films.isNotEmpty()) {
-                item(key = "filmt") { SectionTitle(results.actor?.let { "Films with $it" } ?: "Films") }
+            if (providerFilms.isNotEmpty()) {
+                item(key = "filmt") { SectionTitle("Your provider – films" + (results.actor?.let { " with $it" } ?: "")) }
                 item(key = "filmrow") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp)) {
-                        items(results.films.size, key = { "f" + results.films[it].id }) { i ->
-                            val m = results.films[i]
+                        items(providerFilms.size, key = { "f" + providerFilms[it].id }) { i ->
+                            val m = providerFilms[i]
                             PosterCard(
                                 title = m.name, image = m.poster, caption = m.category, progress = null,
                                 onClick = { vm.rememberSearch(vm.searchQuery); vm.openMovieInfo(m) },
@@ -343,15 +358,15 @@ fun SearchScreen(vm: TunerViewModel) {
                     }
                 }
             }
-            if (results.seriesFound.isNotEmpty()) {
-                item(key = "seriest") { SectionTitle("Series") }
+            if (providerSeries.isNotEmpty()) {
+                item(key = "seriest") { SectionTitle("Your provider – series") }
                 item(key = "seriesrow") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp)) {
-                        items(results.seriesFound.size, key = { "s" + results.seriesFound[it].id }) { i ->
-                            val s = results.seriesFound[i]
+                        items(providerSeries.size, key = { "s" + providerSeries[it].id }) { i ->
+                            val s = providerSeries[i]
                             PosterCard(
                                 title = s.name, image = s.cover, caption = s.category, progress = null,
-                                onClick = { vm.rememberSearch(vm.searchQuery); vm.openSeriesDetail(s) },
+                                onClick = { vm.rememberSearch(vm.searchQuery); vm.openSeriesBest(s) },
                                 modifier = Modifier.width(118.dp),
                             )
                         }
