@@ -1497,7 +1497,7 @@ private fun RecordingRail(vm: TunerViewModel, list: List<Recording>, firstModifi
  * Up/down on Home: always leave [headroom] pixels above the highlighted tile, so the row's title
  * ("Continue watching"…) isn't cut off at the top.
  */
-private fun rowTitleSpec(outer: BringIntoViewSpec, headroom: Float) = object : BringIntoViewSpec {
+internal fun rowTitleSpec(outer: BringIntoViewSpec, headroom: Float) = object : BringIntoViewSpec {
     override val scrollAnimationSpec: AnimationSpec<Float> = outer.scrollAnimationSpec
 
     // The highlighted row always sits at the top (just under its title), so the row above is

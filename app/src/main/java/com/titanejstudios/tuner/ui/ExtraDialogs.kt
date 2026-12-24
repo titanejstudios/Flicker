@@ -449,7 +449,8 @@ fun LikeTile(
                     )
                 }
             }
-            Text(
+            if (report != null) PosterWords(p.part.title, p.part.year.orEmpty(), bright = false, dim = !p.available && !checking)
+            else Text(
                 p.part.title + (p.part.year?.let { " ($it)" } ?: ""),
                 color = if (p.available || checking) Color.White else TunerColors.TextSecondary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(4.dp),

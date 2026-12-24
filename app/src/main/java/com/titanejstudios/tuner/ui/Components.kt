@@ -235,16 +235,25 @@ fun Modifier.skyBackground(): Modifier = this.background(TunerColors.Background)
 private val TvScrolling = object : BringIntoViewSpec {
     override val scrollAnimationSpec: AnimationSpec<Float> = tween(durationMillis = 110, easing = LinearEasing)
 
-    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-        val margin = (containerSize * 0.18f).coerceAtMost((containerSize - size) / 2f).coerceAtLeast(0f)
-        val leading = offset
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = tvScrollDistance(offset, size, containerSize)
+}
+
+/**
+ * How far to scroll for an item at [offset]. One too tall (or wide) to fit lines up at its start and
+ * stays there: showing its end cut off its start, and showing its start cut off its end, for ever.
+ */
+internal fun tvScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+    val distance = if (size >= containerSize) offset else {
+        val margin = (containerSize * 0.18f).coerceAtMost((containerSize - size) / 2f)
         val trailing = offset + size
-        return when {
-            leading >= margin && trailing <= containerSize - margin -> 0f
-            leading < margin -> leading - margin
+        when {
+            offset >= margin && trailing <= containerSize - margin -> 0f
+            offset < margin -> offset - margin
             else -> trailing - (containerSize - margin)
         }
     }
+    // Less than a pixel is there already.
+    return if (kotlin.math.abs(distance) < 1f) 0f else distance
 }
 
 /** Flicker's typeface (Manrope, SIL Open Font Licence – docs/licences). */

@@ -1,3 +1,5 @@
+@file:kotlin.OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.titanejstudios.tuner.ui
 
 import androidx.compose.animation.Crossfade
@@ -34,6 +36,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -63,12 +72,62 @@ data class HeroTarget(
     val yours: Boolean = false,
 )
 
-class BrowseFocus(val isSeries: Boolean) {
+class BrowseFocus(
+    val isSeries: Boolean,
+    /** How each row scrolls sideways (the rows' own list scrolls differently, see TvBrowse). */
+    val rowSpec: androidx.compose.foundation.gestures.BringIntoViewSpec? = null,
+) {
     var target by mutableStateOf<HeroTarget?>(null)
 }
 
 /** Set on Films & TV on the TV, where posters tell the big panel they're highlighted. */
 val LocalBrowseFocus = compositionLocalOf<BrowseFocus?> { null }
+
+// A row on Films & TV: its title, then posters with a line of name and a line underneath.
+private val HEADING_LINE = 22.sp
+private val NAME_LINE = 18.sp
+private val UNDER_LINE = 15.sp
+
+/** Space a row's title takes, with the gap under it. */
+internal fun browseHeadingHeight(density: Density): Dp = with(density) { HEADING_LINE.toDp() } + 6.dp + ROW_GAP
+
+/** Gap between the list's items. */
+internal val ROW_GAP = 4.dp
+
+/** The poster width with which a whole row (title, poster and its two lines) fits in [height]. */
+internal fun browseTileWidth(height: Dp, density: Density): Dp {
+    val words = with(density) { NAME_LINE.toDp() + UNDER_LINE.toDp() } + 8.dp
+    // (A little left over, so the next row's edge doesn't touch.)
+    return ((height - browseHeadingHeight(density) - words - 8.dp) / 1.5f).coerceIn(72.dp, 100.dp)
+}
+
+/** A row's title (smaller on Films & TV on the TV, where a whole row has to fit under the panel). */
+@Composable
+internal fun RowHeading(text: String, size: TextUnit) {
+    if (LocalBrowseFocus.current != null) {
+        Text(text, color = Color.White, fontSize = 17.sp, lineHeight = HEADING_LINE, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp))
+    } else {
+        Text(text, color = Color.White, fontSize = size, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+    }
+}
+
+/** The two lines under a poster on Films & TV on the TV: always the same height. */
+@Composable
+internal fun PosterWords(name: String, under: String, bright: Boolean, dim: Boolean = false) {
+    Column(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+        Text(name, color = if (dim) TunerColors.TextSecondary else Color.White, fontSize = 13.sp, lineHeight = NAME_LINE, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(under, color = if (bright) Color.White else TunerColors.TextSecondary, fontSize = 11.sp, lineHeight = UNDER_LINE, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** A sideways row of posters. */
+@Composable
+internal fun PosterRow(gap: Dp, content: LazyListScope.() -> Unit) {
+    val spec = LocalBrowseFocus.current?.rowSpec ?: LocalBringIntoViewSpec.current
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(gap), content = content)
+    }
+}
 
 /** How long you stay on a poster before the panel changes to it. */
 private const val SETTLE_MS = 450L
@@ -111,7 +170,8 @@ internal fun BoxScope.HeroBackdrop(hero: HeroShown) {
     )
     Box(
         Modifier.fillMaxSize().background(
-            Brush.verticalGradient(0f to Color.Transparent, 0.42f to Color.Transparent, 0.66f to bg, 1f to bg),
+            // (Darker at the very top, so the buttons show against a bright picture.)
+            Brush.verticalGradient(0f to bg.copy(alpha = 0.85f), 0.12f to bg.copy(alpha = 0.6f), 0.2f to Color.Transparent, 0.42f to Color.Transparent, 0.66f to bg, 1f to bg),
         ),
     )
 }
@@ -128,10 +188,10 @@ internal fun HeroDetails(vm: TunerViewModel, focus: BrowseFocus, hero: HeroShown
         if (logo != null) {
             AsyncImage(
                 model = logo, contentDescription = name, contentScale = ContentScale.Fit, alignment = Alignment.CenterStart,
-                modifier = Modifier.heightIn(max = 76.dp).widthIn(max = 340.dp),
+                modifier = Modifier.heightIn(max = 66.dp).widthIn(max = 340.dp),
             )
         } else {
-            Text(name, color = Color.White, fontSize = 38.sp, lineHeight = 40.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(name, color = Color.White, fontSize = 32.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (info != null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -143,13 +203,13 @@ internal fun HeroDetails(vm: TunerViewModel, focus: BrowseFocus, hero: HeroShown
                     if (isSeries) info.seasons?.let { if (it == 1) "1 season" else "$it seasons" }
                     else info.runtimeMinutes?.let { "${it / 60}h ${it % 60}m" },
                 ).joinToString(" · ")
-                Text(line, color = Color(0xFFD6DEEF), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(line, color = Color(0xFFD6DEEF), fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             info.overview?.let {
                 Text(it, color = Color(0xFFC3CEE6), fontSize = 14.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (info.cast.isNotEmpty()) {
-                Text(info.cast.take(3).joinToString(", "), color = TunerColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(info.cast.take(3).joinToString(", "), color = TunerColors.TextSecondary, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         val badges = shown.badges + listOfNotNull(shown.note?.uppercase())
@@ -165,7 +225,7 @@ internal fun HeroDetails(vm: TunerViewModel, focus: BrowseFocus, hero: HeroShown
 @Composable
 private fun Badge(text: String, colour: Color = Color.White) {
     Text(
-        text, color = colour, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+        text, color = colour, fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1,
         modifier = Modifier.border(1.dp, colour.copy(alpha = 0.55f), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
     )
 }
