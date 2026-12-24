@@ -394,32 +394,14 @@ private fun TunerApp(vm: TunerViewModel) {
             vm.collectingItem?.let { item -> com.titanejstudios.tuner.ui.CollectionPicker(vm, item) }
             // A new device signed in to Google and found playlists from your other devices.
             vm.cloud.foundPlaylists?.let { (list, _) ->
-                MenuDialog(
-                    title = "📺 Playlist found",
-                    subtitle = "Your Google account" + (vm.cloud.email?.let { " ($it)" } ?: "") + " has " +
-                        (if (list.size == 1) "a playlist" else "${list.size} playlists") + " from your other devices: " +
-                        list.joinToString { it.name } + ". Import " + (if (list.size == 1) "it" else "them") + "?",
-                    items = listOf(
-                        MenuItem("✓ Import", "your channels, favourites and guide settings come across") { vm.cloud.importFound() },
-                        MenuItem("Not now", "add a playlist yourself instead") { vm.cloud.declineFound() },
-                    ),
-                    onDismiss = { vm.cloud.declineFound() },
-                )
+                com.titanejstudios.tuner.ui.PlaylistFoundBox(list.map { it.name }, vm.cloud.email, onImport = { vm.cloud.importFound() }, onNo = { vm.cloud.declineFound() })
             }
             // (No "Flicker closed unexpectedly last time" box: crashes go to the crash reports and the
             // problem log instead. Safe mode still says so on Home if it ever has to switch on.)
             if (vm.speedTestOpen) com.titanejstudios.tuner.ui.SpeedTestDialog(vm)
             // The VPN from another device in the house: use it here too?
             vm.cloud.vpnFound?.let { o ->
-                MenuDialog(
-                    title = "🔒 Use the VPN from ${o.from}?",
-                    subtitle = "${o.from} has a VPN set up in Flicker. Use the same servers and settings here? It won't switch on until you turn it on in Settings › VPN.",
-                    items = listOf(
-                        MenuItem("✓ Use it here", "the same servers, chosen server and kill switch") { vm.useVpnFromHouse() },
-                        MenuItem("No thanks", "asked again only if it changes on ${o.from}") { vm.cloud.declineVpn() },
-                    ),
-                    onDismiss = { vm.cloud.declineVpn() },
-                )
+                com.titanejstudios.tuner.ui.VpnFoundBox(o.from, onUse = { vm.useVpnFromHouse() }, onNo = { vm.cloud.declineVpn() })
             }
             // A TV short of memory with Lite mode off: suggest it (once, unless it runs low again).
             // Not on phones: Lite mode is for TVs and sticks (still in Settings if wanted).
@@ -477,15 +459,7 @@ private fun TunerApp(vm: TunerViewModel) {
             }
             // A film in a series just ended: the next one.
             vm.nextInSeries?.let { m ->
-                MenuDialog(
-                    title = "Next in the series",
-                    subtitle = com.titanejstudios.tuner.data.FilmName.parse(m.name).first,
-                    items = listOf(
-                        MenuItem("▶ Play it now") { vm.playNextInSeries() },
-                        MenuItem("Not now") { vm.dismissNextInSeries() },
-                    ),
-                    onDismiss = { vm.dismissNextInSeries() },
-                )
+                com.titanejstudios.tuner.ui.NextInSeriesBox(com.titanejstudios.tuner.data.FilmName.parse(m.name).first, onPlay = { vm.playNextInSeries() }, onNo = { vm.dismissNextInSeries() })
             }
             vm.plexCopyChoice?.let { c ->
                 MenuDialog(

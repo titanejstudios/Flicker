@@ -44,6 +44,20 @@ object ChannelSearch {
         }
     }
 
+    /**
+     * Channels before films and shows? Only when it's a channel you're after: its number, the start of
+     * its name ("bbc", "sky sports"), or 4K channels – or when no film or show ([titles]) has it in its name.
+     * [channels]: the ones found, with their numbers.
+     */
+    fun channelsFirst(query: String, channels: List<Pair<String, Int>>, titles: List<String>): Boolean {
+        if (channels.isEmpty()) return false
+        if (ChannelQuality.isFourKQuery(query)) return true
+        if (channels.any { (name, number) -> score(query, name, number) >= 70 }) return true
+        val want = words(query)
+        // (Near misses don't count: "bbbc" shouldn't put films that look a bit like it first.)
+        return want.isEmpty() || titles.none { t -> words(t).let { have -> want.all { w -> have.any { it.startsWith(w) } } } }
+    }
+
     /** The channels matching [query], best first (the list's own order breaks ties). */
     fun <T> find(query: String, channels: List<T>, name: (T) -> String, number: (T) -> Int = { 0 }, limit: Int = 50): List<T> =
         channels.asSequence()

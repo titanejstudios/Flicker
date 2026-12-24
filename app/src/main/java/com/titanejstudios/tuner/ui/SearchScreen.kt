@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -62,6 +63,7 @@ import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.data.Channel
 import com.titanejstudios.tuner.data.Programme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun SearchScreen(vm: TunerViewModel) {
@@ -79,6 +81,40 @@ fun SearchScreen(vm: TunerViewModel) {
     val results = vm.searchResults
     val now = vm.now
     val all = remember(vm.channels, vm.unlocked) { vm.channelsFor(ALL) }
+    // Films and shows first, unless it's a channel you're after (they come under the posters then, with
+    // a button at the top that goes to them: on the TV it once looked as if they weren't searched).
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val firstChannel = remember { FocusRequester() }
+    var inList by remember { mutableStateOf(false) }
+    var scrolled by remember(vm.searchQuery) { mutableStateOf(false) }
+    LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) scrolled = true } }
+    val wanted = remember(results, vm.searchPlex, vm.searchMedia, all) {
+        results.actor == null && com.titanejstudios.tuner.data.ChannelSearch.channelsFirst(
+            vm.searchQuery, results.channels.map { c -> c.name to vm.displayNumber(c, all.indexOfFirst { it.id == c.id }) },
+            results.films.map { it.name } + results.seriesFound.map { it.name } + vm.searchPlex.map { it.title } + vm.searchMedia.map { it.seriesName ?: it.name },
+        )
+    }
+    // Plex and Silo answer a moment later: the order stays put once you're among the results.
+    var channelsFirst by remember { mutableStateOf(true) }
+    LaunchedEffect(wanted, results.channels.size, vm.searchPlex.size, vm.searchMedia.size, results.films.size, results.seriesFound.size) {
+        if (inList || scrolled) return@LaunchedEffect
+        channelsFirst = wanted
+        // (What arrives above would otherwise be out of sight, off the top.)
+        androidx.compose.runtime.withFrameNanos { }
+        list.scrollToItem(0)
+    }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val channelsLabel = "📺 ${results.channels.size} " + if (results.channels.size == 1) "channel" else "channels"
+    fun jumpToChannels() {
+        // Each row of posters is a heading and the posters.
+        val above = listOf(vm.searchPlex, vm.searchMedia, results.films, results.seriesFound).count { it.isNotEmpty() } * 2 + if (vm.isPhone) 1 else 0
+        scope.launch {
+            scrolled = true
+            list.scrollToItem(above)
+            delay(60)
+            if (!vm.isPhone) runCatching { firstChannel.requestFocus() }
+        }
+    }
 
     Column(
         Modifier
@@ -110,6 +146,10 @@ fun SearchScreen(vm: TunerViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Search", fontSize = if (vm.isPhone) 26.sp else 30.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary, maxLines = 1)
             Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
+            if (!channelsFirst && !vm.isPhone && results.channels.isNotEmpty()) {
+                PillButton(channelsLabel, { jumpToChannels() }, compact = true)
+                Spacer(Modifier.width(10.dp))
+            }
             if (vm.searchQuery.trim().length >= 2) {
                 // Shorter on phones, so the 🎤 button keeps its label.
                 PillButton(if (vm.isPhone) "📍 Where to watch" else "📍 Where can I watch it?", { vm.whereToWatch(vm.searchQuery) }, compact = true)
@@ -164,7 +204,7 @@ fun SearchScreen(vm: TunerViewModel) {
             Text(if (vm.searchYouTube.isEmpty()) "Nothing found" else "Only on YouTube", color = TunerColors.TextSecondary, fontSize = 18.sp)
         }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.onFocusChanged { inList = it.hasFocus }) {
             // Programmes grouped by when: on now, coming up (the week ahead), then earlier.
             val progGroups = listOf(
                 "On now" to results.programmes.filter { (_, p) -> p.start <= now && p.stop > now },
@@ -232,24 +272,27 @@ fun SearchScreen(vm: TunerViewModel) {
                     }
                 }
             }
-            // Channels first: they were below all the poster rows, so on the TV it looked as if they weren't searched.
-            if (results.channels.isNotEmpty()) {
-                val fourK = com.titanejstudios.tuner.data.ChannelQuality.isFourKQuery(vm.searchQuery)
-                item { SectionTitle(if (fourK) "4K channels" else "Channels") }
-                if (fourK) item(key = "4k-check") { FourKCheckBar(vm) }
-                items(results.channels, key = { "c" + it.id }) { ch ->
-                    ChannelRow(
-                        vm = vm,
-                        channel = ch,
-                        number = vm.displayNumber(ch, all.indexOfFirst { it.id == ch.id }),
-                        modifier = Modifier,
-                        onClick = { vm.rememberSearch(vm.searchQuery); vm.play(ch, all) },
-                    )
+            fun channelRows() {
+                if (results.channels.isNotEmpty()) {
+                    val fourK = com.titanejstudios.tuner.data.ChannelQuality.isFourKQuery(vm.searchQuery)
+                    item(key = "ct") { SectionTitle(if (fourK) "4K channels" else "Channels") }
+                    if (fourK) item(key = "4k-check") { FourKCheckBar(vm) }
+                    items(results.channels, key = { "c" + it.id }) { ch ->
+                        ChannelRow(
+                            vm = vm,
+                            channel = ch,
+                            number = vm.displayNumber(ch, all.indexOfFirst { it.id == ch.id }),
+                            modifier = if (ch.id == results.channels.first().id) Modifier.focusRequester(firstChannel) else Modifier,
+                            onClick = { vm.rememberSearch(vm.searchQuery); vm.play(ch, all) },
+                        )
+                    }
                 }
+                progGroups.firstOrNull { it.first == "On now" }?.let { (t, g) -> progSection(t, g) }
             }
-            progGroups.firstOrNull { it.first == "On now" }?.let { (t, g) -> progSection(t, g) }
+            if (channelsFirst) channelRows()
+            else if (vm.isPhone && results.channels.isNotEmpty()) item(key = "jump") { PillButton(channelsLabel, { jumpToChannels() }, compact = true) }
             if (plexFound.isNotEmpty()) {
-                item { SectionTitle("On Plex") }
+                item(key = "plext") { SectionTitle("On Plex") }
                 item(key = "plexrow") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp)) {
                         items(plexFound.size, key = { "px" + plexFound[it].server.machineId + plexFound[it].ratingKey }) { i ->
@@ -268,7 +311,7 @@ fun SearchScreen(vm: TunerViewModel) {
             }
             val serverFound = vm.searchMedia
             if (serverFound.isNotEmpty()) {
-                item { SectionTitle("On ${vm.media.label}") }
+                item(key = "mst") { SectionTitle("On ${vm.media.label}") }
                 item(key = "msrow") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp)) {
                         items(serverFound.size, key = { "ms" + serverFound[it].serverId + serverFound[it].id }) { i ->
@@ -286,7 +329,7 @@ fun SearchScreen(vm: TunerViewModel) {
                 }
             }
             if (results.films.isNotEmpty()) {
-                item { SectionTitle(results.actor?.let { "Films with $it" } ?: "Films") }
+                item(key = "filmt") { SectionTitle(results.actor?.let { "Films with $it" } ?: "Films") }
                 item(key = "filmrow") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp)) {
                         items(results.films.size, key = { "f" + results.films[it].id }) { i ->
@@ -301,7 +344,7 @@ fun SearchScreen(vm: TunerViewModel) {
                 }
             }
             if (results.seriesFound.isNotEmpty()) {
-                item { SectionTitle("Series") }
+                item(key = "seriest") { SectionTitle("Series") }
                 item(key = "seriesrow") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp)) {
                         items(results.seriesFound.size, key = { "s" + results.seriesFound[it].id }) { i ->
@@ -315,9 +358,10 @@ fun SearchScreen(vm: TunerViewModel) {
                     }
                 }
             }
+            if (!channelsFirst) channelRows()
             val yt = vm.searchYouTube
             if (yt.isNotEmpty()) {
-                item { SectionTitle("YouTube") }
+                item(key = "ytt") { SectionTitle("YouTube") }
                 item(key = "ytrow") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp)) {
                         items(yt.size, key = { "yt$it" }) { i -> Box(Modifier.width(240.dp)) { VideoCard(vm, yt[i], narrowScreen(), queue = yt) } }

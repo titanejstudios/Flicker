@@ -67,6 +67,8 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
         /** Silo: what it says a title is, how it's scored and when it was added (for Films & TV's rows). */
         val genres: List<String> = emptyList(),
         val score: Double? = null,
+        /** Whose score it is ("IMDb" or "TMDB"). */
+        val scoreFrom: String? = null,
         val addedMs: Long = 0L,
     ) {
         val isSeries: Boolean get() = type == "Series"

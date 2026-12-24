@@ -252,7 +252,7 @@ fun FilmsPage(app: AppState) {
                         return@items
                     }
                     if (c is Cell.Ms) {
-                        PosterTile(c.i.name, c.i.image, "Silo") { app.openSilo(c.i) }
+                        PosterTile(c.i.name, c.i.image, listOfNotNull(com.titanejstudios.tuner.data.RatingRules.text(c.i.score, c.i.scoreFrom), "Silo").joinToString("  ·  ")) { app.openSilo(c.i) }
                         return@items
                     }
                     val m = (c as Cell.Own<VodItem>).v
@@ -433,7 +433,7 @@ fun SeriesPage(app: AppState) {
                         return@items
                     }
                     if (c is Cell.Ms) {
-                        PosterTile(c.i.name, c.i.image, "Silo") { app.openSilo(c.i) }
+                        PosterTile(c.i.name, c.i.image, listOfNotNull(com.titanejstudios.tuner.data.RatingRules.text(c.i.score, c.i.scoreFrom), "Silo").joinToString("  ·  ")) { app.openSilo(c.i) }
                         return@items
                     }
                     val s = (c as Cell.Own<SeriesItem>).v

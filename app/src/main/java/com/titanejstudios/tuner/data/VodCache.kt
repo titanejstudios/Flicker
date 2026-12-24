@@ -34,7 +34,7 @@ class VodCache(filesDir: File) {
 
     /** A Silo server's films or shows ([key]: which server, profile and kind). Not its poster links, which run out. */
     fun saveSilo(key: String, list: List<MediaServer.Item>) = write(file("silo", key), list) { i ->
-        listOf(i.id, i.serverId, i.type, i.name, i.year?.toString() ?: "", i.genres.joinToString("|"), i.score?.toString() ?: "", i.addedMs.toString(), i.rating ?: "")
+        listOf(i.id, i.serverId, i.type, i.name, i.year?.toString() ?: "", i.genres.joinToString("|"), i.score?.toString() ?: "", i.addedMs.toString(), i.rating ?: "", i.scoreFrom ?: "")
     }
 
     fun loadSilo(key: String): Cached<MediaServer.Item>? = read(file("silo", key), 9) { a, shared ->
@@ -43,6 +43,7 @@ class VodCache(filesDir: File) {
             year = a[4].toIntOrNull(), overview = null, image = SiloPosters.link(a[1], a[0]), backdrop = null,
             positionMs = 0L, durationMs = 0L, played = false, lastPlayedMs = 0L, rating = a[8].ifEmpty { null }?.let(shared),
             genres = if (a[5].isEmpty()) emptyList() else a[5].split('|').map(shared), score = a[6].toDoubleOrNull(), addedMs = a[7].toLongOrNull() ?: 0L,
+            scoreFrom = a.getOrNull(9)?.ifEmpty { null }?.let(shared),
         )
     }
 

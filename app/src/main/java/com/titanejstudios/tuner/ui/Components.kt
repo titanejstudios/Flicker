@@ -1334,31 +1334,7 @@ fun FocusStrip(title: String?, details: String?, image: String?, hint: String, m
 
 /** On a grown-up's device: a child is asking for more TV. */
 @Composable
-fun TimeRequestDialog(vm: TunerViewModel, r: TunerViewModel.TimeRequest) {
-    if (r.chore != null) {
-        MenuDialog(
-            title = "⭐ ${r.kidName} says they've done: ${r.chore}",
-            subtitle = "From ${r.from} · worth ${r.choreMinutes} minutes" + if (vm.pin != null) " · you'll need the PIN" else "",
-            items = listOf(
-                MenuItem("✓ Yes – give the minutes") { vm.answerTimeRequest(r.choreMinutes.coerceAtLeast(1)) },
-                MenuItem("Not yet") { vm.answerTimeRequest(0) },
-            ),
-            onDismiss = { vm.answerTimeRequest(0) },
-        )
-        return
-    }
-    MenuDialog(
-        title = "📱 ${r.kidName} is asking for more TV",
-        subtitle = "From ${r.from}" + if (vm.pin != null) " · you'll need the PIN" else "",
-        items = listOf(
-            MenuItem("+15 minutes") { vm.answerTimeRequest(15) },
-            MenuItem("+30 minutes") { vm.answerTimeRequest(30) },
-            MenuItem("+1 hour") { vm.answerTimeRequest(60) },
-            MenuItem("Not now") { vm.answerTimeRequest(0) },
-        ),
-        onDismiss = { vm.answerTimeRequest(0) },
-    )
-}
+fun TimeRequestDialog(vm: TunerViewModel, r: TunerViewModel.TimeRequest) = TimeRequestBox(r, needsPin = vm.pin != null) { vm.answerTimeRequest(it) }
 
 /** A small card with a spinner: "Finding Ipswich v Aston Villa on your channels…". */
 @Composable

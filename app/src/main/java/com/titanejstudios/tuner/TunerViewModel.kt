@@ -610,7 +610,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     private val ratingQueue = com.titanejstudios.tuner.data.RatingQueue()
     private var ratingJob: Job? = null
     /** IMDb's daily limit was reached: not asked again until this time. */
-    private var imdbAgainAt = 0L
+    var imdbAgainAt by mutableStateOf(0L); private set
     private var ratingsSaveJob: Job? = null
     private val ratingsLoaded = run {
         // Once (6.35.1): saved ratings may belong to the wrong film (a remake given the original's),
