@@ -131,21 +131,17 @@ class TvSync(private val store: Store) {
             }
         }
 
-        // Resume points: merged entry by entry.
+        // Where each profile's got to: merged entry by entry (and the house's together, for TVs on an older version).
         run {
-            val theirs = HashMap<String, ResumeEntry>()
-            sections.optJSONObject(RESUME)?.optJSONArray("data")?.let { a ->
-                for (i in 0 until a.length()) a.optJSONObject(i)?.let { resumeFromJson(it) }?.let { theirs[it.contentId] = it }
-            }
-            val mine = store.resume
-            val merged = mergeResume(mine, theirs)
-            if (merged != mine) {
-                store.resume = merged
-                changed += RESUME
-            }
-            if (merged != theirs) {
+            if (LinkSync.applyPlaces(store, sections)) changed += RESUME
+            val own = LinkSync.ownPlaces(store)
+            // (Profiles this TV doesn't have stay as they are.)
+            val out = JSONObject((sections.optJSONObject(com.titanejstudios.tuner.data.OwnPlaces.SECTION) ?: JSONObject()).toString())
+            for (k in own.keys()) out.put(k, own.get(k))
+            if (out.toString() != sections.optJSONObject(com.titanejstudios.tuner.data.OwnPlaces.SECTION)?.toString()) {
+                sections.put(com.titanejstudios.tuner.data.OwnPlaces.SECTION, out)
                 val arr = JSONArray()
-                merged.values.forEach { arr.put(resumeToJson(it)) }
+                store.resumeOfHouse().values.sortedByDescending { it.updatedAt }.take(50).forEach { arr.put(resumeToJson(it)) }
                 sections.put(RESUME, JSONObject().put("at", System.currentTimeMillis()).put("data", arr))
                 dirty = true
             }

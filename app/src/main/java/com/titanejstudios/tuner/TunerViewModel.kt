@@ -3707,6 +3707,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     fun switchProfile(p: Profile) {
         val doSwitch = {
+            // What's playing is the last person's: their place is saved before anything's the next one's.
+            if (mode is PlayMode.Vod) saveResume(syncHome = true)
+            stopPlayback()
             trackStats(flush = true)
             // The next profile's watching starts a sitting of its own.
             sitting = null
@@ -3720,6 +3723,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             favouriteSet = favourites.toSet()
             taste = Taste.fromJson(store.taste(p.id))
             started = store.started(p.id)
+            resume = store.resume
             plexPrivate = com.titanejstudios.tuner.data.PlexPrivate.parse(store.plexPrivate(p.id))
             becauseFilms = emptyList()
             becauseFilmOf = null
@@ -3730,11 +3734,12 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             loadHomeRows()
             unlocked = false
             timesUp = false
-            stopPlayback()
             if (!SafeMode.active) media.refresh(force = true)
             refreshYouTube()
             recomputeVisible()
             publishFavouritesRow()
+            // The TV's own Continue watching row is this profile's too.
+            resume.values.toList().let { mine -> viewModelScope.launch(Dispatchers.IO) { HomeScreen.syncContinueWatching(app, store, mine) } }
             // (Films and series stay: they're the playlist's, and each profile's page leaves out what it shouldn't show.)
             resetTo(Screen.Home)
             startupHandled = false
@@ -3764,6 +3769,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         if (p.id == activeProfile.id) {
             activeProfile = p
             media.profileEdited(p)
+            // ("Everyone" renamed: just its own from now on.)
+            resume = store.resume
             recomputeVisible()
             refreshYouTube()
         }
@@ -3781,6 +3788,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         profiles = profiles.filter { it.id != p.id }
         store.profiles = profiles
         media.forgetProfile(p.id)
+        store.forgetPlacesOf(p.id)
         com.titanejstudios.tuner.ui.ProfilePhotos.file(p.id)?.delete()
         store.profilesGone = store.profilesGone + (p.name.trim().lowercase() to System.currentTimeMillis())
         profilesChanged()
@@ -4536,7 +4544,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 showNotice("That series' playlist has been removed")
                 return
             }
-            openSeriesDetail(s)
+            openSeriesBest(s)
         } else {
             val m = item.toVod() ?: return
             playMovie(m, fromStart = (resume[m.id]?.positionMs ?: 0L) == 0L)
@@ -8257,6 +8265,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 now == null -> switchProfile(profiles.firstOrNull { !it.kids } ?: profiles.first())
                 now != activeProfile -> {
                     activeProfile = now
+                    // ("Everyone" renamed on another device: just its own from now on.)
+                    resume = store.resume
                     recomputeVisible()
                     refreshYouTube()
                 }
@@ -8447,9 +8457,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     // ---------------- Each profile's own Continue watching ----------------
 
     /**
-     * Profiles other than "Everyone" start with an empty Continue watching: only films and
-     * episodes they've started (here or on another of your devices) show there, with Plex's own
-     * progress. "Everyone" sees the lot.
+     * Plex: profiles other than the first start with an empty Continue watching – only what they've
+     * started (here or on another of your devices) shows there, with Plex's own progress.
+     * (Your provider's films and episodes: each profile has its own place – see Store.resume.)
      */
     val ownContinue: Boolean get() = activeProfile.id != Store.MAIN_PROFILE
 
@@ -8469,7 +8479,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     // ---------------- One Plex account, many profiles ----------------
 
     val myResume: Map<String, ResumeEntry>
-        get() = if (!ownContinue) resume else started.let { s -> resume.filter { (id, e) -> "v:$id" in s || (e.seriesId != null && "s:${e.seriesId}" in s) } }
+        get() = resume
 
     /** Remember that this profile started [keys] (newest 300 kept). */
     private fun markStarted(vararg keys: String?) {
@@ -8486,10 +8496,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         val drop = setOfNotNull(plexTitle?.let { plexKey(it) }, contentId?.let { "v:$it" })
         started = started - drop
         store.setStarted(activeProfile.id, started)
-        if (!ownContinue) contentId?.let { id ->
-            // "Everyone" sees all resume points, so remove the point itself.
-            resume = resume - id
-            store.resume = resume
+        contentId?.let { id ->
+            store.forgetPlace(id)
+            resume = store.resume
         }
         showNotice("Removed from Continue watching")
     }

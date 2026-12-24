@@ -85,4 +85,34 @@ class DesktopLayoutTest {
         assertTrue(m.isLocalAddress("http://10.0.0.5:8096"))
         assertFalse(m.isLocalAddress("https://media.example.org"))
     }
+
+    @Test
+    fun eachProfileHasItsOwnChannelsAndPlaces() {
+        fun at(id: String, t: Long) = Resume(id, id, null, null, "http://x", 1, 100, t, null)
+        val c = Config()
+        c.profiles = listOf(PcProfile("main", "Mark", false, emptySet()), PcProfile("h", "Hannah", false, emptySet()))
+        c.resumeBy = emptyMap()
+        c.doneBy = emptyMap()
+        c.doneOld = emptyMap()
+        c.resumeOld = mapOf("hers" to at("hers", 1), "his" to at("his", 2))
+        c.activeProfile = "main"
+        c.recents = listOf("bbc1")
+        assertEquals(setOf("hers", "his"), c.resume.keys)
+        c.activeProfile = "h"
+        assertEquals(emptyList(), c.recents)
+        assertEquals(null, c.lastChannel)
+        assertTrue(c.resume.isEmpty())
+        // The TV says who started what: this PC's old list is shared out.
+        val sections = org.json.JSONObject().put("started", org.json.JSONObject().put("hannah", org.json.JSONArray(listOf("v:hers"))))
+            .put("resume_own", org.json.JSONObject().put("hannah", org.json.JSONObject().put("r", org.json.JSONArray().put(at("tv", 3).toJson())).put("d", org.json.JSONObject())))
+        assertTrue(c.applyPlaces(sections))
+        assertEquals(setOf("hers", "tv"), c.resume.keys)
+        c.done = c.done + ("tv" to 9L)
+        c.resume = c.resume - "tv"
+        assertFalse(c.applyPlaces(sections))
+        c.activeProfile = "main"
+        assertEquals(setOf("his"), c.resume.keys)
+        assertEquals("bbc1", c.lastChannel)
+        assertTrue(c.done.isEmpty())
+    }
 }

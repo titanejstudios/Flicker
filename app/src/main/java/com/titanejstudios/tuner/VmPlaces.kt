@@ -74,7 +74,9 @@ private fun TunerViewModel.partWayOnPlex(e: Plex.Entry): Boolean =
 
 /** You've been watching this series from your provider. */
 private fun TunerViewModel.partWayAtProvider(s: SeriesItem): Boolean =
-    resume.values.any { it.seriesId == s.id } || followedSeries.any { it.series.id == s.id && it.lastWatched > 0L }
+    resume.values.any { it.seriesId == s.id } ||
+        // (Followed shows are the house's: only if it's this profile that's been watching it.)
+        (("s:" + s.id) in started && followedSeries.any { it.series.id == s.id && it.lastWatched > 0L })
 
 private fun TunerViewModel.plexPlace(e: Plex.Entry, opened: Boolean) = PlayPlace(
     "Plex", partWayOnPlex(e), opened, e.quality.joinToString(" ").ifEmpty { e.library },

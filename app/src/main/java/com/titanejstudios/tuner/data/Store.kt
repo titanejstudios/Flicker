@@ -273,38 +273,100 @@ class Store(context: Context) {
 
     // ---------------- Resume points ----------------
 
+    private fun resumeFrom(json: String?): Map<String, ResumeEntry> = try {
+        val arr = JSONArray(json ?: "[]")
+        (0 until arr.length()).associate { i ->
+            val o = arr.getJSONObject(i)
+            val e = ResumeEntry(
+                contentId = o.getString("id"),
+                title = o.optString("title"),
+                subtitle = o.optString("sub").takeIf { it.isNotEmpty() },
+                poster = o.optString("poster").takeIf { it.isNotEmpty() },
+                url = o.getString("url"),
+                positionMs = o.optLong("pos"),
+                durationMs = o.optLong("dur"),
+                updatedAt = o.optLong("at"),
+                seriesId = o.optString("series").takeIf { it.isNotEmpty() },
+            )
+            e.contentId to e
+        }
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    /** Before each profile had its own place there was one list for the house: shared out by who started what (also after restoring an old backup). */
+    @Synchronized
+    private fun shareOldResume() {
+        if (!prefs.contains("resume") && !prefs.contains("resume_done")) return
+        val old = resumeFrom(prefs.getString("resume", null))
+        val oldDone = stringMap("resume_done")
+        val everybody = profiles
+        val shared = OwnPlaces.share(old, { it.seriesId }, everybody.associate { it.id to started(it.id) }, originalProfile(everybody))
+        val e = prefs.edit().remove("resume").remove("resume_done")
+        for (p in everybody) {
+            val mine = OwnPlaces.together(listOf(resumeFrom(prefs.getString("resume_at_${p.id}", null)), shared[p.id].orEmpty())) { it.updatedAt }
+            e.putString("resume_at_${p.id}", resumeJson(mine))
+            // (Nobody knows who finished what: ticked for everybody, as it was.)
+            e.putString("finished_${p.id}", JSONObject(oldDone + stringMap("finished_${p.id}")).toString())
+        }
+        e.apply()
+    }
+
+    private fun originalProfile(list: List<Profile>): String = (list.firstOrNull { it.id == MAIN_PROFILE } ?: list.firstOrNull { !it.kids } ?: list.first()).id
+
+    private fun resumeJson(value: Map<String, ResumeEntry>): String {
+        val arr = JSONArray()
+        value.values.sortedByDescending { it.updatedAt }.take(50).forEach {
+            arr.put(
+                JSONObject().put("id", it.contentId).put("title", it.title).put("sub", it.subtitle)
+                    .put("poster", it.poster).put("url", it.url).put("pos", it.positionMs)
+                    .put("dur", it.durationMs).put("at", it.updatedAt).put("series", it.seriesId)
+            )
+        }
+        return arr.toString()
+    }
+
+    /** Where [profileId] has got to in films and episodes. */
+    fun resumeOf(profileId: String): Map<String, ResumeEntry> {
+        shareOldResume()
+        return resumeFrom(prefs.getString("resume_at_$profileId", null))
+    }
+
+    fun setResumeOf(profileId: String, value: Map<String, ResumeEntry>) {
+        shareOldResume()
+        prefs.edit().putString("resume_at_$profileId", resumeJson(value)).apply()
+    }
+
+    /** The whole house's profile ("Everyone", until it's renamed) is watching: it sees everybody's. */
+    val seesEverybodys: Boolean
+        get() = activeProfileId == MAIN_PROFILE && OwnPlaces.isEveryone(profiles.firstOrNull { it.id == MAIN_PROFILE }?.name)
+
+    /** Everybody's places together, for devices on an older version. */
+    fun resumeOfHouse(): Map<String, ResumeEntry> = OwnPlaces.together(profiles.map { resumeOf(it.id) }) { it.updatedAt }
+
+    /** Where the profile watching has got to. */
     var resume: Map<String, ResumeEntry>
-        get() = try {
-            val arr = JSONArray(prefs.getString("resume", "[]"))
-            (0 until arr.length()).associate { i ->
-                val o = arr.getJSONObject(i)
-                val e = ResumeEntry(
-                    contentId = o.getString("id"),
-                    title = o.optString("title"),
-                    subtitle = o.optString("sub").takeIf { it.isNotEmpty() },
-                    poster = o.optString("poster").takeIf { it.isNotEmpty() },
-                    url = o.getString("url"),
-                    positionMs = o.optLong("pos"),
-                    durationMs = o.optLong("dur"),
-                    updatedAt = o.optLong("at"),
-                    seriesId = o.optString("series").takeIf { it.isNotEmpty() },
-                )
-                e.contentId to e
-            }
-        } catch (e: Exception) {
-            emptyMap()
+        get() {
+            if (!seesEverybodys) return resumeOf(activeProfileId)
+            val done = resumeDone
+            return resumeOfHouse().filter { (id, e) -> (done[id]?.toLongOrNull() ?: 0L) < e.updatedAt }
         }
         set(value) {
-            val arr = JSONArray()
-            value.values.sortedByDescending { it.updatedAt }.take(50).forEach {
-                arr.put(
-                    JSONObject().put("id", it.contentId).put("title", it.title).put("sub", it.subtitle)
-                        .put("poster", it.poster).put("url", it.url).put("pos", it.positionMs)
-                        .put("dur", it.durationMs).put("at", it.updatedAt).put("series", it.seriesId)
-                )
+            // (Everyone's list has other people's in it: those stay theirs.)
+            val mine = if (!seesEverybodys) value else {
+                val others = profiles.filter { it.id != MAIN_PROFILE }.map { resumeOf(it.id) }
+                value.filter { (id, e) -> others.none { it[id] == e } }
             }
-            prefs.edit().putString("resume", arr.toString()).apply()
+            setResumeOf(activeProfileId, mine)
         }
+
+    /** Takes a place off the list; Everyone's list shows everybody's, so it goes for them too. */
+    fun forgetPlace(contentId: String) {
+        val whose = if (seesEverybodys) profiles.map { it.id } else listOf(activeProfileId)
+        for (p in whose) resumeOf(p).let { if (contentId in it) setResumeOf(p, it - contentId) }
+    }
+
+    fun forgetPlacesOf(profileId: String) = prefs.edit().remove("resume_at_$profileId").remove("finished_$profileId").apply()
 
     // ---------------- Home screen bookkeeping ----------------
 
@@ -1219,8 +1281,18 @@ class Store(context: Context) {
 
     /** Films and episodes finished (content id → when), so a linked device's older resume point doesn't bring them back. */
     var resumeDone: Map<String, String>
-        get() = stringMap("resume_done")
-        set(value) = setStringMap("resume_done", value)
+        get() = resumeDoneOf(activeProfileId)
+        set(value) = setResumeDoneOf(activeProfileId, value)
+
+    fun resumeDoneOf(profileId: String): Map<String, String> {
+        shareOldResume()
+        return stringMap("finished_$profileId")
+    }
+
+    fun setResumeDoneOf(profileId: String, value: Map<String, String>) {
+        shareOldResume()
+        setStringMap("finished_$profileId", value)
+    }
 
     // ---- Sync between houses (Google Drive) – kept on each device, never in backups ----
     var gdriveRefresh: String?

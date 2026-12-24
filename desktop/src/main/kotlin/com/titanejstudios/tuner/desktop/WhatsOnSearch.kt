@@ -293,6 +293,19 @@ fun SearchPage(app: AppState) {
             .sortedByDescending { it.second }.map { it.first }.take(15).toList()
     } }
 
+    // Under where they are; your provider's are only what none of the others has.
+    val places = remember(films, shows, plex, onServer, app.siloTitles, app.kids) {
+        val listed = com.titanejstudios.tuner.data.SearchPlaces.Listed()
+        plex.forEach { listed.add(it.title, it.year, it.isShow) }
+        val titles = if (app.kids) com.titanejstudios.tuner.integrations.SiloTitles.NONE else app.siloTitles
+        val servers = com.titanejstudios.tuner.data.SearchPlaces.servers(
+            onServer + com.titanejstudios.tuner.data.SearchPlaces.copies(titles, films.map { it.name }, false) + com.titanejstudios.tuner.data.SearchPlaces.copies(titles, shows.map { it.name }, true),
+            listed,
+        ) { app.mediaServer(it.serverId)?.label ?: "your server" }
+        Triple(servers, films.filter { !listed.has(it.name, null, false) }, shows.filter { !listed.has(it.name, null, true) })
+    }
+    val (onServers, providerFilms, providerShows) = places
+
     // Films and shows first, unless it's a channel you're after.
     val channelsFirst = remember(q, chans, films, shows, plex, onServer) {
         chans.isEmpty() || com.titanejstudios.tuner.data.ChannelSearch.channelsFirst(
@@ -343,47 +356,45 @@ fun SearchPage(app: AppState) {
             }
         }
         if (channelsFirst) channelRows()
-        if (films.isNotEmpty()) {
-            item { SectionTitle("Films") }
+        if (plex.isNotEmpty()) {
+            item { SectionTitle("On Plex") }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(films, key = { it.id }) { m -> PosterTile(m.name, m.poster, m.category, width = 130.dp) { app.playBest(m) } }
+                    items(plex, key = { it.server.machineId + it.ratingKey }) { e ->
+                        WithMenu(app.fromProvider(e.title, e.year, e.isShow)) { PosterTile(e.title, e.image, e.library ?: e.year, width = 130.dp) { app.openPlexEntry(e) } }
+                    }
                 }
             }
         }
-        if (shows.isNotEmpty()) {
-            item { SectionTitle("Series") }
+        for ((place, found) in onServers) {
+            item { SectionTitle("On $place") }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(shows, key = { it.id }) { s ->
+                    items(found, key = { "ms" + it.serverId + it.id }) { e ->
+                        WithMenu(if (e.type == "Episode") emptyList() else app.fromProvider(e.name, e.year?.toString(), e.isSeries)) {
+                            PosterTile(if (e.type == "Episode") e.seriesName ?: e.title else e.title, e.image,
+                                if (e.type == "Episode") e.subtitle?.substringAfter(" · ", "") else e.year?.toString() ?: if (e.isSeries) "TV" else null, width = 130.dp) { app.openServerResult(e) }
+                        }
+                    }
+                }
+            }
+        }
+        if (providerFilms.isNotEmpty()) {
+            item { SectionTitle("Your provider – films") }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(providerFilms, key = { it.id }) { m -> PosterTile(m.name, m.poster, m.category, width = 130.dp) { app.playBest(m) } }
+                }
+            }
+        }
+        if (providerShows.isNotEmpty()) {
+            item { SectionTitle("Your provider – series") }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(providerShows, key = { it.id }) { s ->
                         PosterTile(s.name, s.cover, s.category, width = 130.dp) {
                             app.openSeriesId = s.id
                             app.page = Page.Series
-                        }
-                    }
-                }
-            }
-        }
-        if (plex.isNotEmpty()) {
-            item { SectionTitle("Plex") }
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(plex, key = { it.ratingKey }) { e ->
-                        PosterTile(e.title, e.image, e.library ?: e.year, width = 130.dp) {
-                            if (e.isShow) app.page = Page.Plex else app.playPlex(e.ratingKey, e.title, e.year, e.image, e.playUrl, e.server, e.viewOffsetMs)
-                        }
-                    }
-                }
-            }
-        }
-        if (onServer.isNotEmpty()) {
-            item { SectionTitle("On ${app.mediaLabel}") }
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(onServer, key = { "ms" + it.serverId + it.id }) { e ->
-                        PosterTile(if (e.type == "Episode") e.seriesName ?: e.title else e.title, e.image,
-                            if (e.type == "Episode") e.subtitle?.substringAfter(" · ", "") else e.year?.toString() ?: if (e.isSeries) "TV" else null, width = 130.dp) {
-                            if (e.isSeries) app.page = Page.Media else app.playMedia(e)
                         }
                     }
                 }

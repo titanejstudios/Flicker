@@ -157,11 +157,33 @@ private fun <T> cellKey(c: Cell<T>, idOf: (T) -> String): String = when (c) {
     is Cell.Ms -> "m" + c.i.serverId + c.i.id
 }
 
+/** Search results by where they are: On Plex, On Silo…, then only what your provider has that they don't. */
+private fun <T> foundSections(
+    app: AppState, search: String, own: List<T>, plex: List<com.titanejstudios.tuner.integrations.Plex.Entry>,
+    titles: com.titanejstudios.tuner.integrations.SiloTitles, series: Boolean, nameOf: (T) -> String,
+): List<Pair<String?, List<Cell<T>>>> {
+    val q = search.trim().lowercase()
+    val listed = com.titanejstudios.tuner.data.SearchPlaces.Listed()
+    val onPlex = plex.filter { it.title.lowercase().contains(q) }.onEach { listed.add(it.title, it.year, series) }
+    val found = own.filter { nameOf(it).lowercase().contains(q) }
+    val servers = com.titanejstudios.tuner.data.SearchPlaces.servers(
+        titles.search(q, series) + com.titanejstudios.tuner.data.SearchPlaces.copies(titles, found.map(nameOf), series), listed,
+    ) { app.mediaServer(it.serverId)?.label ?: "your server" }
+    val rest = found.filter { !listed.has(nameOf(it), null, series) }
+    return buildList {
+        if (onPlex.isNotEmpty()) add("On Plex" to onPlex.map { Cell.Px(it) })
+        for ((place, items) in servers) add("On $place" to items.map { Cell.Ms(it) })
+        if (rest.isNotEmpty()) add("Your provider" to rest.map { Cell.Own(it) })
+    }
+}
+
 /** A Plex film or show in Flicker's categories: says it's on Plex, opens there. */
 @Composable
 private fun PlexCell(app: AppState, e: com.titanejstudios.tuner.integrations.Plex.Entry, isSeries: Boolean, facts: PcTitleFacts) {
     val name = e.title + (e.year?.let { " ($it)" } ?: "")
-    PosterTile(e.title, e.image, "Plex" + (pcRating(facts, name, isSeries, null)?.let { "  ·  $it" } ?: "")) { app.openPlexEntry(e) }
+    WithMenu(app.fromProvider(e.title, e.year, isSeries)) {
+        PosterTile(e.title, e.image, "Plex" + (pcRating(facts, name, isSeries, null)?.let { "  ·  $it" } ?: "")) { app.openPlexEntry(e) }
+    }
 }
 
 /** "🙈 Hide this category" for Flicker's own categories (not All, My list or the Top 10). */
@@ -218,15 +240,21 @@ fun FilmsPage(app: AppState) {
     val shown: List<Cell<VodItem>> = remember(films, index, category, search, myList, top, sort, facts.version / 25) {
         val q = search.trim().lowercase()
         val base: List<Cell<VodItem>> = when {
-            q.isNotEmpty() -> films.filter { it.name.lowercase().contains(q) }.map { Cell.Own(it) } +
-                app.plexFilms.filter { it.title.lowercase().contains(q) }.map { Cell.Px(it) } + index?.siloAll.orEmpty().filter { it.name.lowercase().contains(q) }.map { Cell.Ms(it) }
+            q.isNotEmpty() -> emptyList()
             category == MY_LIST -> films.filter { it.id in myList }.map { Cell.Own(it) }
             category == TOP10 -> top.map { Cell.Own(it.second) }
             index != null -> index.cells(category, films)
             category == ALL_CATS -> films.map { Cell.Own(it) }
             else -> films.filter { it.category == category }.map { Cell.Own(it) }
         }
-        (if (category == TOP10 && q.isEmpty()) base else pcSorted(base, sort, false, facts, { c -> cellName(c) { it.name } }) { c -> (c as? Cell.Own)?.v?.rating?.toDoubleOrNull() ?: 0.0 }).take(3000)
+        (if (category == TOP10) base else pcSorted(base, sort, false, facts, { c -> cellName(c) { it.name } }) { c -> (c as? Cell.Own)?.v?.rating?.toDoubleOrNull() ?: 0.0 }).take(3000)
+    }
+    // 🔍 Under where they are, your provider's last (see SearchPlaces); otherwise the category, with no heading.
+    val sections: List<Pair<String?, List<Cell<VodItem>>>> = remember(shown, search, films, app.plexFilms, app.siloTitles, sort, facts.version / 25) {
+        if (search.isBlank()) listOf(null to shown)
+        else foundSections(app, search, films, app.plexFilms, app.siloTitles, false) { it.name }.map { (h, cells) ->
+            h to pcSorted(cells, sort, false, facts, { c -> cellName(c) { it.name } }) { c -> (c as? Cell.Own)?.v?.rating?.toDoubleOrNull() ?: 0.0 }.take(3000)
+        }
     }
     val pick: (String) -> Unit = { id ->
         if (id == SHOW_HIDDEN) app.hideVodCategory(null) else category = id
@@ -246,13 +274,17 @@ fun FilmsPage(app: AppState) {
                 }
             }
             LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                items(shown, key = { cellKey(it) { m -> m.id } }) { c ->
+                for ((heading, cells) in sections) {
+                if (heading != null) item(key = "h$heading", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { SectionTitle(heading) }
+                items(cells, key = { cellKey(it) { m -> m.id } }) { c ->
                     if (c is Cell.Px) {
                         PlexCell(app, c.e, false, facts)
                         return@items
                     }
                     if (c is Cell.Ms) {
-                        PosterTile(c.i.name, c.i.image, listOfNotNull(com.titanejstudios.tuner.data.RatingRules.text(c.i.score, c.i.scoreFrom), app.mediaServer(c.i.serverId)?.label).joinToString("  ·  ")) { app.openSilo(c.i) }
+                        WithMenu(app.fromProvider(c.i.name, c.i.year?.toString(), c.i.isSeries)) {
+                            PosterTile(c.i.name, c.i.image, listOfNotNull(com.titanejstudios.tuner.data.RatingRules.text(c.i.score, c.i.scoreFrom), app.mediaServer(c.i.serverId)?.label).joinToString("  ·  ")) { app.openServerResult(c.i) }
+                        }
                         return@items
                     }
                     val m = (c as Cell.Own<VodItem>).v
@@ -271,6 +303,7 @@ fun FilmsPage(app: AppState) {
                         val caption = ranks[m.id]?.takeIf { category == TOP10 }?.let { "#$it in the UK" } ?: pcRating(facts, m.name, false, m.rating)
                         PosterTile(tidy(m.name), m.poster, caption, progress = r?.let { if (it.dur > 0) it.pos.toFloat() / it.dur else null }) { open = m }
                     }
+                }
                 }
             }
         }
@@ -406,15 +439,21 @@ fun SeriesPage(app: AppState) {
     val shown: List<Cell<SeriesItem>> = remember(all, index, category, search, myList, top, sort, facts.version / 25) {
         val q = search.trim().lowercase()
         val base: List<Cell<SeriesItem>> = when {
-            q.isNotEmpty() -> all.filter { it.name.lowercase().contains(q) }.map { Cell.Own(it) } +
-                app.plexShows.filter { it.title.lowercase().contains(q) }.map { Cell.Px(it) } + index?.siloAll.orEmpty().filter { it.name.lowercase().contains(q) }.map { Cell.Ms(it) }
+            q.isNotEmpty() -> emptyList()
             category == MY_LIST -> all.filter { it.id in myList }.map { Cell.Own(it) }
             category == TOP10 -> top.map { Cell.Own(it.second) }
             index != null -> index.cells(category, all)
             category == ALL_CATS -> all.map { Cell.Own(it) }
             else -> all.filter { it.category == category }.map { Cell.Own(it) }
         }
-        (if (category == TOP10 && q.isEmpty()) base else pcSorted(base, sort, true, facts, { c -> cellName(c) { it.name } }) { c -> (c as? Cell.Own)?.v?.rating?.toDoubleOrNull() ?: 0.0 }).take(3000)
+        (if (category == TOP10) base else pcSorted(base, sort, true, facts, { c -> cellName(c) { it.name } }) { c -> (c as? Cell.Own)?.v?.rating?.toDoubleOrNull() ?: 0.0 }).take(3000)
+    }
+    // 🔍 Under where they are, your provider's last (see SearchPlaces); otherwise the category, with no heading.
+    val sections: List<Pair<String?, List<Cell<SeriesItem>>>> = remember(shown, search, all, app.plexShows, app.siloTitles, sort, facts.version / 25) {
+        if (search.isBlank()) listOf(null to shown)
+        else foundSections(app, search, all, app.plexShows, app.siloTitles, true) { it.name }.map { (h, cells) ->
+            h to pcSorted(cells, sort, true, facts, { c -> cellName(c) { it.name } }) { c -> (c as? Cell.Own)?.v?.rating?.toDoubleOrNull() ?: 0.0 }.take(3000)
+        }
     }
     val pick: (String) -> Unit = { id ->
         if (id == SHOW_HIDDEN) app.hideVodCategory(null) else category = id
@@ -430,18 +469,23 @@ fun SeriesPage(app: AppState) {
         else Column {
             SortBar(app, sort, { sort = it }) { HideCategory(app, index, category) { category = ALL_CATS } }
             LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                items(shown, key = { cellKey(it) { x -> x.id } }) { c ->
+                for ((heading, cells) in sections) {
+                if (heading != null) item(key = "h$heading", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { SectionTitle(heading) }
+                items(cells, key = { cellKey(it) { x -> x.id } }) { c ->
                     if (c is Cell.Px) {
                         PlexCell(app, c.e, true, facts)
                         return@items
                     }
                     if (c is Cell.Ms) {
-                        PosterTile(c.i.name, c.i.image, listOfNotNull(com.titanejstudios.tuner.data.RatingRules.text(c.i.score, c.i.scoreFrom), app.mediaServer(c.i.serverId)?.label).joinToString("  ·  ")) { app.openSilo(c.i) }
+                        WithMenu(app.fromProvider(c.i.name, c.i.year?.toString(), c.i.isSeries)) {
+                            PosterTile(c.i.name, c.i.image, listOfNotNull(com.titanejstudios.tuner.data.RatingRules.text(c.i.score, c.i.scoreFrom), app.mediaServer(c.i.serverId)?.label).joinToString("  ·  ")) { app.openServerResult(c.i) }
+                        }
                         return@items
                     }
                     val s = (c as Cell.Own<SeriesItem>).v
                     val caption = ranks[s.id]?.takeIf { category == TOP10 }?.let { "#$it in the UK" } ?: pcRating(facts, s.name, true, s.rating)
                     WithMenu(listOf("Open from your provider" to { open = s })) { PosterTile(tidy(s.name), s.cover, caption) { if (!app.openElsewhere(s)) open = s } }
+                }
                 }
             }
         }

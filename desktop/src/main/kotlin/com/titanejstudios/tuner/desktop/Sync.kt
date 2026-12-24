@@ -49,8 +49,14 @@ class Sync(private val config: Config) {
             .put("followed", JSONObject().put("at", config.followedAt).put("data", config.followedJson))
             .put("picks", JSONObject().put("at", config.familyPicksAt).put("data", config.familyPicksJson))
             .put("lists", JSONObject().put("at", config.collectionsAt).put("data", config.collectionsJson))
-            .put("resume", JSONObject().put("data", JSONArray().apply { config.resume.values.forEach { put(it.toJson()) } }))
-            .put("done", JSONObject().apply { config.done.entries.sortedByDescending { it.value }.take(200).forEach { (k, v) -> put(k, v.toString()) } })
+            .put("resume", JSONObject().put("data", JSONArray().apply { config.resumeOfHouse().values.forEach { put(it.toJson()) } }))
+            // (Not what somebody else is still part-way through.)
+            .put("done", JSONObject().apply {
+                val going = config.resumeOfHouse()
+                (config.doneBy.values + listOf(config.doneOld)).fold(emptyMap<String, Long>()) { a, b -> com.titanejstudios.tuner.data.OwnPlaces.finished(a, b) }
+                    .entries.filter { it.key !in going }.sortedByDescending { it.value }.take(200).forEach { (k, v) -> put(k, v.toString()) }
+            })
+            .put(com.titanejstudios.tuner.data.OwnPlaces.SECTION, config.ownPlaces())
             // Which channels are offline: the newest check in the house wins (same as the TV's).
             .put("offline", JSONObject().put("at", config.offlineChangedAt).put("checked", config.offlineCheckedAt).put("ids", JSONArray(config.offline.toList())))
             // Each profile's own Plex progress (profiles that don't report to the Plex account).
@@ -235,29 +241,8 @@ class Sync(private val config: Config) {
                     listsChanged = true
                 }
             }
-            // Finished elsewhere, and Continue watching: newest entry for each film or episode.
-            sections.optJSONObject("done")?.let { o ->
-                val merged = HashMap(config.done)
-                for (k in o.keys()) {
-                    val t = o.optString(k).toLongOrNull() ?: o.optLong(k)
-                    if ((merged[k] ?: 0L) < t) merged[k] = t
-                }
-                if (merged != config.done) {
-                    config.done = merged
-                    listsChanged = true
-                }
-            }
-            sections.optJSONObject("resume")?.optJSONArray("data")?.let { a ->
-                val merged = HashMap(config.resume)
-                for (i in 0 until a.length()) {
-                    val e = a.optJSONObject(i)?.let { Resume.fromJson(it) } ?: continue
-                    if ((merged[e.id]?.at ?: 0L) < e.at) merged[e.id] = e
-                }
-                if (merged.keys != config.resume.keys || merged.any { (k, v) -> config.resume[k]?.at != v.at }) {
-                    config.resume = merged
-                    listsChanged = true
-                }
-            }
+            // Where each profile's got to, and what it's finished.
+            if (config.applyPlaces(sections)) listsChanged = true
             // The channel layout: only from devices in this house (the same playlist), newest wins.
             sections.optJSONObject("layout")?.let { o ->
                 if (d.optString("house").equals(config.house, true) && config.applyLayout(o)) layoutChanged = true
@@ -331,10 +316,6 @@ class Sync(private val config: Config) {
                 }
             }
         }
-        // Finished somewhere: off Continue watching.
-        val done = config.done
-        config.resume = config.resume.filter { (id, e) -> (done[id] ?: 0L) < e.at }
-
         bestProfiles?.let { arr ->
             val list = config.profilesFromJson(arr)
             if (list.isNotEmpty()) {
@@ -342,6 +323,7 @@ class Sync(private val config: Config) {
                 config.profilesRaw = arr.toString()
                 config.profilesAt = maxOf(config.profilesAt, bestProfilesAt)
                 if (config.activeProfile != null && list.none { it.id == config.activeProfile }) config.activeProfile = null
+                config.tidyPlaces()
             }
         }
         bestSources?.let { arr ->
