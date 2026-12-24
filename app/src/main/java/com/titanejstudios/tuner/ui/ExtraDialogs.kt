@@ -95,6 +95,12 @@ fun FilmInfoDialog(vm: TunerViewModel) {
         ActorDialog(vm, it)
         return
     }
+    // Choosing seasons to request takes the card's place too.
+    val silo = vm.siloRequest
+    if (vm.siloSeasons && silo != null) {
+        SeasonPicker(silo.second.title, silo.second.choices, onCancel = { vm.siloSeasons = false }) { vm.sendSiloRequest(it) }
+        return
+    }
     val info = vm.filmInfo
     val thumb = remember(vm.tasteVersion, info?.title) { info?.let { vm.thumbOf(it.title) } ?: 0 }
     FilmInfoCard(
@@ -119,6 +125,9 @@ fun FilmInfoDialog(vm: TunerViewModel) {
         play = vm.filmInfoPlay,
         onPlay = { go -> vm.closeFilmInfo(); go() },
         // Not for kids' profiles (My list is the grown-ups' Home Assistant list).
+        request = silo?.second,
+        onRequest = { vm.siloRequestPressed() },
+        onOpenRequested = { vm.openSiloTitle() },
         inMyList = if (info == null || vm.activeProfile.kids) null else remember(vm.haPicks, vm.watchlist, info.title) { vm.inMyList(info.title) },
         onMyList = { info?.let { vm.toggleMyList(it.title, it.year, vm.filmInfoSeries) } },
         extras = if (vm.activeProfile.kids) null else vm.filmInfoExtras,
@@ -139,6 +148,42 @@ fun FilmInfoDialog(vm: TunerViewModel) {
             },
             onDismiss = { vm.likeTvMenu = null },
         )
+    }
+}
+
+/** Which seasons to ask Silo for: the ones that have been shown are ticked to start with. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun SeasonPicker(title: String, seasons: List<com.titanejstudios.tuner.integrations.SiloApi.Season>, onCancel: () -> Unit, onRequest: (List<Int>) -> Unit) {
+    var chosen by remember(seasons) { mutableStateOf(seasons.filter { it.aired }.ifEmpty { seasons }.map { it.number }.toSet()) }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(60)
+        runCatching { first.requestFocus() }
+    }
+    ModalLayer(onDismiss = onCancel) {
+        Column(
+            Modifier.fillMaxWidth(0.9f).widthIn(max = 760.dp).clip(RoundedCornerShape(16.dp)).background(TunerColors.Panel)
+                .verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(28.dp),
+        ) {
+            Text("Which seasons of $title?", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(16.dp))
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PillButton(
+                    when (chosen.size) { 0 -> "Choose a season"; 1 -> "＋ Request 1 season"; else -> "＋ Request ${chosen.size} seasons" },
+                    { if (chosen.isNotEmpty()) onRequest(chosen.sorted()) }, Modifier.focusRequester(first),
+                )
+                PillButton(if (chosen.size == seasons.size) "None" else "All", { chosen = if (chosen.size == seasons.size) emptySet() else seasons.map { it.number }.toSet() })
+                PillButton("Cancel", onCancel)
+            }
+            Spacer(Modifier.height(16.dp))
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                seasons.forEach { s ->
+                    val on = s.number in chosen
+                    PillButton((if (on) "✓ " else "") + s.name + if (s.aired) "" else " (not shown yet)", { chosen = if (on) chosen - s.number else chosen + s.number }, selected = on, compact = true)
+                }
+            }
+        }
     }
 }
 
@@ -174,6 +219,10 @@ fun FilmInfoCard(
     onActor: ((Long, String) -> Unit)? = null,
     /** Opened as a series (its label says "Series info" before its extras are in). */
     isSeries: Boolean = false,
+    /** Where it stands on your Silo server (null: no Silo, or it doesn't take requests). */
+    request: com.titanejstudios.tuner.integrations.SiloApi.RequestInfo? = null,
+    onRequest: () -> Unit = {},
+    onOpenRequested: () -> Unit = {},
 ) {
     var watchedMenu by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
@@ -276,6 +325,8 @@ fun FilmInfoCard(
                     extras?.following?.let { f -> val on = f(); PillButton(if (on) "⭐ Following" else "⭐ Follow", extras.onFollow, selected = on) }
                     if (trailer != null) PillButton(if (play != null) "Trailer" else "▶ Trailer", { onTrailer(trailer, info.title) }, if (play == null) Modifier.focusRequester(first) else Modifier)
                     PillButton("Close", onClose, if (trailer == null && play == null) Modifier.focusRequester(first) else Modifier)
+                    if (request?.contentId != null) PillButton(if (isSeries) "📺 Open on Silo" else "▶ Play on Silo", onOpenRequested)
+                    if (request?.shown == true) PillButton((if (request.requestable) "＋ " else "✓ ") + request.label, onRequest, selected = !request.requestable)
                     // 👍 / 👎: more or fewer like it in recommendations and Surprise me.
                     inMyList?.let { inList -> PillButton(if (inList) "✓ My list" else "＋ My list", onMyList, selected = inList) }
                     PillButton("👍", { onThumb(true) }, selected = thumb == 1)

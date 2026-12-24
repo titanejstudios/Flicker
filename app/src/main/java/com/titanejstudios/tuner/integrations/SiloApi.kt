@@ -206,6 +206,85 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         homeCache.remove(s.id)
     }
 
+    fun itemById(s: MediaServer.Server, id: String): MediaServer.Item? =
+        item(s, JSONObject(get(s, "/api/v2/catalog/items/${enc(id)}?poster_width=300")))
+
+    // ---------------- Requests ----------------
+
+    /** A series' season, for choosing what to ask for. */
+    data class Season(val number: Int, val name: String, val episodes: Int, val have: Boolean, val requested: Boolean, val aired: Boolean)
+
+    /** Where a film or show stands: on the server, asked for already, or yours to request. */
+    data class RequestInfo(
+        val tmdbId: Long,
+        val series: Boolean,
+        val title: String,
+        val year: Int?,
+        val overview: String?,
+        val posterPath: String?,
+        /** Its id on the server, when it's there. */
+        val contentId: String?,
+        val requestable: Boolean,
+        /** "pending", "approved", "processing" – or "declined", when the last time you asked was turned down. */
+        val state: String?,
+        val percent: Int?,
+        val seasons: List<Season>,
+    ) {
+        /** Seasons still to ask for (none: it isn't asked for by season). */
+        val choices: List<Season> get() = if (requestable) seasons.filter { !it.have && !it.requested } else emptyList()
+
+        /** What the button says. */
+        val label: String get() = when {
+            requestable && contentId != null -> "Request more seasons"
+            requestable && state == "declined" -> "Declined – ask again"
+            requestable -> "Request"
+            else -> requestLabel(state, percent)
+        }
+
+        /** Worth a button at all: you can ask, or somebody has. */
+        val shown: Boolean get() = requestable || state != null
+    }
+
+    /** One of your requests, for My requests. */
+    data class Asked(val tmdbId: Long, val series: Boolean, val title: String, val year: Int?, val state: String, val percent: Int?, val reason: String?, val seasons: List<Int>) {
+        val label: String get() = requestLabel(state, percent) + (reason?.let { ": $it" } ?: "")
+    }
+
+    /** Whether you may request here, and by season (asked again every 10 minutes). */
+    private val requestRules = ConcurrentHashMap<String, Triple<Long, Boolean, Boolean>>()
+
+    private fun rules(s: MediaServer.Server): Pair<Boolean, Boolean> {
+        val key = s.id + "|" + auth(s).profileId
+        requestRules[key]?.let { (at, may, bySeason) -> if (System.currentTimeMillis() - at < 600_000) return may to bySeason }
+        val o = JSONObject(get(s, "/api/v2/requests/status"))
+        val may = o.optBoolean("requests_enabled") && o.optBoolean("allowed")
+        val bySeason = o.optBoolean("season_requests_supported")
+        requestRules[key] = Triple(System.currentTimeMillis(), may, bySeason)
+        return may to bySeason
+    }
+
+    /** Where TMDB's [tmdbId] stands on the server; null when it doesn't take requests from you. */
+    fun requestInfo(s: MediaServer.Server, tmdbId: Long, series: Boolean): RequestInfo? {
+        val (may, bySeason) = rules(s)
+        if (!may) return null
+        val r = parseRequestInfo(JSONObject(get(s, "/api/v2/requests/detail/${if (series) "series" else "movie"}/$tmdbId")), bySeason)
+        // The server only says who's asking now, so a "no" comes from your own list.
+        if (r.requestable && r.contentId == null && r.state == null) {
+            val last = runCatching { myRequests(s) }.getOrDefault(emptyList()).firstOrNull { it.tmdbId == tmdbId && it.series == series }
+            if (last?.state == "declined") return r.copy(state = "declined")
+        }
+        return r
+    }
+
+    /** Asks for [r]; [seasons] empty for a film, or for every season that's missing. */
+    fun request(s: MediaServer.Server, r: RequestInfo, seasons: List<Int>) {
+        send(s, "POST", "/api/v2/requests", requestBody(r, seasons).toString())
+    }
+
+    /** What you've asked for, newest first. */
+    fun myRequests(s: MediaServer.Server): List<Asked> =
+        objects(JSONObject(get(s, "/api/v2/requests/mine?limit=50")).optJSONArray("items")).map { parseAsked(it) }
+
     // ---------------- Playing ----------------
 
     /** A started play: the address, where the player starts, and Silo's session (for progress). */
@@ -423,6 +502,71 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         private const val ALL_SERIES = "silo:series"
 
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+        /** How a request's getting on, in words. */
+        fun requestLabel(state: String?, percent: Int?): String = when (state) {
+            "pending" -> "Requested"
+            "approved" -> "Requested – approved"
+            "processing" -> if (percent != null) "Requested – $percent% there" else "Requested – on its way"
+            "partially_available" -> "Some seasons are in"
+            "available" -> "In library"
+            "declined" -> "Declined"
+            "cancelled" -> "Cancelled"
+            "failed" -> "Failed on the server"
+            else -> "Requested"
+        }
+
+        /** Why the server said no, in its own words where it gives them. */
+        fun reason(e: Throwable): String {
+            val m = e.message.orEmpty()
+            return if (m.startsWith("HTTP ")) m.substringAfter(": ", "the server said no (${m.substringBefore(" from")})") else MediaServer.reason(e)
+        }
+
+        internal fun parseRequestInfo(o: JSONObject, bySeason: Boolean, today: String = today()): RequestInfo {
+            val q = o.optJSONObject("request")
+            val active = q?.optString("request_id")?.isNotBlank() == true
+            return RequestInfo(
+                tmdbId = o.optLong("tmdb_id"),
+                series = o.optString("media_type") == "series",
+                title = o.optString("title"),
+                year = o.optInt("year").takeIf { it > 0 },
+                overview = o.optString("overview").ifBlank { null },
+                posterPath = o.optString("poster_path").ifBlank { null },
+                contentId = o.optString("library_content_id").ifBlank { null }?.takeIf { o.optString("availability") == "available" },
+                requestable = q?.optBoolean("requestable") == true,
+                state = if (active) q!!.optString("state").ifBlank { "pending" } else null,
+                percent = percentOf(q),
+                seasons = if (!bySeason) emptyList() else objects(o.optJSONArray("seasons")).filter { it.optInt("season_number") > 0 }.map {
+                    val n = it.optInt("season_number")
+                    val air = it.optString("air_date")
+                    Season(
+                        n, it.optString("name").ifBlank { "Season $n" }, it.optInt("episode_count"),
+                        have = it.optString("availability") == "available", requested = it.optBoolean("requested"),
+                        aired = air.isNotBlank() && air <= today && it.optInt("episode_count") > 0,
+                    )
+                },
+            )
+        }
+
+        internal fun parseAsked(o: JSONObject): Asked = Asked(
+            tmdbId = o.optLong("tmdb_id"), series = o.optString("media_type") == "series", title = o.optString("title"),
+            year = o.optInt("year").takeIf { it > 0 }, state = o.optString("state").ifBlank { "pending" }, percent = percentOf(o),
+            reason = o.optString("outcome_reason").ifBlank { null },
+            seasons = o.optJSONArray("seasons")?.let { a -> (0 until a.length()).map { a.optInt(it) } }.orEmpty(),
+        )
+
+        private fun percentOf(o: JSONObject?): Int? = o?.optJSONObject("download")?.takeIf { it.has("percent") }?.optInt("percent")
+
+        internal fun requestBody(r: RequestInfo, seasons: List<Int>): JSONObject = JSONObject()
+            .put("media_type", if (r.series) "series" else "movie").put("tmdb_id", r.tmdbId).put("title", r.title)
+            .apply {
+                r.year?.let { put("year", it) }
+                r.overview?.let { put("overview", it) }
+                r.posterPath?.let { put("poster_path", it) }
+                if (r.series && seasons.isNotEmpty()) put("seasons", JSONArray(seasons.sorted()))
+            }
+
+        private fun today(): String = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date())
 
         internal fun objects(a: JSONArray?): List<JSONObject> = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it) }
 

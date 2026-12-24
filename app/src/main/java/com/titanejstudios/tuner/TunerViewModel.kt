@@ -1688,6 +1688,11 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var actorPage by mutableStateOf<ActorPage?>(null); internal set
     internal var actorJob: Job? = null
     /** Where Back from the info card goes: back to the actor page (and the card) you came from. */
+    /** The info card's title on your Silo server: there, asked for, or yours to request (VmSiloRequests). */
+    var siloRequest by mutableStateOf<Pair<com.titanejstudios.tuner.integrations.MediaServer.Server, com.titanejstudios.tuner.integrations.SiloApi.RequestInfo>?>(null); internal set
+    /** Choosing which seasons to request. */
+    var siloSeasons by mutableStateOf(false); internal set
+    internal var siloRequesting = false
     internal val infoBack = ArrayList<() -> Unit>()
 
     /** A series' info card: Episodes, Mark as watched, Follow and how far through (see seriesExtras). */
@@ -6999,6 +7004,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         filmLike = null
         filmLikeChecking = false
         filmInfoExtras = null
+        siloRequest = null
+        siloSeasons = false
         val gen = ++filmInfoGen
         filmInfoFromPlex = fromPlex
         filmInfoPlexItem = plexItem
@@ -7016,6 +7023,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     filmInfoImdb = withContext(Dispatchers.IO) { runCatching { Omdb.imdbRating(omdb, info.imdbId) }.getOrNull() }?.takeIf { it > 0.0 }
                 }
                 filmCollection = null
+                if (info != null) launch { loadSiloRequest(info, isSeries) }
                 // Straight away, with your Plex copies added once your library's been read.
                 if (info != null) launch {
                     val all = moreLikeThis(info, isSeries) { now ->
@@ -7041,6 +7049,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         closeActor()
         infoBack.clear()
         filmInfoOpen = false
+        siloRequest = null
+        siloSeasons = false
         filmInfoFromPlex = false
         filmInfoPlexItem = null
     }

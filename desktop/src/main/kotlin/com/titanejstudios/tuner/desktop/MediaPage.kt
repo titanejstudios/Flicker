@@ -94,6 +94,9 @@ fun MediaPage(app: AppState) {
         if (i.type == "Episode" && i.seriesId != null) add("All episodes" to { openShow(i) })
     }
 
+    var requestsOf by remember { mutableStateOf<MediaServer.Server?>(null) }
+    requestsOf?.let { s -> MyRequests(app, s) { requestsOf = null } }
+
     Column(Modifier.fillMaxSize().padding(24.dp)) {
         Text("Emby, Jellyfin & Silo", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
         Spacer(Modifier.height(10.dp))
@@ -115,6 +118,9 @@ fun MediaPage(app: AppState) {
                     app.config.mediaQuality = if (app.config.mediaQuality == "auto") "original" else "auto"
                     app.saveSoon()
                 }
+            }
+            server?.takeIf { it.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND && !app.kids }?.let { s ->
+                item { Pill("＋ My requests") { requestsOf = s } }
             }
             item { Pill("＋ Add a server") { adding = true } }
             server?.let { s -> item { Pill("Sign out of ${s.name}") { app.signOutMedia(s); server = app.mediaServers.firstOrNull() } } }
@@ -245,5 +251,37 @@ fun MediaResumeTile(app: AppState, i: MediaServer.Item) {
 fun MediaNewTile(app: AppState, i: MediaServer.Item) {
     PosterTile(i.name, i.image, i.year?.toString() ?: if (i.isSeries) "TV" else null, width = 140.dp) {
         if (i.isSeries) app.page = Page.Media else app.playMedia(i)
+    }
+}
+
+/** What you've asked this Silo server for, and how far each has got. */
+@Composable
+private fun MyRequests(app: AppState, s: MediaServer.Server, onClose: () -> Unit) {
+    var asked by remember(s.id) { mutableStateOf<List<com.titanejstudios.tuner.integrations.SiloApi.Asked>?>(null) }
+    var problem by remember(s.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(s.id) {
+        val r = withContext(Dispatchers.IO) { runCatching { app.media.silo.myRequests(s) } }
+        problem = r.exceptionOrNull()?.let { "Couldn't load your requests: ${com.titanejstudios.tuner.integrations.SiloApi.reason(it)}" }
+        asked = r.getOrDefault(emptyList())
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
+        Column(Modifier.clip(RoundedCornerShape(16.dp)).background(Panel).padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("My requests", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            val list = asked
+            when {
+                problem != null -> Text(problem.orEmpty(), color = Soft, fontSize = 15.sp)
+                list == null -> Text("Loading…", color = Soft, fontSize = 15.sp)
+                list.isEmpty() -> Text("Nothing asked for yet.", color = Soft, fontSize = 15.sp)
+                else -> LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(list.size) { i ->
+                        Column {
+                            Text(list[i].title + (list[i].year?.let { " ($it)" } ?: ""), color = Color.White, fontSize = 16.sp)
+                            Text(list[i].label, color = Soft, fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
+            Pill("Close") { onClose() }
+        }
     }
 }

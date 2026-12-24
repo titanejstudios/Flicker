@@ -193,6 +193,14 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
 
     // ---------------- Playing ----------------
 
+    /** Where a film or show stands on your Silo: the first server that takes requests from you (blocking). */
+    fun requestInfo(servers: List<Server>, tmdbId: Long, series: Boolean): Pair<Server, SiloApi.RequestInfo>? =
+        servers.filter { it.kind == SiloApi.KIND }.firstNotNullOfOrNull { s ->
+            runCatching { silo.requestInfo(s, tmdbId, series) }
+                .onFailure { com.titanejstudios.tuner.data.AppLog.warn("Silo: couldn't check requests", it) }
+                .getOrNull()?.let { s to it }
+        }
+
     /** Silo's own connection: asks it to play [itemId] (blocking) – the address, start and its session. */
     fun siloStart(s: Server, itemId: String, positionMs: Long): SiloApi.Play = silo.start(s, itemId, positionMs)
 
