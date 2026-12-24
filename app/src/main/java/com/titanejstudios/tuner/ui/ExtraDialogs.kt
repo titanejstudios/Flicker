@@ -56,6 +56,7 @@ import com.titanejstudios.tuner.inMyList
 import com.titanejstudios.tuner.toggleMyList
 import com.titanejstudios.tuner.integrations.Tmdb
 import com.titanejstudios.tuner.cardPlay
+import com.titanejstudios.tuner.showPlay
 import com.titanejstudios.tuner.playPlaces
 import com.titanejstudios.tuner.playThrough
 import com.titanejstudios.tuner.sendSiloRequest
@@ -110,17 +111,22 @@ fun FilmInfoDialog(vm: TunerViewModel) {
     val series = vm.filmInfoSeries
     // One ▶ Play, from the best place that has it; hold OK on it to pick another.
     val places = vm.filmPlaces
-    val play = cardPlay(vm.filmInfoPlay, places, series) { order, fromStart -> vm.playPlaces(order, fromStart, info, series) }
+    // A show: ▶ Resume or ▶ Play next, once its episodes are in from everywhere.
+    val show = vm.showCopies
+    val next = if (!series || info == null || show == null) null
+    else remember(show, vm.filmInfoPlay, vm.resume, vm.showSeen, vm.media.resume, vm.plexPrivate) { if (show.ready && places.isNotEmpty()) vm.showPlay(vm.filmInfoPlay) else null }
+    val play = cardPlay(vm.filmInfoPlay, places, series, next) { order, startAt -> vm.playPlaces(order, startAt, info, series) }
     var choosing by remember(info) { mutableStateOf(false) }
     if (choosing) {
         MenuDialog(
             title = if (series) "Open it where?" else "Which copy?",
             subtitle = info?.title,
             items = places.map { p ->
-                MenuItem(p.name.replaceFirstChar { it.uppercase() }, listOfNotNull(p.detail, if (p.partWay) "you've started this one" else null).joinToString(" · ").ifEmpty { null }) {
+                MenuItem(p.name.replaceFirstChar { it.uppercase() }, listOfNotNull(p.detail, if (p.going?.let { !it.done && it.positionMs > 0 } == true) "you've started this one" else null).joinToString(" · ").ifEmpty { null }) {
                     vm.closeFilmInfo()
                     // (That one, as you've picked it: no jumping to another.)
-                    playThrough(listOf(p), false) { vm.showNotice(it) }
+                    if (series) vm.pinNextShow = p.name
+                    playThrough(listOf(p), places.mapNotNull { it.going }.filter { !it.done && it.positionMs > 0 }.maxByOrNull { it.at }?.positionMs) { vm.showNotice(it) }
                 }
             },
             onDismiss = { choosing = false },
@@ -149,7 +155,7 @@ fun FilmInfoDialog(vm: TunerViewModel) {
         onWatchFor = if (play == null) ({ info?.let { vm.addWatchFor(it.title) } ?: Unit }) else null,
         play = play,
         onChoose = if (places.size > 1) ({ choosing = true }) else null,
-        onEpisodes = if (series && vm.filmInfoPlay?.strict == true && places.isNotEmpty()) ({ vm.playPlaces(com.titanejstudios.tuner.playOrder(places), false, info, true) }) else null,
+        onEpisodes = if (series && places.isNotEmpty()) ({ vm.playPlaces(places, null, info, true) }) else null,
         onPlay = { go -> vm.closeFilmInfo(); go() },
         // Not for kids' profiles (My list is the grown-ups' Home Assistant list).
         request = silo?.second,
@@ -346,10 +352,9 @@ fun FilmInfoCard(
                 play?.from?.let { from ->
                     val does = when {
                         play.label == "▶ Episodes" -> "Opens on"
-                        play.label.startsWith("▶ Resume") -> "Carries on from"
                         else -> "Plays from"
                     }
-                    Text("$does $from" + if (onChoose != null) "  ·  hold OK on ${play.label.removePrefix("▶ ")} to pick another" else "", color = TunerColors.TextSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("$does $from" + if (onChoose != null) "  ·  hold OK on ▶ to pick another" else "", color = TunerColors.TextSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(8.dp))
                 }
                 // Wraps onto a second line when there isn't room (phones), rather than running off the edge.

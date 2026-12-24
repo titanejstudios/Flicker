@@ -69,12 +69,20 @@ class Player {
     // What to do at the end of a film and on a double-click, hooked up once the video exists
     // (it's made the first time something plays, so starting Flicker stays quick).
     private var finishedCb: (() -> Unit)? = null
+    private var failedCb: (() -> Unit)? = null
+
+    /** What was asked for last has moved at all. */
+    @Volatile var hasPlayed = false; private set
     private var doubleClickCb: (() -> Unit)? = null
 
     private fun attach(c: EmbeddedMediaPlayerComponent) {
         c.mediaPlayer().events().addMediaPlayerEventListener(object : uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter() {
             override fun finished(mediaPlayer: uk.co.caprica.vlcj.player.base.MediaPlayer?) {
                 javax.swing.SwingUtilities.invokeLater { finishedCb?.invoke() }
+            }
+
+            override fun error(mediaPlayer: uk.co.caprica.vlcj.player.base.MediaPlayer?) {
+                javax.swing.SwingUtilities.invokeLater { failedCb?.invoke() }
             }
 
             // The first picture of a channel (for "Changing channel" in Speed on this PC).
@@ -89,6 +97,7 @@ class Player {
             // The video's moving (after pressing play): the paused picture can go.
             override fun timeChanged(mediaPlayer: uk.co.caprica.vlcj.player.base.MediaPlayer?, newTime: Long) {
                 lastPictureAt = System.currentTimeMillis()
+                if (newTime > 0) hasPlayed = true
                 if (resuming) javax.swing.SwingUtilities.invokeLater { pictureArrived() }
             }
         })
@@ -127,6 +136,7 @@ class Player {
     fun play(url: String, startMs: Long = 0L, keepFrame: Boolean = false) {
         if (keepFrame && frozenFrame != null) holdFrameUntilPlaying() else unfreeze()
         lastUrl = url
+        hasPlayed = false
         // Still warming up: start it as soon as the player's ready (rather than freezing the window).
         // …or the picture isn't on screen yet (you clicked a channel on another page and Live TV is
         // still opening): VLC can't draw into a window that isn't there, so wait for it.
@@ -471,6 +481,11 @@ class Player {
     /** Called when a film or episode reaches the end. */
     fun onFinished(block: () -> Unit) {
         finishedCb = block
+    }
+
+    /** Called when VLC can't open or read what it was given. */
+    fun onFailed(block: () -> Unit) {
+        failedCb = block
     }
 
     fun release() {

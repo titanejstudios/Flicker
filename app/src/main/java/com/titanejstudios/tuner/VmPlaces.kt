@@ -2,8 +2,10 @@ package com.titanejstudios.tuner
 
 import androidx.lifecycle.viewModelScope
 import com.titanejstudios.tuner.data.AppLog
+import com.titanejstudios.tuner.data.EpMark
 import com.titanejstudios.tuner.data.FilmName
 import com.titanejstudios.tuner.data.SeriesItem
+import com.titanejstudios.tuner.data.ShowCopies
 import com.titanejstudios.tuner.data.VodItem
 import com.titanejstudios.tuner.integrations.MediaServer
 import com.titanejstudios.tuner.integrations.Plex
@@ -19,45 +21,52 @@ import kotlinx.coroutines.withTimeoutOrNull
 // Part of TunerViewModel, split out by subject (functions only; its state stays in the view model).
 // One ▶ Play: from Plex, else Jellyfin or Emby, else Silo, else your IPTV provider.
 
-/** Somewhere you have a film or show. [start] (from the start?, what to do if it won't start). */
+/** Your IPTV provider, as a place. */
+internal const val YOUR_PROVIDER = "your provider"
+
+/** Somewhere you have a film, show or episode. [start]: where from (0: the start; null: wherever you'd got to there), and what to do if it won't start. */
 class PlayPlace(
     /** "Plex", "Jellyfin", "Silo", "your provider". */
     val name: String,
-    /** You're part-way through it here. */
-    val partWay: Boolean = false,
-    /** The copy the card was opened from. */
-    val opened: Boolean = false,
+    /** A film: where you've got to in it here. */
+    val going: EpMark? = null,
     val detail: String? = null,
-    val start: (Boolean, (() -> Unit)?) -> Unit,
+    /** Your provider's film. */
+    val film: VodItem? = null,
+    val start: (Long?, (() -> Unit)?) -> Unit,
 )
 
-/** The order to try them in: the copy you've started first (so you don't lose your place), then as given. */
-internal fun playOrder(places: List<PlayPlace>): List<PlayPlace> {
-    val first = places.firstOrNull { it.partWay && it.opened } ?: places.firstOrNull { it.partWay } ?: return places
-    return listOf(first) + places.filter { it !== first }
-}
-
 /** Starts the first of [places]; one that won't start hands over to the next. */
-internal fun playThrough(places: List<PlayPlace>, fromStart: Boolean, say: (String) -> Unit) {
+internal fun playThrough(places: List<PlayPlace>, startAt: Long?, say: (String) -> Unit) {
     val p = places.firstOrNull() ?: return
     val rest = places.drop(1)
-    p.start(fromStart, if (rest.isEmpty()) null else ({
+    p.start(startAt, if (rest.isEmpty()) null else ({
         say("Couldn't play it from ${p.name} – trying ${rest.first().name}")
-        playThrough(rest, fromStart, say)
+        playThrough(rest, startAt, say)
     }))
 }
 
-/** The info card's one ▶ Play (or ▶ Resume, or ▶ Episodes), from where it's best played. */
-internal fun cardPlay(opened: InfoPlay?, places: List<PlayPlace>, series: Boolean, go: (List<PlayPlace>, Boolean) -> Unit): InfoPlay? {
+/**
+ * The info card's main button: ▶ Play or ▶ Resume for a film (from the first place that has it, wherever
+ * you started it), ▶ Resume or ▶ Play next for a show once its episodes are in ([show]), else ▶ Episodes.
+ */
+internal fun cardPlay(opened: InfoPlay?, places: List<PlayPlace>, series: Boolean, show: InfoPlay? = null, go: (List<PlayPlace>, Long?) -> Unit): InfoPlay? {
+    if (series && show != null) return show
     if (opened?.strict == true || places.isEmpty()) return opened
-    val order = playOrder(places)
-    val first = order.first()
-    if (series) return InfoPlay("▶ Episodes", { go(order, false) }, from = first.name)
-    return InfoPlay(
-        if (first.partWay) "▶ Resume" else "▶ Play", { go(order, false) },
-        // (From the start: no place to lose, so the usual order.)
-        if (first.partWay) ({ go(places, true) }) else null, from = first.name,
-    )
+    val from = places.first().name
+    if (series) return InfoPlay("▶ Episodes", { go(places, null) }, from = from)
+    val mark = places.mapNotNull { it.going }.filter { !it.done && it.positionMs > 0 }.maxByOrNull { it.at }
+    return InfoPlay(if (mark != null) "▶ Resume" else "▶ Play", { go(places, mark?.positionMs) }, if (mark != null) ({ go(places, 0L) }) else null, from = from)
+}
+
+/** A show's card button, once its episodes are in: what's next, or the very episode the card was opened from. */
+internal fun TunerViewModel.showPlay(opened: InfoPlay?): InfoPlay? {
+    val c = showCopies?.takeIf { it.keys.isNotEmpty() } ?: return null
+    val asked = opened?.takeIf { it.strict }?.let { ShowCopies.keyIn(it.label) }?.takeIf { it in c.keys }
+    val next = c.next(showMarks(c))
+    val key = asked ?: next?.key ?: return null
+    val label = opened?.label?.takeIf { asked != null } ?: next!!.label
+    return InfoPlay(label, { playShowEpisode(key) }, if (label.startsWith("▶ Resume")) ({ playShowEpisode(key, fromStart = true) }) else null, from = episodePlace(c, key))
 }
 
 /** Your copies on Jellyfin, Emby and Silo, in that order (never on kids' profiles). */
@@ -68,34 +77,26 @@ internal fun TunerViewModel.siloCopies(title: String, year: String?, series: Boo
 /** "Silo", "Jellyfin"… for one of a server's titles. */
 internal fun TunerViewModel.serverLabel(i: MediaServer.Item): String = media.server(i.serverId)?.label ?: "Your server"
 
-private fun TunerViewModel.partWayOnPlex(e: Plex.Entry): Boolean =
-    if (e.isShow) e.viewedLeafCount in 1 until e.leafCount
-    else (reportsToPlex() && e.viewOffsetMs > 0) || myPlexItems.any { it.ratingKey == e.ratingKey && it.server.machineId == e.server.machineId && it.viewOffsetMs > 0 }
+private fun TunerViewModel.plexPlace(e: Plex.Entry) = PlayPlace(
+    "Plex",
+    if (e.isShow) null else plexMarkOf(e) ?: myPlexItems.firstOrNull { it.ratingKey == e.ratingKey && it.server.machineId == e.server.machineId && it.viewOffsetMs > 0 }
+        ?.let { EpMark(it.viewOffsetMs, it.durationMs, false, it.lastViewedMs) },
+    e.quality.joinToString(" ").ifEmpty { e.library },
+) { at, onFail -> if (e.isShow) openPlexShow(e) else playPlexEntry(e, fromStart = at == 0L, fallback = onFail, startAt = at) }
 
-/** You've been watching this series from your provider. */
-private fun TunerViewModel.partWayAtProvider(s: SeriesItem): Boolean =
-    resume.values.any { it.seriesId == s.id } ||
-        // (Followed shows are the house's: only if it's this profile that's been watching it.)
-        (("s:" + s.id) in started && followedSeries.any { it.series.id == s.id && it.lastWatched > 0L })
-
-private fun TunerViewModel.plexPlace(e: Plex.Entry, opened: Boolean) = PlayPlace(
-    "Plex", partWayOnPlex(e), opened, e.quality.joinToString(" ").ifEmpty { e.library },
-) { fromStart, onFail -> if (e.isShow) openPlexShow(e) else playPlexEntry(e, fromStart, fallback = onFail) }
-
-private fun TunerViewModel.serverPlace(i: MediaServer.Item, opened: Boolean) = PlayPlace(
-    serverLabel(i), media.resume.any { it.serverId == i.serverId && ((it.id == i.id && it.positionMs > 0) || (i.isSeries && it.seriesId == i.id)) }, opened,
+private fun TunerViewModel.serverPlace(i: MediaServer.Item) = PlayPlace(
+    serverLabel(i), media.resume.firstOrNull { it.serverId == i.serverId && it.id == i.id && it.positionMs > 0 }?.let { EpMark(it.positionMs, it.durationMs, false, it.lastPlayedMs) },
     media.server(i.serverId)?.name,
-) { fromStart, onFail -> playSiloCopy(i, fromStart, onFail) }
+) { at, onFail -> playSiloCopy(i, fromStart = at == 0L, onFail = onFail, startAt = at) }
 
-private fun TunerViewModel.filmPlace(m: VodItem, opened: Boolean) = PlayPlace(
-    "your provider", (resume[m.id]?.positionMs ?: 0L) > 0, opened, m.category,
-) { fromStart, onFail ->
-    playMovie(m, fromStart, viaPlex = false)
+private fun TunerViewModel.filmPlace(m: VodItem) = PlayPlace(
+    YOUR_PROVIDER, resume[m.id]?.let { ShowCopies.mark(it.positionMs, it.durationMs, it.updatedAt) }, m.category, m,
+) { at, onFail ->
+    playMovie(m, fromStart = at == 0L, viaPlex = false, startAt = at)
     onFail?.let { ifNeverStarts(m.id, it) }
 }
 
-private fun TunerViewModel.showPlace(s: SeriesItem, opened: Boolean) =
-    PlayPlace("your provider", partWayAtProvider(s), opened, s.category) { _, _ -> openSeriesDetail(s) }
+private fun TunerViewModel.showPlace(s: SeriesItem) = PlayPlace(YOUR_PROVIDER, detail = s.category) { _, _ -> openSeriesDetail(s) }
 
 /** Everywhere you have it, best first (your provider first instead, if that's how you've set it). */
 private suspend fun TunerViewModel.placesFor(title: String, year: String?, series: Boolean, opened: InfoPlay?, loadPlex: Boolean): List<PlayPlace> {
@@ -105,13 +106,13 @@ private suspend fun TunerViewModel.placesFor(title: String, year: String?, serie
         .sortedBy { i -> if (media.server(i.serverId)?.kind == SiloApi.KIND) 1 else 0 }
     val mine = withContext(Dispatchers.Default) {
         if (series) (opened?.show ?: if (hasVod) showIndex(this@placesFor.series.orEmpty())[name]?.let { c -> sameYear(c, year) { FilmName.parse(it.name).second } } else null)
-            ?.let { showPlace(it, opened?.show != null) }
-        else (opened?.film ?: if (hasVod) findFilmFor(title, year) else null)?.let { filmPlace(it, opened?.film != null) }
+            ?.let { showPlace(it) }
+        else (opened?.film ?: if (hasVod) findFilmFor(title, year) else null)?.let { filmPlace(it) }
     }
     val asked = siloRequest?.takeIf { (s, r) -> r.contentId != null && servers.none { it.serverId == s.id } }
-    val own = listOfNotNull(plex?.let { plexPlace(it, opened?.plex != null) }) + servers.map { serverPlace(it, it.id == opened?.server?.id) } +
+    val own = listOfNotNull(plex?.let { plexPlace(it) }) + servers.map { serverPlace(it) } +
         // On Silo, but not in the list Flicker keeps (added since, or a box short of memory).
-        listOfNotNull(asked?.let { (s, r) -> PlayPlace(s.label, detail = s.name) { fromStart, onFail -> playSiloById(s, r.contentId!!, r.title, fromStart, onFail) } })
+        listOfNotNull(asked?.let { (s, r) -> PlayPlace(s.label, detail = s.name) { at, onFail -> playSiloById(s, r.contentId!!, r.title, at == 0L, onFail) } })
     return if (siloFirst) own + listOfNotNull(mine) else listOfNotNull(mine) + own
 }
 
@@ -127,7 +128,12 @@ internal suspend fun TunerViewModel.loadPlaces(info: Tmdb.Info) {
             AppLog.warn("Couldn't check where ${info.title} is", it)
         }.getOrNull() ?: return
         // (Not under a card opened since.)
-        if (filmInfo === info) filmPlaces = found
+        if (filmInfo !== info) return
+        filmPlaces = found
+        // A show you have: its episodes everywhere, for ▶ Resume or ▶ Play next.
+        // (Not once the card's gone: its page has its own.)
+        val here = showCopies?.let { norm(it.title) == norm(FilmName.parse(info.title).first) } == true && (screen == Screen.SeriesDetail || screen == Screen.MediaShow || screen == Screen.PlexShow)
+        if (series && found.isNotEmpty() && filmInfoOpen) loadShow(info.title, info.year, provider = opened?.show, plex = opened?.plex, server = opened?.server, keepFirst = here)
     }
     look(loadPlex = false)
     fun listMissing() = hasVod && (if (series) this.series == null else movies == null)
@@ -140,9 +146,13 @@ internal suspend fun TunerViewModel.loadPlaces(info: Tmdb.Info) {
 }
 
 /** ▶ on the card. Plex not read yet: it's asked about this film first (up to 5 seconds), so it isn't passed over. */
-internal fun TunerViewModel.playPlaces(order: List<PlayPlace>, fromStart: Boolean, info: Tmdb.Info?, series: Boolean) {
-    val go = { l: List<PlayPlace> -> playThrough(l, fromStart) { showNotice(it) } }
-    if (series || info == null || !siloFirst || plexReady(false) || order.first().partWay || order.any { it.name == "Plex" }) {
+internal fun TunerViewModel.playPlaces(order: List<PlayPlace>, startAt: Long?, info: Tmdb.Info?, series: Boolean) {
+    val go = { l: List<PlayPlace> ->
+        // Your provider has it too: its place there is kept in step.
+        filmMoving = l.firstNotNullOfOrNull { it.film }
+        playThrough(l, startAt) { showNotice(it) }
+    }
+    if (series || info == null || !siloFirst || plexReady(false) || order.any { it.name == "Plex" }) {
         go(order)
         return
     }
@@ -150,18 +160,18 @@ internal fun TunerViewModel.playPlaces(order: List<PlayPlace>, fromStart: Boolea
     viewModelScope.launch {
         val lookup = viewModelScope.async { plexFeature.copiesOf(info.title, info.year) }
         val e = withTimeoutOrNull(5_000) { lookup.await() }.orEmpty().firstOrNull()
-        go(listOfNotNull(e?.let { plexPlace(it, false) }) + order)
+        go(listOfNotNull(e?.let { plexPlace(it) }) + order)
     }
 }
 
 /** A series picked where it's in more than one place: opened from the first that has it. */
 internal fun TunerViewModel.openShowPlaces(s: SeriesItem?, plex: Plex.Entry?, server: MediaServer.Item?) {
-    val mine = s?.let { showPlace(it, false) }
-    val own = listOfNotNull(plex?.let { plexPlace(it, false) }, server?.let { serverPlace(it, false) })
-    playThrough(playOrder(if (siloFirst) own + listOfNotNull(mine) else listOfNotNull(mine) + own), false) { showNotice(it) }
+    val mine = s?.let { showPlace(it) }
+    val own = listOfNotNull(plex?.let { plexPlace(it) }, server?.let { serverPlace(it) })
+    playThrough(if (siloFirst) own + listOfNotNull(mine) else listOfNotNull(mine) + own, null) { showNotice(it) }
 }
 
-/** One of your provider's series: opened on Plex, Jellyfin, Emby or Silo if it's there too (unless you've started it here). */
+/** One of your provider's series: opened on Plex, Jellyfin, Emby or Silo if it's there too. */
 fun TunerViewModel.openSeriesBest(s: SeriesItem) {
     if (activeProfile.kids || !siloFirst || (!plexLinked && !media.linked)) {
         openSeriesDetail(s)
@@ -175,7 +185,7 @@ fun TunerViewModel.openSeriesBest(s: SeriesItem) {
 }
 
 /** Server copies of a film in turn, then [last]. */
-internal fun TunerViewModel.playCopies(copies: List<MediaServer.Item>, fromStart: Boolean, last: () -> Unit) {
+internal fun TunerViewModel.playCopies(copies: List<MediaServer.Item>, fromStart: Boolean, startAt: Long?, last: () -> Unit) {
     val i = copies.firstOrNull() ?: return last()
-    playSiloCopy(i, fromStart, onFail = { playCopies(copies.drop(1), fromStart, last) })
+    playSiloCopy(i, fromStart, onFail = { playCopies(copies.drop(1), fromStart, startAt, last) }, startAt = startAt)
 }

@@ -427,6 +427,7 @@ class PlaybackController(private val context: Context) {
         this.chase = chase
         useHls = false
         triedHls = false
+        triedAgain = false
         retries = 0
         error = null
         reconnecting = false
@@ -592,6 +593,8 @@ class PlaybackController(private val context: Context) {
                 player.seekToDefaultPosition()
                 player.prepare()
             }
+            // A film or episode that can't be read: ask what was really sent (a message, nothing at all, a playlist…).
+            !live && u.startsWith("http") && code >= 3000 -> wontPlay(e, u)
             code in 3000..3999 && !triedHls && !u.contains(".m3u8", true) -> {
                 triedHls = true
                 useHls = true
@@ -612,6 +615,42 @@ class PlaybackController(private val context: Context) {
                 if (!tryAlternate() && !neverStarts()) error = "Can't play this (${e.errorCodeName})"
             }
         }
+    }
+
+    /** Tried again already, after making room for it. */
+    private var triedAgain = false
+
+    /** A film or episode the player can't read: finds out why, then somewhere else, then once more, then says so. */
+    private fun wontPlay(e: PlaybackException, u: String) {
+        reconnecting = true
+        val asked = u
+        Thread({
+            val why = com.titanejstudios.tuner.data.StreamReason.look(asked)
+            handler.post {
+                if (url != asked || error != null) return@post
+                val reason = if (why.video) com.titanejstudios.tuner.data.StreamReason.ofCode(e.errorCodeName) else why.text
+                AppLog.warn("Can't play ${short(asked)}: $reason (${e.errorCodeName}${e.cause?.message?.let { ": " + it.take(80) } ?: ""})")
+                when {
+                    why.hls && !triedHls -> {
+                        triedHls = true
+                        useHls = true
+                        load(player.currentPosition)
+                    }
+                    tryAlternate() -> Unit
+                    neverStarts() -> Unit
+                    !triedAgain -> {
+                        triedAgain = true
+                        com.titanejstudios.tuner.data.MemoryWatch.freeRoom(context)
+                        val from = player.currentPosition
+                        handler.postDelayed({ if (url == asked) load(from) }, 1_500)
+                    }
+                    else -> {
+                        reconnecting = false
+                        error = "Can't play this: $reason"
+                    }
+                }
+            }
+        }, "why-not").start()
     }
 
     /** Live picture frozen on "buffering": reconnect, and after a few goes try a backup link. */

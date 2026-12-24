@@ -241,15 +241,21 @@ fun MoodRow(vm: TunerViewModel, modifier: Modifier = Modifier) {
 fun SeriesProgress(
     watched: Int,
     total: Int,
-    upToLabel: String?,
-    onCarryOn: (() -> Unit)?,
+    /** The main button: "▶ Resume S7 E16", "▶ Play next: S7 E17"… and where from ("Silo"). */
+    mainLabel: String?,
+    onMain: (() -> Unit)?,
     onFromStart: () -> Unit,
     modifier: Modifier = Modifier,
+    from: String? = null,
+    /** Highlighted when the page opens. */
+    mainFocus: androidx.compose.ui.focus.FocusRequester? = null,
 ) {
     if (total <= 0) return
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (onCarryOn != null && upToLabel != null) PillButton("▶ Carry on – $upToLabel", onCarryOn, compact = true)
+            if (onMain != null && mainLabel != null) PillButton(
+                mainLabel, onMain, if (mainFocus != null) Modifier.focusRequester(mainFocus) else Modifier, selected = true,
+            )
             PillButton("⏮ From the very start", onFromStart, compact = true)
             Spacer(Modifier.width(6.dp))
             val pct = (watched * 100f / total).toInt()
@@ -258,7 +264,7 @@ fun SeriesProgress(
                     watched >= total -> "✓ All $total episodes watched"
                     watched == 0 -> "$total episodes · not started"
                     else -> "$watched of $total watched · $pct%"
-                },
+                } + (from?.let { "  ·  from $it" } ?: ""),
                 color = TunerColors.TextSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }

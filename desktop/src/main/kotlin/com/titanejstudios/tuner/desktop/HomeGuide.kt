@@ -62,7 +62,7 @@ fun HomePage(app: AppState) {
     val minute = now / 60_000
     val version = app.listsVersion
     LaunchedEffect(app.kids) { if (!app.kids) app.loadVod() }
-    val cont = remember(version, app.profileId) { if (app.kids) emptyList() else app.continueWatching }
+    val cont = remember(version, app.profileId, app.mediaResume, app.plexDeck) { if (app.kids) emptyList() else app.continueWatching }
     val favourites = remember(version, app.profileId) { app.favourites }
     // Your channels: favourites, else the ones you've watched lately.
     val yourChannels = remember(version, app.profileId, app.channels) {
@@ -125,7 +125,7 @@ fun HomePage(app: AppState) {
                     line = listOfNotNull(heroResume.sub, if (heroResume.dur > 0) "${(heroResume.dur - heroResume.pos) / 60_000} min left" else null).joinToString("  ·  "),
                     progress = if (heroResume.dur > 0) heroResume.pos.toFloat() / heroResume.dur else null,
                     action = "▶ Carry on",
-                ) { app.watch(Watching(heroResume.id, heroResume.title, heroResume.sub, heroResume.poster, heroResume.url, heroResume.series, resumable = true)) }
+                ) { app.shows.carryOn(heroResume) }
                 heroLive != null -> Hero(
                     image = app.safe(heroLive.programme).image ?: heroLive.channel.logo, kicker = "ON NOW · ${heroLive.channel.name}", title = app.safe(heroLive.programme).title,
                     line = "${time(heroLive.programme.start)} – ${time(heroLive.programme.stop)}" + (app.safe(heroLive.programme).desc?.let { "  ·  $it" } ?: ""),
@@ -154,14 +154,14 @@ fun HomePage(app: AppState) {
                         if (cont.size > 1 || (cont.size == 1 && heroResume == null)) row(app, "Continue watching") {
                             items(cont.take(20), key = { it.id }) { r ->
                                 WithMenu(listOf(
-                                    "▶ Carry on" to { app.watch(Watching(r.id, r.title, r.sub, r.poster, r.url, r.series, resumable = true)) },
-                                    "⏮ From the start" to { app.watch(Watching(r.id, r.title, r.sub, r.poster, r.url, r.series, resumable = true), fromStart = true) },
+                                    "▶ Carry on" to { app.shows.carryOn(r) },
+                                    "⏮ From the start" to { app.shows.carryOn(r, fromStart = true) },
                                     "✕ Remove from Continue watching" to { app.removeFromContinue(r.id) },
                                 )) {
                                 WideTile(
                                     r.title, r.poster, listOfNotNull(r.sub, if (r.dur > 0) "${(r.dur - r.pos) / 60_000} min left" else null).joinToString(" · "),
                                     progress = if (r.dur > 0) r.pos.toFloat() / r.dur else null, width = 260.dp,
-                                ) { app.watch(Watching(r.id, r.title, r.sub, r.poster, r.url, r.series, resumable = true)) }
+                                ) { app.shows.carryOn(r) }
                                 }
                             }
                         }
@@ -197,7 +197,7 @@ fun HomePage(app: AppState) {
                                     if (w.isSeries) {
                                         app.openSeriesId = w.id
                                         app.page = Page.Series
-                                    } else w.toVod()?.let { app.playFilm(it) }
+                                    } else w.toVod()?.let { app.playBest(it) }
                                 }
                             }
                         }
@@ -212,7 +212,7 @@ fun HomePage(app: AppState) {
                                         if (w.isSeries) {
                                             app.openSeriesId = w.id
                                             app.page = Page.Series
-                                        } else w.toVod()?.let { app.playFilm(it) }
+                                        } else w.toVod()?.let { app.playBest(it) }
                                     }
                                 }
                             }

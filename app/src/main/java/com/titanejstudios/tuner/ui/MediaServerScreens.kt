@@ -41,7 +41,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.titanejstudios.tuner.TunerViewModel
+import com.titanejstudios.tuner.data.ShowCopies
 import com.titanejstudios.tuner.integrations.MediaServer
+import com.titanejstudios.tuner.loadShow
+import com.titanejstudios.tuner.showWatched
 import kotlinx.coroutines.delay
 
 /** Settings › Emby & Jellyfin: your servers, and signing in to one. */
@@ -293,11 +296,18 @@ fun MediaShowScreen(vm: TunerViewModel) {
     val show = media.show ?: return CenterMessage("No series open")
     val eps = media.episodes
     var menuFor by remember { mutableStateOf<MediaServer.Item?>(null) }
-    // The next one to watch: the first part-watched, or the first unwatched.
-    val next = eps.firstOrNull { !it.played && it.positionMs > 0 } ?: eps.firstOrNull { !it.played }
+    // The show wherever you have it, with your place in it.
+    val page = rememberShowPage(vm, remember(eps) { eps.takeIf { it.isNotEmpty() }?.let { l -> ShowCopies(show.name, show.year?.toString(), null, null, listOf(show), serverEps = mapOf(show.serverId to l)) } },
+        { c -> c.servers.any { it.serverId == show.serverId && it.id == show.id } }) {
+        vm.loadShow(show.name, show.year?.toString(), server = show, keepFirst = true)
+    }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val keys = page.copies?.keys.orEmpty()
     val first = remember { FocusRequester() }
     LaunchedEffect(eps.isNotEmpty()) {
         if (eps.isEmpty()) return@LaunchedEffect
+        // The list at the episode you're up to (its season's heading above it), the highlight on ▶ Resume or ▶ Play next.
+        page.next?.key?.let { k -> runCatching { list.scrollToItem((keys.indexOf(k) + keys.take(keys.indexOf(k) + 1).map { ShowCopies.seasonOf(it) }.distinct().size - 1).coerceAtLeast(0)) } }
         delay(80)
         runCatching { first.requestFocus() }
     }
@@ -309,31 +319,21 @@ fun MediaShowScreen(vm: TunerViewModel) {
             CenterMessage("Loading episodes…")
             return@Column
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ShowProgressBar(vm, page, first)
+        Spacer(Modifier.height(12.dp))
+        LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             var lastSeason: Int? = -1
-            eps.forEachIndexed { i, e ->
-                if (e.season != lastSeason) {
-                    lastSeason = e.season
-                    item(key = "s${e.season}") {
-                        Text(if (e.season == 0) "Specials" else "Season ${e.season ?: "?"}", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+            for (key in keys) {
+                val inSeason = ShowCopies.seasonOf(key)
+                if (inSeason != lastSeason) {
+                    lastSeason = inSeason
+                    item(key = "s$inSeason") {
+                        Text(if (inSeason == 0) "Specials" else "Season $inSeason", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
                     }
                 }
-                item(key = e.id) {
-                    FocusSurface(
-                        memoryKey = "msep|${e.id}",
-                        onClick = { vm.playMediaItem(e, queue = eps.drop(i + 1)) },
-                        onLongClick = { menuFor = e },
-                        modifier = Modifier.fillMaxWidth().then(if (e == next || (next == null && i == 0)) Modifier.focusRequester(first) else Modifier),
-                    ) { focused ->
-                        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                (if (e.played) "✓ " else if (e.positionMs > 0) "▶ " else "") + "${e.episode ?: ""}. ${e.title}",
-                                color = if (focused) Color.White else TunerColors.TextPrimary, fontSize = 17.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                            if (e.durationMs > 0) Text(clock(e.durationMs), color = TunerColors.TextSecondary, fontSize = 15.sp)
-                        }
-                    }
-                }
+                // (Not on this server: a row for the one that has it.)
+                val e = page.copies?.onServer(show.serverId, key)
+                item(key = "k$key") { ShowEpisodeRow(vm, page, key, here = e != null, memoryKey = "msep|${e?.id ?: key}", onLongClick = e?.let { { menuFor = it } }) }
             }
         }
     }
@@ -351,7 +351,7 @@ internal fun MediaItemMenu(vm: TunerViewModel, e: MediaServer.Item, onDismiss: (
             else {
                 if (e.positionMs > 0 && !e.played) add(MenuItem("Carry on from ${clock(e.positionMs)}") { vm.playMediaItem(e) })
                 add(MenuItem("Play from the beginning") { vm.playMediaItem(e, fromStart = true) })
-                add(MenuItem(if (e.played) "Mark as unwatched" else "✓ Mark as watched") { vm.media.markWatched(e, !e.played) })
+                add(MenuItem(if (e.played) "Mark as unwatched" else "✓ Mark as watched") { vm.media.markWatched(e, !e.played); vm.showWatched(listOf(e.season to e.episode), !e.played) })
             }
             if (e.type == "Episode" && e.seriesId != null) add(MenuItem("All episodes") { vm.openMediaShow(e) })
             add(MenuItem("ℹ Info & trailer") { vm.openFilmInfo(e.title + (e.year?.let { " ($it)" } ?: ""), isSeries = e.isSeries) })

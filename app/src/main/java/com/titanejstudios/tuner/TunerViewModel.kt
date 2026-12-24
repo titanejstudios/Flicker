@@ -199,6 +199,8 @@ class PlexCopyChoice(
     val iptv: VodItem?,
     /** What to play if Plex won't. */
     val fallback: (() -> Unit)? = null,
+    /** Where you'd got to, in another copy. */
+    val startAt: Long? = null,
 )
 
 /** A film on live TV you joined part way, that you also have on Plex or in your provider's films. */
@@ -242,7 +244,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     val places = com.titanejstudios.tuner.ui.PlaceMemory { screenKey }
 
     /** What the screen under the player should highlight when you come back (the episode now playing). */
-    private fun rememberUnderPlayer(key: String) {
+    internal fun rememberUnderPlayer(key: String) {
         val i = stack.indexOfLast { it != Screen.Player }
         if (i >= 0) places.set("$i/${stack[i].name}", key)
     }
@@ -1671,6 +1673,19 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var filmInfoOpen by mutableStateOf(false); private set
     /** The info card's ▶ Play / Resume (and Play from the start) for something you have; null for just info. */
     var filmInfoPlay by mutableStateOf<InfoPlay?>(null); private set
+
+    // A show wherever you have it (see VmShows).
+    internal var showCopies by mutableStateOf<com.titanejstudios.tuner.data.ShowCopies?>(null)
+    internal var showJob: Job? = null
+    internal var showLoadedAt = 0L
+    /** The place you picked for this show yourself ("your provider"); and for the one about to be opened. */
+    internal var showFirst: String? = null
+    internal var pinNextShow: String? = null
+    internal var showPlaying: ShowPlaying? = null
+    /** Where you've got to since the app opened, by show and episode (the servers' lists catch up later). */
+    internal var showSeen by mutableStateOf<Map<String, Map<Int, com.titanejstudios.tuner.data.EpMark>>>(emptyMap())
+    /** The film started last, if your provider has it: played from somewhere else, its place there is kept in step. */
+    internal var filmMoving: VodItem? = null
     /** Everywhere the info card's title can be played from, best first (VmPlaces). */
     internal var filmPlaces by mutableStateOf<List<PlayPlace>>(emptyList())
 
@@ -3724,6 +3739,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             taste = Taste.fromJson(store.taste(p.id))
             started = store.started(p.id)
             resume = store.resume
+            showCopies = null
+            showSeen = emptyMap()
+            showPlaying = null
             plexPrivate = com.titanejstudios.tuner.data.PlexPrivate.parse(store.plexPrivate(p.id))
             becauseFilms = emptyList()
             becauseFilmOf = null
@@ -4574,9 +4592,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         if (eps.isEmpty()) return
         val now = System.currentTimeMillis().toString()
         val all = store.resumeDone + eps.associate { it.id to now }
-        store.resumeDone = all.entries.sortedByDescending { it.value.toLongOrNull() ?: 0L }.take(maxOf(200, eps.size + 50)).associate { it.key to it.value }
+        store.resumeDone = all.entries.sortedByDescending { it.value.toLongOrNull() ?: 0L }.take(maxOf(com.titanejstudios.tuner.integrations.LinkSync.KEEP_DONE, eps.size + 50)).associate { it.key to it.value }
         resume = resume - eps.map { it.id }.toSet()
         store.resume = resume
+        showWatched(eps.map { it.season to it.number }, true)
         showNotice("Marked watched: $what")
     }
 
@@ -4591,7 +4610,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             }
             val now = System.currentTimeMillis().toString()
             val all = store.resumeDone + eps.associate { it.id to now }
-            store.resumeDone = all.entries.sortedByDescending { it.value.toLongOrNull() ?: 0L }.take(maxOf(200, eps.size + 50)).associate { it.key to it.value }
+            store.resumeDone = all.entries.sortedByDescending { it.value.toLongOrNull() ?: 0L }.take(maxOf(com.titanejstudios.tuner.integrations.LinkSync.KEEP_DONE, eps.size + 50)).associate { it.key to it.value }
             resume = resume - eps.map { it.id }.toSet()
             store.resume = resume
             showNotice("Marked all ${eps.size} episodes of ${s.name} watched")
@@ -4636,7 +4655,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
     }
 
-    fun openSeriesDetail(s: SeriesItem) {
+    /** ([here]: your provider's copy is the one you asked for, so it plays from there.) */
+    fun openSeriesDetail(s: SeriesItem, here: Boolean = false) {
+        if (here) pinNextShow = YOUR_PROVIDER
         if (activeProfile.kids && activeProfile.maxCertificate.isNotBlank()) {
             checkAgeRating(s.name, isSeries = true) { openSeriesDetailChecked(s) }
             return
@@ -4648,6 +4669,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         openSeries = s
         navigate(Screen.SeriesDetail)
         loadEpisodesFor(s)
+        FilmName.parse(s.name).let { (title, year) -> loadShow(title, year, provider = s) }
     }
 
     /** Why the episodes couldn't be loaded ("Couldn't reach your provider… ↻ Try again"), or null. */
@@ -4690,18 +4712,19 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
     }
 
-    fun playMovie(m: VodItem, fromStart: Boolean, viaPlex: Boolean = true, ageChecked: Boolean = false, viaSilo: Boolean = viaPlex) {
+    fun playMovie(m: VodItem, fromStart: Boolean, viaPlex: Boolean = true, ageChecked: Boolean = false, viaSilo: Boolean = viaPlex, startAt: Long? = null) {
         // Kids with an age limit: check the film's certificate first.
         if (!ageChecked && activeProfile.kids && activeProfile.maxCertificate.isNotBlank()) {
-            checkAgeRating(m.name, isSeries = false) { playMovie(m, fromStart, viaPlex, ageChecked = true, viaSilo = viaSilo) }
+            checkAgeRating(m.name, isSeries = false) { playMovie(m, fromStart, viaPlex, ageChecked = true, viaSilo = viaSilo, startAt = startAt) }
             return
         }
         rememberWatched("film", m.id, m.name, m.category)
         // Also on Plex? Plex's copy is usually better (and its progress is shared with the Plex app).
         // "☆ Always use your IPTV provider": straight there, no Plex lookup.
-        // Part-way through your provider's copy: carry on with that one, rather than lose your place.
-        val going = !fromStart && (resume[m.id]?.positionMs ?: 0L) > 0L
-        if (viaPlex && !going && plexLinked && preferPlexFilms && preferredCopy != "iptv") {
+        // Part-way through your provider's copy: the other copies start from the same place.
+        val at = if (fromStart) 0L else startAt ?: resume[m.id]?.positionMs?.takeIf { it > 0L }
+        if (viaPlex) filmMoving = m
+        if (viaPlex && plexLinked && preferPlexFilms && preferredCopy != "iptv") {
             viewModelScope.launch {
                 val (title, year) = FilmName.parse(m.name)
                 showNotice("Starting ${m.name}…")
@@ -4713,7 +4736,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     copies.isEmpty() -> playMovie(m, fromStart, viaPlex = false, ageChecked = true, viaSilo = viaSilo)
                     copies.size == 1 -> {
                         showNotice("Playing from Plex" + (copies[0].library?.let { " ($it)" } ?: ""))
-                        playPlexEntry(copies[0], fromStart, chosen = true, fallback = { playMovie(m, fromStart, viaPlex = false, ageChecked = true, viaSilo = viaSilo) })
+                        playPlexEntry(copies[0], fromStart, chosen = true, fallback = { playMovie(m, fromStart, viaPlex = false, ageChecked = true, viaSilo = viaSilo) }, startAt = at)
                     }
                     else -> {
                         // You've said which you prefer: no need to ask.
@@ -4722,9 +4745,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                             pick == "iptv" -> playMovie(m, fromStart, viaPlex = false)
                             pick != null -> copies.first { copyId(it) == pick }.let { c ->
                                 showNotice("Playing from Plex" + (c.library?.let { " ($it)" } ?: "") + " – your usual choice")
-                                playPlexEntry(c, fromStart, chosen = true, fallback = { playMovie(m, fromStart, viaPlex = false, ageChecked = true, viaSilo = viaSilo) })
+                                playPlexEntry(c, fromStart, chosen = true, fallback = { playMovie(m, fromStart, viaPlex = false, ageChecked = true, viaSilo = viaSilo) }, startAt = at)
                             }
-                            else -> plexCopyChoice = PlexCopyChoice(m.name, copies, fromStart, m)
+                            else -> plexCopyChoice = PlexCopyChoice(m.name, copies, fromStart, m, startAt = at)
                         }
                     }
                 }
@@ -4732,13 +4755,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             return
         }
         // Not on Plex, but on your Jellyfin, Emby or Silo: that copy.
-        val others = if (viaSilo && !going && siloFirst) siloCopies(m.name, null, false) else emptyList()
+        val others = if (viaSilo && siloFirst) siloCopies(m.name, null, false) else emptyList()
         if (others.isNotEmpty()) {
-            playCopies(others, fromStart) { playMovie(m, fromStart, viaPlex = false) }
+            playCopies(others, fromStart, at) { playMovie(m, fromStart, viaPlex = false) }
             return
         }
         episodeQueue = emptyList()
-        startVod(PlayMode.Vod(m.id, m.name, m.category, m.poster, m.url, null), fromStart)
+        startVod(PlayMode.Vod(m.id, m.name, m.category, m.poster, m.url, null), fromStart, startAt)
     }
 
     fun playEpisode(e: Episode, all: List<Episode>, fromStart: Boolean) {
@@ -4761,7 +4784,19 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         )
     }
 
+    /** The same from the show's page (see VmShows), at [at]. */
+    internal fun playEpisodeOf(s: SeriesItem?, e: Episode, all: List<Episode>, at: Long) {
+        if (s != null) saveFollowed(Watchlist.watched(followedSeries, WatchItem.of(s, System.currentTimeMillis()), all.size.takeIf { it > 0 }, System.currentTimeMillis()))
+        episodeQueue = all.dropWhile { it.id != e.id }.drop(1)
+        startVod(PlayMode.Vod(e.id, s?.name ?: e.title, "S${e.season} E${e.number}  ${e.title}", e.image ?: s?.cover, e.url, s?.id), fromStart = at == 0L, startAt = at)
+    }
+
+    /** Carry on with one of your provider's: from the first place that has it, at the same place. */
     fun playResume(entry: ResumeEntry) {
+        if (!resumeElsewhere(entry)) playResumeHere(entry)
+    }
+
+    internal fun playResumeHere(entry: ResumeEntry) {
         episodeQueue = emptyList()
         startVod(PlayMode.Vod(entry.contentId, entry.title, entry.subtitle, entry.poster, entry.url, entry.seriesId), false)
     }
@@ -4789,6 +4824,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     internal fun saveResume(syncHome: Boolean) {
         val m = mode as? PlayMode.Vod ?: return
+        noteWatching(ended = false)
         if (m.contentId.startsWith("ms:")) {
             // Emby/Jellyfin keep your place themselves: tell the server.
             media.report(playback.positionMs, playback.durationMs, paused = !playback.isPlaying, stopped = syncHome)
@@ -4831,10 +4867,12 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     private fun onPlaybackEnded() {
+        noteWatching(ended = true)
         (mode as? PlayMode.Vod)?.takeIf { it.contentId.startsWith("ms:") }?.let {
             val dur = playback.durationMs
             media.report(dur, dur, paused = false, stopped = true)
-            if (mediaEpisodeQueue.isNotEmpty()) playNextMediaEpisode() else if (screen == Screen.Player) back()
+            if (playNextInShow()) showNotice("Playing next episode")
+            else if (mediaEpisodeQueue.isNotEmpty()) playNextMediaEpisode() else if (screen == Screen.Player) back()
             return
         }
         when (val m = mode) {
@@ -4845,7 +4883,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 logToTrakt(m)
                 link.tellOthers()
             cloud.syncSoon()
-                if (episodeQueue.isNotEmpty()) {
+                if (playNextInShow()) {
+                    showNotice("Playing next episode")
+                } else if (episodeQueue.isNotEmpty()) {
                     showNotice("Playing next episode")
                     startNextEpisode(m)
                 } else if (m.contentId.startsWith("plex:") && plexEpisodeQueue.isNotEmpty()) {
@@ -5682,6 +5722,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     fun openMediaShow(item: com.titanejstudios.tuner.integrations.MediaServer.Item) {
         media.openShow(item)
+        media.show?.let { loadShow(it.name, it.year?.takeIf { _ -> item.isSeries }?.toString(), server = it) }
         navigate(Screen.MediaShow)
     }
 
@@ -5689,7 +5730,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var searchMedia by mutableStateOf<List<com.titanejstudios.tuner.integrations.MediaServer.Item>>(emptyList()); internal set
     internal var searchMediaJob: Job? = null
 
-    fun playPlex(item: Plex.Item, fromStart: Boolean = false, fallback: (() -> Unit)? = null) {
+    fun playPlex(item: Plex.Item, fromStart: Boolean = false, fallback: (() -> Unit)? = null, startAt: Long? = null) {
         noteWatched("p:" + item.ratingKey)
         val url = item.playUrl
         if (url == null) {
@@ -5703,7 +5744,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 when {
                     found != null -> playPlex(
                         Plex.Item(item.ratingKey, item.title, item.subtitle, item.image, found, item.viewOffsetMs, item.durationMs, item.server),
-                        fromStart, fallback,
+                        fromStart, fallback, startAt,
                     )
                     fallback != null -> {
                         showNotice("Plex wouldn't play ${item.title} – trying the next place")
@@ -5723,6 +5764,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         val meta = MediaMetadata.Builder().setTitle(item.title).setArtist(item.subtitle)
         val startMs = when {
             fromStart -> 0L
+            startAt != null -> startAt
             reportsToPlex() -> item.viewOffsetMs
             else -> plexPrivate[item.ratingKey]?.takeIf { !it.watched }?.positionMs ?: 0L
         }
@@ -5864,12 +5906,14 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         ageChecked: Boolean = false,
         /** The show's name for an episode (when the show's page isn't open). */
         showTitle: String? = null,
+        /** Where you'd got to, perhaps in another copy (null: where Plex has it). */
+        startAt: Long? = null,
     ) {
         if (entry.type == "episode") rememberUnderPlayer("pep|${entry.ratingKey}")
         // Kids with an age limit: Plex's own rating for it (else TMDB's).
         if (!ageChecked && activeProfile.kids && activeProfile.maxCertificate.isNotBlank()) {
             val plexCert = com.titanejstudios.tuner.integrations.Tmdb.ukCertificate(entry.contentRating)
-            val retry = { playPlexEntry(entry, fromStart, chosen, fallback, ageChecked = true, showTitle = showTitle) }
+            val retry = { playPlexEntry(entry, fromStart, chosen, fallback, ageChecked = true, showTitle = showTitle, startAt = startAt) }
             if (plexCert != null) checkAgeRatingKnown(entry.title, plexCert, retry)
             else if (entry.type == "movie") checkAgeRating(entry.title + (entry.year?.let { " ($it)" } ?: ""), isSeries = false, then = retry)
             else retry()
@@ -5887,10 +5931,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     .filter { !activeProfile.kids || plexFeature.isKidsEntry(it) }
                 val pick = if (copies.size > 1) preferredPick(copies, hasIptv = false) else null
                 when {
-                    pick != null -> playPlexEntry(copies.first { copyId(it) == pick }, fromStart, chosen = true, fallback = fallback, ageChecked = ageChecked)
-                    copies.size > 1 -> plexCopyChoice = PlexCopyChoice(entry.title, copies, fromStart, null, fallback)
+                    pick != null -> playPlexEntry(copies.first { copyId(it) == pick }, fromStart, chosen = true, fallback = fallback, ageChecked = ageChecked, startAt = startAt)
+                    copies.size > 1 -> plexCopyChoice = PlexCopyChoice(entry.title, copies, fromStart, null, fallback, startAt)
                     // (Fresh from Plex: where you've got to may have moved on since the library was read.)
-                    else -> playPlexEntry(copies.firstOrNull { it.ratingKey == entry.ratingKey } ?: entry, fromStart, chosen = true, fallback = fallback, ageChecked = ageChecked)
+                    else -> playPlexEntry(copies.firstOrNull { it.ratingKey == entry.ratingKey } ?: entry, fromStart, chosen = true, fallback = fallback, ageChecked = ageChecked, startAt = startAt)
                 }
             }
             return
@@ -5898,7 +5942,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         val item = entry.toItem(if (entry.type == "episode") showTitle ?: ownShow?.title else null)
         plexShowPlaying = if (entry.type == "episode") ownShow ?: entry.showEntry() else null
         plexShowFor = entry.ratingKey
-        playPlex(item, fromStart, fallback)
+        playPlex(item, fromStart, fallback, startAt)
         if (entry.type == "episode") {
             plexEpisodeQueue = plexFeature.showEpisodes.orEmpty().dropWhile { it.ratingKey != entry.ratingKey }.drop(1)
         }
@@ -5911,8 +5955,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
      */
     fun choosePlexCopy(c: PlexCopyChoice, copy: com.titanejstudios.tuner.integrations.Plex.Entry?) {
         plexCopyChoice = null
-        if (copy != null) playPlexEntry(copy, c.fromStart, chosen = true, fallback = c.fallback ?: c.iptv?.let { m -> { playMovie(m, c.fromStart, viaPlex = false, viaSilo = true) } })
-        else c.iptv?.let { playMovie(it, c.fromStart, viaPlex = false) }
+        if (copy != null) playPlexEntry(copy, c.fromStart, chosen = true, fallback = c.fallback ?: c.iptv?.let { m -> { playMovie(m, c.fromStart, viaPlex = false, viaSilo = true, startAt = c.startAt) } }, startAt = c.startAt)
+        else c.iptv?.let { playMovie(it, c.fromStart, viaPlex = false, startAt = c.startAt) }
     }
 
     fun cancelPlexCopyChoice() {
@@ -6067,6 +6111,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     fun openPlexShow(entry: com.titanejstudios.tuner.integrations.Plex.Entry) {
         plexFeature.openShow(entry)
+        loadShow(entry.title, entry.year, plex = entry)
         navigate(Screen.PlexShow)
     }
 
@@ -7713,6 +7758,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     val nextEpisode: Episode? get() = if (mode is PlayMode.Vod) episodeQueue.firstOrNull() else null
 
     private fun startNextEpisode(m: PlayMode.Vod) {
+        if (playNextInShow()) return
         val next = episodeQueue.firstOrNull() ?: return
         episodeQueue = episodeQueue.drop(1)
         rememberUnderPlayer("ep|${next.id}")
@@ -7739,6 +7785,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     fun cancelAutoNext() {
         episodeQueue = emptyList()
+        showPlaying = null
         showNotice("Won't play the next episode")
     }
 

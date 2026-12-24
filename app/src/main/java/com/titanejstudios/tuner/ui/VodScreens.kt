@@ -15,6 +15,10 @@ import com.titanejstudios.tuner.addWatchFor
 import com.titanejstudios.tuner.trailerKeyFor
 import com.titanejstudios.tuner.loadStreamingRows
 import com.titanejstudios.tuner.openSeriesBest
+import com.titanejstudios.tuner.data.ShowCopies
+import com.titanejstudios.tuner.loadShow
+import com.titanejstudios.tuner.playShowEpisode
+import com.titanejstudios.tuner.providerGoing
 import com.titanejstudios.tuner.openSiloGoing
 import com.titanejstudios.tuner.serverLabel
 import com.titanejstudios.tuner.siloCopy
@@ -470,8 +474,8 @@ fun MoviesScreen(vm: TunerViewModel) {
     LaunchedEffect(vm.movies != null) { if (vm.movies != null) vm.loadStreamingRows(isSeries = false) }
     var resumeAsk by remember { mutableStateOf<com.titanejstudios.tuner.data.VodItem?>(null) }
     var menuFor by remember { mutableStateOf<com.titanejstudios.tuner.data.VodItem?>(null) }
-    val continueEntries = remember(vm.resume, vm.started, vm.activeProfile.id) {
-        vm.myResume.values.filter { it.seriesId == null }.sortedByDescending { it.updatedAt }
+    val continueEntries = remember(vm.resume, vm.media.resume, vm.plexItems, vm.activeProfile.id) {
+        vm.providerGoing().filter { it.seriesId == null }
     }
     CatalogueScreen(
         title = "Films",
@@ -545,8 +549,8 @@ fun SeriesScreen(vm: TunerViewModel) {
     LaunchedEffect(Unit) { vm.loadSeries() }
     LaunchedEffect(vm.series != null) { if (vm.series != null) vm.loadStreamingRows(isSeries = true) }
     var menuFor by remember { mutableStateOf<com.titanejstudios.tuner.data.SeriesItem?>(null) }
-    val continueEntries = remember(vm.resume, vm.started, vm.activeProfile.id) {
-        vm.myResume.values.filter { it.seriesId != null }.sortedByDescending { it.updatedAt }
+    val continueEntries = remember(vm.resume, vm.media.resume, vm.plexItems, vm.activeProfile.id) {
+        vm.providerGoing().filter { it.seriesId != null }
     }
     CatalogueScreen(
         title = "Series",
@@ -592,7 +596,7 @@ fun SeriesScreen(vm: TunerViewModel) {
         MenuDialog(
             title = s.name,
             items = listOf(
-                MenuItem("Open", if (vm.plexLinked || vm.media.linked) "from your provider" else null) { vm.openSeriesDetail(s) },
+                MenuItem("Open", if (vm.plexLinked || vm.media.linked) "from your provider" else null) { vm.openSeriesDetail(s, here = true) },
                 MenuItem("ℹ Series info & trailer") { vm.openFilmInfo(s.name, isSeries = true) },
                 MenuItem(if (vm.inWatchlist(s.id)) "Remove from My list" else "＋ Add to My list") { vm.toggleWatchlist(s) },
                 MenuItem("📚 Add to a collection…") { vm.collectingItem = com.titanejstudios.tuner.data.WatchItem.of(s, System.currentTimeMillis()) },
@@ -606,36 +610,31 @@ fun SeriesScreen(vm: TunerViewModel) {
 fun SeriesDetailScreen(vm: TunerViewModel) {
     val s = vm.openSeries ?: return
     val eps = vm.episodes
-    val seasons = remember(eps) { eps.orEmpty().map { it.season }.distinct().sorted() }
-    // Start on the season of the episode you were last watching
-    val lastWatched = remember(eps, vm.resume) {
-        eps.orEmpty().filter { vm.resume.containsKey(it.id) }.maxByOrNull { vm.resume[it.id]?.updatedAt ?: 0L }
+    // The show wherever you have it (Plex, Jellyfin, Emby, Silo too), with your place in it.
+    val page = rememberShowPage(vm, remember(eps) { eps?.let { l -> ShowCopies(s.name, null, s, null, emptyList(), providerEps = l) } }, { it.provider?.id == s.id }) {
+        com.titanejstudios.tuner.data.FilmName.parse(s.name).let { (t, y) -> vm.loadShow(t, y, provider = s, keepFirst = true) }
     }
-    // The episode you're up to: the last one watched, or the next one if you'd nearly finished it.
-    val upTo = remember(eps, lastWatched) {
-        val list = eps.orEmpty()
-        val r = lastWatched?.let { vm.resume[it.id] }
-        if (lastWatched == null || r == null) null
-        else if (r.durationMs > 0 && r.positionMs >= r.durationMs * 0.9) list.getOrNull(list.indexOf(lastWatched) + 1) ?: lastWatched
-        else lastWatched
-    }
-    var season by remember(seasons) { mutableStateOf(upTo?.season ?: seasons.firstOrNull() ?: 1) }
+    val seasons = page.copies?.seasons.orEmpty()
+    val upTo = page.next?.key
+    var picked by remember(s.id) { mutableStateOf<Int?>(null) }
+    val season = picked ?: upTo?.let { ShowCopies.seasonOf(it) } ?: seasons.firstOrNull() ?: 1
     val shown = remember(eps, season) { eps.orEmpty().filter { it.season == season }.distinctBy { it.id } }
     var resumeAsk by remember { mutableStateOf<Episode?>(null) }
     var episodeMenu by remember { mutableStateOf<Episode?>(null) }
     var seriesMenu by remember { mutableStateOf(false) }
     val firstFocus = remember { FocusRequester() }
-    val episodeFocus = remember { FocusRequester() }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val target = remember(shown, upTo) { shown.indexOfFirst { it.id == upTo?.id } }
+    val target = remember(shown, upTo) { shown.indexOfFirst { ShowCopies.key(it.season, it.number) == upTo } }
+    val mainFocus = remember { FocusRequester() }
     LaunchedEffect(eps != null) {
         delay(60)
         if (target >= 0) {
-            // Straight to the episode you're up to.
+            // The list at the episode you're up to…
             runCatching { listState.scrollToItem(target) }
             delay(40)
-            runCatching { episodeFocus.requestFocus() }
-        } else runCatching { firstFocus.requestFocus() }
+        }
+        // …and the highlight on ▶ Resume or ▶ Play next (coming back from an episode, PlaceMemory puts it on that one).
+        if (runCatching { mainFocus.requestFocus() }.isFailure) runCatching { firstFocus.requestFocus() }
     }
 
 val paneA: @Composable (Modifier) -> Unit = { pane ->
@@ -669,24 +668,13 @@ val paneA: @Composable (Modifier) -> Unit = { pane ->
                 return@Column
             }
             // How far through the whole series, and a way back to the very first episode.
-            val done = remember(eps, vm.resume) { vm.finishedIds() }
-            val unique = remember(eps) { eps.distinctBy { it.id } }
-            val watchedCount = remember(unique, vm.resume, done) {
-                unique.count { e -> e.id in done || vm.resume[e.id]?.let { r -> r.durationMs > 0 && r.positionMs >= r.durationMs * 0.9 } == true }
-            }
-            val firstEp = remember(unique) { unique.filter { it.season > 0 }.minWithOrNull(compareBy({ it.season }, { it.number })) ?: unique.first() }
-            val carryOn: (() -> Unit)? = upTo?.let { u -> { vm.playEpisode(u, eps, fromStart = vm.resume[u.id] == null) } }
-            SeriesProgress(
-                watched = watchedCount, total = unique.size,
-                upToLabel = upTo?.let { "S${it.season} E${it.number}" }, onCarryOn = carryOn,
-                onFromStart = { vm.playEpisode(firstEp, eps, fromStart = true) },
-            )
+            ShowProgressBar(vm, page, mainFocus)
             Spacer(Modifier.height(12.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(seasons, key = { it }) { n ->
                     PillButton(
                         "Season $n",
-                        { season = n },
+                        { picked = n },
                         selected = n == season,
                         modifier = if (n == season) Modifier.focusRequester(firstFocus) else Modifier,
                     )
@@ -695,26 +683,26 @@ val paneA: @Composable (Modifier) -> Unit = { pane ->
             Spacer(Modifier.height(16.dp))
             LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(shown, key = { it.id }) { e ->
-                    val r = vm.resume[e.id]
+                    val key = ShowCopies.key(e.season, e.number)
+                    val r = page.marks[key]
                     FocusSurface(
                         memoryKey = "ep|${e.id}",
-                        onClick = { if (r != null) resumeAsk = e else vm.playEpisode(e, eps, fromStart = true) },
+                        onClick = { if (r != null && !r.done && r.positionMs > 0) resumeAsk = e else vm.playShowEpisode(key, fromStart = true, exact = e) },
                         onLongClick = { episodeMenu = e },
                         baseColor = TunerColors.Panel,
-                        modifier = Modifier.fillMaxWidth().height(96.dp)
-                            .then(if (e.id == upTo?.id) Modifier.focusRequester(episodeFocus) else Modifier),
+                        modifier = Modifier.fillMaxWidth().height(96.dp),
                     ) { focused ->
                         Row(Modifier.fillMaxSize().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(width = 136.dp, height = 76.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF0B0E12))) {
                                 val img = e.image ?: s.cover
                                 if (img != null) AsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                if (r != null && r.durationMs > 0) {
+                                if (r != null && !r.done && r.durationMs > 0) {
                                     ProgressBar(r.positionMs.toFloat() / r.durationMs, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(4.dp))
                                 }
                             }
                             Spacer(Modifier.width(16.dp))
                             Column(Modifier.weight(1f)) {
-                                val finished = e.id in done || (r != null && r.durationMs > 0 && r.positionMs >= r.durationMs * 0.9)
+                                val finished = r?.done == true
                                 Text(
                                     (if (finished) "✓ " else "") + "${e.number}. ${tidyEpisodeTitle(e.title, s.name, e.number)}" +
                                         (if (vm.downloads.any { it.contentId == e.id }) "  ⬇" else ""),
@@ -734,6 +722,8 @@ val paneA: @Composable (Modifier) -> Unit = { pane ->
                         }
                     }
                 }
+                // (Ones your provider doesn't have, but somewhere else does.)
+                otherEpisodes(vm, page, season, shown.map { ShowCopies.key(it.season, it.number) }.toSet())
             }
         }
     }
@@ -770,8 +760,8 @@ val paneA: @Composable (Modifier) -> Unit = { pane ->
         MenuDialog(
             title = "S${e.season} E${e.number}  ${tidyEpisodeTitle(e.title, s.name, e.number)}",
             items = buildList {
-                add(MenuItem("▶ Play") { vm.playEpisode(e, eps.orEmpty(), fromStart = vm.resume[e.id] == null) })
-                add(MenuItem("Start from the beginning") { vm.playEpisode(e, eps.orEmpty(), fromStart = true) })
+                add(MenuItem("▶ Play") { vm.playShowEpisode(ShowCopies.key(e.season, e.number), exact = e) })
+                add(MenuItem("Start from the beginning") { vm.playShowEpisode(ShowCopies.key(e.season, e.number), fromStart = true, exact = e) })
                 add(MenuItem("✓ Mark watched") { vm.markEpisodesWatched(listOf(e), "S${e.season} E${e.number}") })
                 if (vm.isPhone && vm.link.linked) add(MenuItem("📺 Watch on TV") { vm.watchOnTv(vm.episodeJson(e)) })
                 if (vm.isPhone) addAll(downloadItems(vm, e.id) { vm.downloadEpisode(e) })
@@ -792,12 +782,12 @@ val paneA: @Composable (Modifier) -> Unit = { pane ->
         )
     }
     resumeAsk?.let { e ->
-        val r = vm.resume[e.id]
+        val r = page.marks[ShowCopies.key(e.season, e.number)]
         MenuDialog(
             title = "S${e.season} E${e.number}  ${tidyEpisodeTitle(e.title, s.name, e.number)}",
             items = listOf(
-                MenuItem("Resume", r?.let { clock(it.positionMs) }) { vm.playEpisode(e, eps.orEmpty(), fromStart = false) },
-                MenuItem("Start from the beginning") { vm.playEpisode(e, eps.orEmpty(), fromStart = true) },
+                MenuItem("Resume", r?.let { clock(it.positionMs) }) { vm.playShowEpisode(ShowCopies.key(e.season, e.number), exact = e) },
+                MenuItem("Start from the beginning") { vm.playShowEpisode(ShowCopies.key(e.season, e.number), fromStart = true, exact = e) },
             ),
             onDismiss = { resumeAsk = null },
         )

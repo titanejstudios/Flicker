@@ -1,6 +1,9 @@
 package com.titanejstudios.tuner.ui
 
 import com.titanejstudios.tuner.openPlexEntryInfo
+import com.titanejstudios.tuner.data.ShowCopies
+import com.titanejstudios.tuner.loadShow
+import com.titanejstudios.tuner.playShowEpisode
 import com.titanejstudios.tuner.openPlexItemInfo
 import com.titanejstudios.tuner.mine
 import androidx.compose.foundation.background
@@ -382,30 +385,31 @@ fun PlexShowScreen(vm: TunerViewModel) {
     val show = plex.show ?: return
     // As this profile has them (its own place and ticks, if it keeps them in Flicker).
     val episodes = remember(plex.showEpisodes, vm.plexPrivate, vm.activeProfile.id) { plex.showEpisodes?.map { vm.mine(it) } }
-    val seasons = remember(episodes) { episodes.orEmpty().map { it.season }.distinct().sorted() }
-    // The episode you're up to: one you're part-way through, else the first unwatched after the
-    // last one you watched, else the first unwatched.
-    val upTo = remember(episodes) {
-        val list = episodes.orEmpty()
-        list.firstOrNull { it.viewOffsetMs > 0 && !it.watched }
-            ?: list.indexOfLast { it.watched }.takeIf { it >= 0 }?.let { i -> list.drop(i + 1).firstOrNull { !it.watched } }
-            ?: list.firstOrNull { !it.watched }
+    // The show wherever you have it, with your place in it.
+    val page = rememberShowPage(vm, remember(episodes) { episodes?.let { l -> ShowCopies(show.title, show.year, null, show, emptyList(), plexEps = l) } }, { it.plex?.ratingKey == show.ratingKey }) {
+        vm.loadShow(show.title, show.year, plex = show, keepFirst = true)
     }
-    var season by remember(episodes) {
-        // "Go to Season N" from the player opens that season.
-        mutableStateOf(plex.openAtSeason?.takeIf { it in seasons } ?: upTo?.season ?: seasons.firstOrNull() ?: 1)
-    }
+    val seasons = page.copies?.seasons.orEmpty()
+    val upTo = page.next?.key
+    // "Go to Season N" from the player opens that season; else the one you're up to.
+    var picked by remember(show.ratingKey) { mutableStateOf(plex.openAtSeason) }
+    val season = picked?.takeIf { it in seasons } ?: upTo?.let { ShowCopies.seasonOf(it) } ?: seasons.firstOrNull() ?: 1
+    val mainFocus = remember { FocusRequester() }
+    var opened by remember(show.ratingKey) { mutableStateOf(false) }
     LaunchedEffect(episodes != null) { if (episodes != null) plex.openAtSeason = null }
     val shown = remember(episodes, season) { episodes.orEmpty().filter { it.season == season } }
     val first = remember { FocusRequester() }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     // Index of the highlighted episode in this season (the one you're up to, or the first).
-    val target = remember(shown, upTo) { shown.indexOfFirst { it.ratingKey == upTo?.ratingKey }.coerceAtLeast(0) }
+    val target = remember(shown, upTo) { shown.indexOfFirst { ShowCopies.key(it.season, it.episode) == upTo }.coerceAtLeast(0) }
     LaunchedEffect(episodes != null, season) {
         if (shown.isEmpty()) return@LaunchedEffect
         runCatching { listState.scrollToItem(target) }
         delay(80)
-        runCatching { first.requestFocus() }
+        // Opening the page: ▶ Resume or ▶ Play next. (Coming back from an episode, or another season: the episode.)
+        val main = !opened
+        opened = true
+        if (!main || runCatching { mainFocus.requestFocus() }.isFailure) runCatching { first.requestFocus() }
     }
     val compact = compactLayout(vm)
     // The seasons and episodes, beside the poster on a TV, under a small header on a phone.
@@ -420,20 +424,14 @@ fun PlexShowScreen(vm: TunerViewModel) {
                 return@Column
             }
             // How far through the whole show, and a way back to the very first episode.
-            val firstEp = remember(episodes) { episodes.filter { it.season > 0 }.minWithOrNull(compareBy({ it.season }, { it.episode })) ?: episodes.first() }
-            val carryOn: (() -> Unit)? = upTo?.let { u -> { vm.playPlexEntry(u, fromStart = u.watched) } }
-            SeriesProgress(
-                watched = episodes.count { it.watched }, total = episodes.size,
-                upToLabel = upTo?.let { "S${it.season} E${it.episode}" }, onCarryOn = carryOn,
-                onFromStart = { vm.playPlexEntry(firstEp, fromStart = true) },
-            )
+            ShowProgressBar(vm, page, mainFocus)
             Spacer(Modifier.height(12.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(seasons.size, key = { seasons[it] }) { i ->
                     val s = seasons[i]
                     PillButton(
                         if (s == 0) "Specials" else "Season $s",
-                        { season = s },
+                        { picked = s },
                         compact = true,
                         selected = s == season,
                     )
@@ -443,9 +441,12 @@ fun PlexShowScreen(vm: TunerViewModel) {
             LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(shown.size, key = { shown[it].ratingKey }) { i ->
                     val e = shown[i]
+                    val key = ShowCopies.key(e.season, e.episode)
+                    val mark = page.marks[key]
+                    val going = mark?.takeIf { !it.done }?.positionMs ?: 0L
                     FocusSurface(
                         memoryKey = "pep|${e.ratingKey}",
-                        onClick = { vm.playPlexEntry(e, fromStart = e.watched) },
+                        onClick = { vm.playShowEpisode(key, fromStart = mark?.done == true) },
                         onLongClick = { vm.setPlexWatched(e, !e.watched) },
                         baseColor = TunerColors.Panel,
                         modifier = Modifier.fillMaxWidth().height(96.dp)
@@ -469,9 +470,9 @@ fun PlexShowScreen(vm: TunerViewModel) {
                                     listOfNotNull(
                                         if (e.durationMs > 0) "${e.durationMs / 60_000} min" else null,
                                         when {
-                                            e.ratingKey == upTo?.ratingKey && e.viewOffsetMs <= 0 -> "▶ up next"
-                                            e.watched -> "✓ watched"
-                                            e.viewOffsetMs > 0 -> "carry on from ${clock(e.viewOffsetMs)}"
+                                            key == upTo && going <= 0 -> "▶ up next"
+                                            mark?.done == true -> "✓ watched"
+                                            going > 0 -> "carry on from ${clock(going)}"
                                             else -> null
                                         },
                                     ).joinToString("  ·  "),
@@ -484,12 +485,13 @@ fun PlexShowScreen(vm: TunerViewModel) {
                                     )
                                 }
                             }
-                            if (e.durationMs > 0 && e.viewOffsetMs > 0 && !e.watched) {
-                                ProgressBar(e.viewOffsetMs.toFloat() / e.durationMs, Modifier.width(80.dp))
+                            if (e.durationMs > 0 && going > 0) {
+                                ProgressBar(going.toFloat() / e.durationMs, Modifier.width(80.dp))
                             }
                         }
                     }
                 }
+                otherEpisodes(vm, page, season, shown.map { ShowCopies.key(it.season, it.episode) }.toSet())
             }
         }
     }

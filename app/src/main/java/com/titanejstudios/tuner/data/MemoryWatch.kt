@@ -82,6 +82,7 @@ object MemoryWatch {
     /** With each heartbeat: logs when threads or address space keep climbing. */
     fun check(context: Context, s: Snapshot = snapshot()) {
         easeHeap(context)
+        noteUsers(s)
         val now = android.os.SystemClock.elapsedRealtime()
         if (threadsClimbing(s.threads, lastThreadsLogged)) {
             lastThreadsLogged = s.threads
@@ -98,6 +99,29 @@ object MemoryWatch {
             freeRoom(context)
         }
     }
+
+    @Volatile private var usersAt = -USERS_EVERY_MS
+
+    /**
+     * For crash reports: what's taking up a 32-bit Flicker's room, once more than half is used (read
+     * every few minutes at most: the list is long). "" when there's plenty.
+     */
+    @Volatile var biggestUsers: String = ""; private set
+
+    fun noteUsers(s: Snapshot) {
+        if (is64 || s.vmSizeMb < roomMb(System.getProperty("os.arch"), s.vmSizeMb) / 2) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        // (Nearly full: every time it's asked.)
+        val nearly = s.vmSizeMb >= roomMb(System.getProperty("os.arch"), s.vmSizeMb) - NEARLY_FULL_MB
+        if (now - usersAt < if (nearly) FREE_GAP_MS else USERS_EVERY_MS) return
+        usersAt = now
+        biggestUsers = runCatching {
+            "${s.vmSizeMb} MB, ${s.threads} threads: " + biggestMaps(java.io.File("/proc/self/maps").readLines()).take(14).joinToString(", ") +
+                ". Threads: " + groupNames(threadNames()).take(8).joinToString(", ")
+        }.getOrDefault("")
+    }
+
+    private const val USERS_EVERY_MS = 5 * 60_000L
 
     /** Worth a line in the log: a lot of threads (80 on), and 20 more than when it was last logged. */
     fun threadsClimbing(threads: Int, lastLogged: Int): Boolean = threads >= 80 && threads >= lastLogged + 20
