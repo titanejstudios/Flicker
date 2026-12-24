@@ -3032,9 +3032,19 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     /** Plays a Plex film or episode (asks the server for the file if the list didn't say). */
     // ---------------- Emby and Jellyfin ----------------
 
-    val media = com.titanejstudios.tuner.integrations.MediaServer(config.mediaDeviceId, "Flicker on " + (System.getenv("COMPUTERNAME") ?: "PC"), Keys.VERSION)
+    val media = com.titanejstudios.tuner.integrations.MediaServer(config.mediaDeviceId, "Flicker on " + (System.getenv("COMPUTERNAME") ?: "PC"), Keys.VERSION, tv = false)
     var mediaServers by mutableStateOf(com.titanejstudios.tuner.integrations.MediaServer.serversFromJson(config.mediaServersJson) { null })
         private set
+
+    init {
+        // Silo renews its keys by itself: keep the new one.
+        media.silo.onTokens = { id, token ->
+            scope.launch {
+                mediaServers = mediaServers.map { if (it.id == id) it.copy(token = token) else it }
+                saveMediaServers()
+            }
+        }
+    }
     var mediaResume by mutableStateOf<List<com.titanejstudios.tuner.integrations.MediaServer.Item>>(emptyList())
         private set
     var mediaLatest by mutableStateOf<List<com.titanejstudios.tuner.integrations.MediaServer.Item>>(emptyList())
@@ -3046,7 +3056,18 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
 
     /** Signs in; returns why not, or null when it worked. */
     suspend fun signInMedia(address: String, user: String, password: String): String? {
-        val r = withContext(Dispatchers.IO) { runCatching { media.signIn(address, user, password) } }
+        val r = withContext(Dispatchers.IO) {
+            runCatching {
+                try {
+                    media.signIn(address, user, password)
+                } catch (e: com.titanejstudios.tuner.integrations.MediaServer.NeedsProfile) {
+                    // Silo with several profiles: the main one (choosing, and PINs, are on the TV for now).
+                    val p = e.profiles.firstOrNull { it.primary && !it.hasPin } ?: e.profiles.firstOrNull { !it.hasPin }
+                        ?: throw java.io.IOException("Every profile on that Silo account has a PIN – sign in on the TV for now")
+                    media.silo.useProfile(e.server, p, null) ?: e.server
+                }
+            }
+        }
         return r.fold({ s ->
             mediaServers = mediaServers.filter { it.id != s.id } + s
             saveMediaServers()
@@ -3097,6 +3118,25 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         val s = mediaServer(item.serverId) ?: return
         stopWatching(save = true)
         playingChannel = null
+        if (s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND) {
+            // Silo's own connection: ask it to start, then play what it answers with.
+            val start = if (fromStart || item.played) 0L else item.positionMs
+            scope.launch {
+                val r = withContext(Dispatchers.IO) { runCatching { media.siloStart(s, item.id, start) } }
+                r.onSuccess { p ->
+                    val next: (() -> Unit)? = queue.firstOrNull()?.let { n -> { playMedia(n, fromStart = true, queue = queue.drop(1)) } }
+                    watching = Watching("ms:${s.id}:${item.id}", if (item.type == "Episode") item.seriesName ?: item.title else item.title, item.subtitle, item.image, p.url, null, resumable = false, next = next)
+                    mediaPlaying = Triple(s, item, p.session)
+                    com.titanejstudios.tuner.data.AppLog.info("Silo: playing ${item.title} (${p.note})")
+                    player.play(p.url, p.startMs)
+                    player.setVolume(config.volume)
+                }.onFailure {
+                    com.titanejstudios.tuner.data.AppLog.warn("Silo: couldn't play ${item.title}", it)
+                    say("${s.name} couldn't play ${item.title}: ${it.message}")
+                }
+            }
+            return
+        }
         val session = java.util.UUID.randomUUID().toString()
         val direct = media.directUrl(s, item.id)
         val url = if (config.mediaQuality == "original" || s.local) direct else media.convertedUrl(s, item.id, 8_000, session)

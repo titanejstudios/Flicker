@@ -20,6 +20,17 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
     val client = MediaServer(store.mediaDeviceId, "Flicker on " + android.os.Build.MODEL, com.titanejstudios.tuner.BuildConfig.VERSION_NAME)
 
     var servers by mutableStateOf(MediaServer.serversFromJson(store.mediaServersJson) { store.mediaServerToken(it) }); private set
+
+    init {
+        // Silo renews its keys by itself: keep the new one (it never goes in backups either).
+        client.silo.onTokens = { id, token ->
+            store.setMediaServerToken(id, token)
+            scope.launch(Dispatchers.Main) { servers = servers.map { if (it.id == id) it.copy(token = token) else it } }
+        }
+    }
+
+    /** Signed in to Silo: which profile (the server, and the account's profiles to choose from)? */
+    var profileChoice by mutableStateOf<MediaServer.NeedsProfile?>(null); private set
     val linked: Boolean get() = servers.isNotEmpty()
 
     /** "Emby", "Jellyfin" or "Emby / Jellyfin" (for row titles). */
@@ -54,18 +65,55 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
             val r = withContext(Dispatchers.IO) { runCatching { client.signIn(address, username, password) } }
             signingIn = false
             r.onSuccess { s ->
-                store.setMediaServerToken(s.id, s.token)
-                servers = servers.filter { it.id != s.id } + s
-                save()
-                status = null
-                AppLog.info("${s.label}: signed in to ${s.name} as ${s.userName}")
-                refresh()
+                signedIn(s)
                 done()
             }.onFailure {
+                if (it is MediaServer.NeedsProfile) {
+                    profileChoice = it
+                    pendingDone = done
+                    status = "Signed in – now choose your profile"
+                    return@onFailure
+                }
                 status = it.message ?: "Couldn't sign in"
                 AppLog.info("${if (address.isBlank()) "Media server" else "Emby/Jellyfin"} sign-in failed: ${it.message}")
             }
         }
+    }
+
+    private var pendingDone: (() -> Unit)? = null
+
+    private fun signedIn(s: MediaServer.Server) {
+        store.setMediaServerToken(s.id, s.token)
+        servers = servers.filter { it.id != s.id } + s
+        save()
+        status = null
+        AppLog.info("${s.label}: signed in to ${s.name} as ${s.userName}")
+        refresh(force = true)
+    }
+
+    /** The Silo profile to use ([pin] for one that has one). */
+    fun chooseProfile(p: com.titanejstudios.tuner.integrations.SiloApi.Profile, pin: String?) {
+        val choice = profileChoice ?: return
+        status = "Opening ${p.name}…"
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { client.silo.useProfile(choice.server, p, pin) } }
+            r.onSuccess { s ->
+                if (s == null) {
+                    status = "That PIN isn't right – try again"
+                    return@onSuccess
+                }
+                profileChoice = null
+                signedIn(s)
+                pendingDone?.invoke()
+                pendingDone = null
+            }.onFailure { status = it.message ?: "Couldn't open ${p.name}" }
+        }
+    }
+
+    fun cancelProfileChoice() {
+        profileChoice?.let { c -> scope.launch(Dispatchers.IO) { client.silo.signOut(c.server) } }
+        profileChoice = null
+        status = null
     }
 
     fun remove(s: MediaServer.Server) {

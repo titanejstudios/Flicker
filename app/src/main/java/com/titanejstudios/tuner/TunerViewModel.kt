@@ -5499,9 +5499,29 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         episodeQueue = emptyList()
         plexEpisodeQueue = emptyList()
         plexPlaying = null
+        val startMs = if (fromStart || item.played) 0L else item.positionMs
+        if (s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND) {
+            // Silo's own connection: ask it to start, then play what it answers with.
+            showNotice("Starting ${item.title} on ${s.name}…")
+            viewModelScope.launch {
+                val r = withContext(Dispatchers.IO) { runCatching { media.client.siloStart(s, item.id, startMs) } }
+                r.onSuccess { p ->
+                    mode = PlayMode.Vod("ms:${s.id}:${item.id}", item.title, item.subtitle, item.image, p.url, null)
+                    val meta = MediaMetadata.Builder().setTitle(item.title).setArtist(item.subtitle).build()
+                    AppLog.info("Silo: playing ${item.title} (${p.note})")
+                    playback.play(p.url, live = false, startPositionMs = p.startMs, metadata = meta)
+                    media.startedPlaying(s, item, p.session, p.startMs)
+                    com.titanejstudios.tuner.data.SafeMode.doing = "Watching ${item.title} on Silo"
+                    navigate(Screen.Player)
+                }.onFailure {
+                    AppLog.warn("Silo: couldn't play ${item.title}", it)
+                    showNotice("${s.name} couldn't play ${item.title}: " + (it.message?.removePrefix("Couldn't connect: ") ?: com.titanejstudios.tuner.integrations.MediaServer.reason(it)))
+                }
+            }
+            return
+        }
         val session = java.util.UUID.randomUUID().toString()
         val (url, alternates) = media.urlFor(s, item, session)
-        val startMs = if (fromStart || item.played) 0L else item.positionMs
         mode = PlayMode.Vod("ms:${s.id}:${item.id}", item.title, item.subtitle, item.image, url, null)
         val meta = MediaMetadata.Builder().setTitle(item.title).setArtist(item.subtitle).build()
         AppLog.info("${s.label}: playing ${item.title}" + (if (alternates.isEmpty()) " (original file)" else " (converted to fit, away from home)"))
