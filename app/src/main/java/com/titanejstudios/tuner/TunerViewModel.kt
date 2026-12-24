@@ -185,8 +185,9 @@ class TrendingItem(
     val plex: com.titanejstudios.tuner.integrations.Plex.Entry?,
     val film: VodItem?,
     val series: SeriesItem?,
+    val silo: com.titanejstudios.tuner.integrations.MediaServer.Item? = null,
 ) {
-    val available: Boolean get() = plex != null || film != null || series != null
+    val available: Boolean get() = plex != null || film != null || series != null || silo != null
 }
 
 /** A film that's in more than one place (Plex Films and Films 4K, or IPTV too): which to play. */
@@ -1472,7 +1473,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     // Plex, football scores and app updates live in their own classes (features/); the
     // properties below just forward to them so the screens didn't need to change.
     /** Emby and Jellyfin. */
-    val media = com.titanejstudios.tuner.features.MediaServerFeature(store, viewModelScope)
+    val media = com.titanejstudios.tuner.features.MediaServerFeature(store, viewModelScope, VodCache(app.filesDir)).also { f ->
+        f.pauseWhile = { screen == Screen.Player }
+    }
 
     val plexFeature = PlexFeature(store, viewModelScope).also { f ->
         // Each profile can watch as its own Plex Home user.
@@ -4146,7 +4149,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     c.firstOrNull { it.year == tr.year } ?: c.firstOrNull { it.year == null }
                 }?.item
                 val show = if (tr.isTv) shows.of(tr.title).firstOrNull()?.item else null
-                return TrendingItem(tr, plex?.takeIf { !activeProfile.kids || plexFeature.isKidsEntry(it) }, film, show)
+                return TrendingItem(tr, plex?.takeIf { !activeProfile.kids || plexFeature.isKidsEntry(it) }, film, show, siloCopy(tr.title, tr.year, tr.isTv))
             }
             // IMDb's score for each (cached), so the tiles match IMDb rather than TMDB's own.
             fun askRatings(items: List<TrendingItem>) {
@@ -4208,6 +4211,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         when {
             item.plex != null -> if (item.plex.isShow) openPlexShow(item.plex) else playPlexEntry(item.plex)
             item.film != null -> playMovie(item.film, fromStart = false)
+            item.silo != null -> playSiloCopy(item.silo)
             item.series != null -> openSeriesDetail(item.series)
             else -> openFilmInfo(item.trend.title + (item.trend.year?.let { " ($it)" } ?: ""), isSeries = item.trend.isTv)
         }
@@ -4644,10 +4648,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
     }
 
-    fun playMovie(m: VodItem, fromStart: Boolean, viaPlex: Boolean = true, ageChecked: Boolean = false) {
+    fun playMovie(m: VodItem, fromStart: Boolean, viaPlex: Boolean = true, ageChecked: Boolean = false, viaSilo: Boolean = viaPlex) {
         // Kids with an age limit: check the film's certificate first.
         if (!ageChecked && activeProfile.kids && activeProfile.maxCertificate.isNotBlank()) {
-            checkAgeRating(m.name, isSeries = false) { playMovie(m, fromStart, viaPlex, ageChecked = true) }
+            checkAgeRating(m.name, isSeries = false) { playMovie(m, fromStart, viaPlex, ageChecked = true, viaSilo = viaSilo) }
             return
         }
         rememberWatched("film", m.id, m.name, m.category)
@@ -4662,7 +4666,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 val copies = withTimeoutOrNull(5_000) { lookup.await() }.orEmpty()
                     .filter { !activeProfile.kids || plexFeature.isKidsEntry(it) }
                 when {
-                    copies.isEmpty() -> playMovie(m, fromStart, viaPlex = false, ageChecked = true)
+                    copies.isEmpty() -> playMovie(m, fromStart, viaPlex = false, ageChecked = true, viaSilo = viaSilo)
                     copies.size == 1 -> {
                         showNotice("Playing from Plex" + (copies[0].library?.let { " ($it)" } ?: "") + " – hold OK on the film for the IPTV copy")
                         playPlexEntry(copies[0], fromStart, chosen = true, fallback = { playMovie(m, fromStart, viaPlex = false) })
@@ -4681,6 +4685,12 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     }
                 }
             }
+            return
+        }
+        // Not on Plex, but on your Silo: that copy, unless you're part-way through your provider's.
+        val silo = if (viaSilo && siloFirst && (resume[m.id]?.positionMs ?: 0L) == 0L) siloCopy(m.name, null, false) else null
+        if (silo != null) {
+            playSiloCopy(silo, fromStart, onFail = { playMovie(m, fromStart, viaPlex = false) })
             return
         }
         episodeQueue = emptyList()
@@ -5558,7 +5568,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     private var mediaEpisodeQueue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList()
 
     /** Plays a film or episode from Emby/Jellyfin (a series opens its episodes instead). */
-    fun playMediaItem(item: com.titanejstudios.tuner.integrations.MediaServer.Item, fromStart: Boolean = false, queue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList()) {
+    fun playMediaItem(item: com.titanejstudios.tuner.integrations.MediaServer.Item, fromStart: Boolean = false, queue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList(), onFail: (() -> Unit)? = null) {
         if (item.isSeries) {
             openMediaShow(item)
             return
@@ -5586,6 +5596,11 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     navigate(Screen.Player)
                 }.onFailure {
                     AppLog.warn("Silo: couldn't play ${item.title}", it)
+                    if (onFail != null) {
+                        showNotice("${s.name} couldn't play ${item.title} – using your provider's copy")
+                        onFail()
+                        return@onFailure
+                    }
                     showNotice("${s.name} couldn't play ${item.title}: " + (it.message?.removePrefix("Couldn't connect: ") ?: com.titanejstudios.tuner.integrations.MediaServer.reason(it)))
                 }
             }

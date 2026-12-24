@@ -103,6 +103,7 @@ fun TunerViewModel.pickFromActor(p: LikePick) {
     when {
         p.film != null -> openMovieInfo(p.film)
         p.plex != null -> openPlexEntryInfo(p.plex)
+        p.silo != null -> openSiloInfo(p.silo)
         // Your series' card has 📺 Episodes, ✓ Watched… and Follow.
         p.show != null -> openFilmInfo(p.part.title, true)
         else -> openInfoLookingOnPlex(p.part.title, p.part.year, p.series)

@@ -9,6 +9,7 @@ import com.titanejstudios.tuner.integrations.MediaServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -16,7 +17,7 @@ import kotlinx.coroutines.withContext
  * Your Emby and Jellyfin servers: signing in, Carry on watching, what's new, browsing a library,
  * search, and keeping each server up to date with where you got to.
  */
-class MediaServerFeature(private val store: Store, private val scope: CoroutineScope) {
+class MediaServerFeature(private val store: Store, private val scope: CoroutineScope, private val cache: com.titanejstudios.tuner.data.VodCache) {
     val client = MediaServer(store.mediaDeviceId, "Flicker on " + android.os.Build.MODEL, com.titanejstudios.tuner.BuildConfig.VERSION_NAME)
 
     var servers by mutableStateOf(MediaServer.serversFromJson(store.mediaServersJson) { store.mediaServerToken(it) }); private set
@@ -86,6 +87,7 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         store.setMediaServerToken(s.id, s.token)
         servers = servers.filter { it.id != s.id } + s
         save()
+        forgetTitles()
         status = null
         AppLog.info("${s.label}: signed in to ${s.name} as ${s.userName}")
         refresh(force = true)
@@ -123,6 +125,8 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         save()
         resume = resume.filter { it.serverId != s.id }
         latest = latest.filter { it.serverId != s.id }
+        forgetTitles()
+        loadTitles()
     }
 
     private fun save() {
@@ -169,6 +173,75 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
             resume = r.distinctBy { it.serverId + it.id }.sortedByDescending { it.lastPlayedMs }
             latest = l.distinctBy { it.serverId + it.id }
             loading = false
+        }
+        loadTitles()
+    }
+
+    // ---------------- Silo: all its films and shows, for Films & TV ----------------
+
+    /** Everything on your Silo server(s), as last read (saved, so Films & TV never waits for it). */
+    var titles by mutableStateOf(com.titanejstudios.tuner.integrations.SiloTitles.NONE); private set
+    private var titlesJob: Job? = null
+    private var titlesAt = 0L
+    private var titlesTriedAt = 0L
+
+    /** True while something's playing: reading the library waits. */
+    var pauseWhile: () -> Boolean = { false }
+
+    private fun forgetTitles() {
+        titlesJob?.cancel()
+        titlesJob = null
+        titles = com.titanejstudios.tuner.integrations.SiloTitles.NONE
+        titlesAt = 0L
+        titlesTriedAt = 0L
+        com.titanejstudios.tuner.integrations.SiloPosters.forget()
+        scope.launch(Dispatchers.IO) { cache.forgetSilo() }
+    }
+
+    /** The saved titles straight away, then the server's if they're over 6 hours old. */
+    fun loadTitles() {
+        val silos = servers.filter { it.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND }
+        if (silos.isEmpty() || titlesJob?.isActive == true) return
+        val now = System.currentTimeMillis()
+        if (now - titlesAt < TITLES_FOR_MS || now - titlesTriedAt < 10 * 60_000L) return
+        com.titanejstudios.tuner.integrations.SiloPosters.ask = { on, id -> servers.firstOrNull { it.id == on }?.let { client.silo.itemById(it, id)?.image } }
+        // Boxes that give Flicker little memory keep the newest few thousand.
+        val most = if (com.titanejstudios.tuner.smallMemory) 3_000 else 20_000
+        titlesJob = scope.launch {
+            fun key(s: MediaServer.Server, series: Boolean): String =
+                Integer.toHexString((s.id + "|" + com.titanejstudios.tuner.integrations.SiloApi.Auth.decode(s.token)?.profileId).hashCode()) + if (series) "_shows" else "_films"
+            if (titles.isEmpty) {
+                val saved = withContext(Dispatchers.IO) { silos.flatMap { s -> listOf(cache.loadSilo(key(s, false)), cache.loadSilo(key(s, true))) } }
+                if (saved.all { it != null }) {
+                    val read = com.titanejstudios.tuner.integrations.SiloTitles(
+                        saved.filterIndexed { i, _ -> i % 2 == 0 }.flatMap { it!!.items }.sortedByDescending { it.addedMs },
+                        saved.filterIndexed { i, _ -> i % 2 == 1 }.flatMap { it!!.items }.sortedByDescending { it.addedMs },
+                    )
+                    withContext(Dispatchers.Default) { read.warm() }
+                    titles = read
+                    titlesAt = saved.minOf { it!!.savedAt }
+                    if (System.currentTimeMillis() - titlesAt < TITLES_FOR_MS) return@launch
+                }
+            }
+            titlesTriedAt = System.currentTimeMillis()
+            val fresh = withContext(Dispatchers.IO) {
+                runCatching {
+                    silos.map { s ->
+                        listOf(false, true).map { series ->
+                            client.silo.titles(s, series, most, pauseWhile).map { com.titanejstudios.tuner.integrations.SiloPosters.named(it) }
+                                .also { list -> runCatching { cache.saveSilo(key(s, series), list) } }
+                        }
+                    }
+                }
+            }
+            ensureActive()
+            fresh.onSuccess { l ->
+                val read = com.titanejstudios.tuner.integrations.SiloTitles(l.flatMap { it[0] }.sortedByDescending { it.addedMs }, l.flatMap { it[1] }.sortedByDescending { it.addedMs })
+                withContext(Dispatchers.Default) { read.warm() }
+                titles = read
+                titlesAt = System.currentTimeMillis()
+                AppLog.info("Silo: ${titles.films.size} films and ${titles.shows.size} shows for Films & TV")
+            }.onFailure { AppLog.warn("Silo: couldn't read its films and shows for Films & TV", it) }
         }
     }
 
@@ -313,5 +386,9 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
     fun toggleQuality() {
         quality = if (quality == "auto") "original" else "auto"
         store.mediaServerQuality = quality
+    }
+
+    private companion object {
+        const val TITLES_FOR_MS = 6 * 3_600_000L
     }
 }

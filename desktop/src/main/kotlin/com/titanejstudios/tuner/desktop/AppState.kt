@@ -3049,6 +3049,52 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         private set
     var mediaLatest by mutableStateOf<List<com.titanejstudios.tuner.integrations.MediaServer.Item>>(emptyList())
         private set
+    /** Everything on your Silo, for Films and Series (kept while the app's open; read again every 3 hours). */
+    var siloTitles by mutableStateOf(com.titanejstudios.tuner.integrations.SiloTitles.NONE)
+        private set
+    private var siloTitlesAt = 0L
+    private var siloTitlesJob: kotlinx.coroutines.Job? = null
+
+    fun loadSiloTitles() {
+        val silos = mediaServers.filter { it.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND }
+        if (silos.isEmpty()) {
+            siloTitles = com.titanejstudios.tuner.integrations.SiloTitles.NONE
+            return
+        }
+        if (siloTitlesJob?.isActive == true || System.currentTimeMillis() - siloTitlesAt < 3 * 3_600_000L) return
+        siloTitlesJob = scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    com.titanejstudios.tuner.integrations.SiloTitles(silos.flatMap { media.silo.titles(it, false, 20_000) }, silos.flatMap { media.silo.titles(it, true, 20_000) }).also { it.warm() }
+                }
+            }.onSuccess {
+                siloTitles = it
+                siloTitlesAt = System.currentTimeMillis()
+            }.onFailure { com.titanejstudios.tuner.data.AppLog.warn("Silo: couldn't read its films and shows", it) }
+        }
+    }
+
+    /** Your Silo copy of [title], if it's there (not on kids' profiles). */
+    fun siloCopy(title: String, year: String?, series: Boolean): com.titanejstudios.tuner.integrations.MediaServer.Item? =
+        if (kids) null else siloTitles.find(title, year, series)
+
+    /** The show the Emby, Jellyfin & Silo page should open on. */
+    var openMediaShow by mutableStateOf<com.titanejstudios.tuner.integrations.MediaServer.Item?>(null)
+
+    /** A Silo film plays from where you'd got to; a show opens on its page. */
+    fun openSilo(i: com.titanejstudios.tuner.integrations.MediaServer.Item) {
+        if (i.isSeries) {
+            openMediaShow = i
+            page = Page.Media
+            return
+        }
+        val s = mediaServer(i.serverId) ?: return
+        scope.launch {
+            val now = withContext(Dispatchers.IO) { runCatching { media.silo.itemById(s, i.id) }.getOrNull() }
+            playMedia(now ?: i)
+        }
+    }
+
     val mediaLabel: String get() = mediaServers.map { it.label }.distinct().joinToString(" / ").ifEmpty { "Emby / Jellyfin" }
     fun mediaServer(id: String) = mediaServers.firstOrNull { it.id == id }
     /** (server, item, session) of what's playing from Emby/Jellyfin. */
@@ -3071,6 +3117,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         return r.fold({ s ->
             mediaServers = mediaServers.filter { it.id != s.id } + s
             saveMediaServers()
+            siloTitlesAt = 0L
             com.titanejstudios.tuner.data.AppLog.info("${s.label}: signed in to ${s.name} as ${s.userName}")
             refreshMedia()
             null
@@ -3082,6 +3129,9 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         mediaServers = mediaServers.filter { it.id != s.id }
         mediaResume = mediaResume.filter { it.serverId != s.id }
         mediaLatest = mediaLatest.filter { it.serverId != s.id }
+        siloTitlesJob?.cancel()
+        siloTitles = com.titanejstudios.tuner.integrations.SiloTitles.NONE
+        siloTitlesAt = 0L
         saveMediaServers()
     }
 

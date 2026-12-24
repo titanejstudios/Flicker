@@ -197,6 +197,7 @@ class TunerApplication : Application(), ImageLoaderFactory {
                 .maxSizeBytes(if ((cacheDir.usableSpace) > 4L * 1024 * 1024 * 1024) 400L * 1024 * 1024 else 150L * 1024 * 1024)
                 .build()
         }
+        .components { add(com.titanejstudios.tuner.integrations.SiloPosters.Loader) }
         .respectCacheHeaders(false) // many IPTV logo hosts send "no-cache"
         .crossfade(false)
         .build()

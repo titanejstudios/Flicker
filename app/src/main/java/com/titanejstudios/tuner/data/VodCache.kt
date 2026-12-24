@@ -3,6 +3,8 @@ package com.titanejstudios.tuner.data
 import android.util.JsonReader
 import android.util.JsonToken
 import android.util.JsonWriter
+import com.titanejstudios.tuner.integrations.MediaServer
+import com.titanejstudios.tuner.integrations.SiloPosters
 import java.io.File
 
 /**
@@ -28,6 +30,24 @@ class VodCache(filesDir: File) {
 
     fun loadSeries(sourceId: String): Cached<SeriesItem>? = read(file("series", sourceId), 6) { a, shared ->
         SeriesItem(a[0], shared(a[1]), a[2], a[3], a[4].ifEmpty { null }, shared(a[5]), a.getOrNull(6)?.ifEmpty { null }, a.getOrNull(7)?.ifEmpty { null })
+    }
+
+    /** A Silo server's films or shows ([key]: which server, profile and kind). Not its poster links, which run out. */
+    fun saveSilo(key: String, list: List<MediaServer.Item>) = write(file("silo", key), list) { i ->
+        listOf(i.id, i.serverId, i.type, i.name, i.year?.toString() ?: "", i.genres.joinToString("|"), i.score?.toString() ?: "", i.addedMs.toString(), i.rating ?: "")
+    }
+
+    fun loadSilo(key: String): Cached<MediaServer.Item>? = read(file("silo", key), 9) { a, shared ->
+        MediaServer.Item(
+            id = a[0], serverId = shared(a[1]), type = shared(a[2]), name = a[3], seriesName = null, seriesId = null, season = null, episode = null,
+            year = a[4].toIntOrNull(), overview = null, image = SiloPosters.link(a[1], a[0]), backdrop = null,
+            positionMs = 0L, durationMs = 0L, played = false, lastPlayedMs = 0L, rating = a[8].ifEmpty { null }?.let(shared),
+            genres = if (a[5].isEmpty()) emptyList() else a[5].split('|').map(shared), score = a[6].toDoubleOrNull(), addedMs = a[7].toLongOrNull() ?: 0L,
+        )
+    }
+
+    fun forgetSilo() {
+        dir.listFiles { f -> f.name.startsWith("silo_") }?.forEach { it.delete() }
     }
 
     /** Forgets one playlist's saved lists, or every one when [sourceId] is null. */

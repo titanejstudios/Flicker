@@ -28,9 +28,11 @@ class LikePick(
     val onTv: Pair<Channel, Programme>?,
     /** Your Plex copy (film or show), when your provider hasn't got it. */
     val plex: com.titanejstudios.tuner.integrations.Plex.Entry? = null,
+    /** Your Silo copy (film or show). */
+    val silo: com.titanejstudios.tuner.integrations.MediaServer.Item? = null,
 ) {
-    /** You have it: your provider's film or series, or on your Plex. */
-    val yours: Boolean get() = film != null || show != null || plex != null
+    /** You have it: your provider's film or series, or on your Plex or Silo. */
+    val yours: Boolean get() = film != null || show != null || plex != null || silo != null
     val available: Boolean get() = yours || onTv != null
 }
 
@@ -89,6 +91,7 @@ internal suspend fun TunerViewModel.matchParts(films: List<Tmdb.Part>, shows: Li
             LikePick(
                 part, false, film = findFilmFor(part.title, part.year), show = null, onTv = tv[n],
                 plex = plexFilms[n]?.let { c -> sameYear(c, part.year) { it.year } },
+                silo = siloCopy(part.title, part.year, false),
             )
         } to shows.map { part ->
             val n = norm(part.title)
@@ -97,6 +100,7 @@ internal suspend fun TunerViewModel.matchParts(films: List<Tmdb.Part>, shows: Li
                 show = index[n]?.let { c -> sameYear(c, part.year) { com.titanejstudios.tuner.data.FilmName.parse(it.name).second } },
                 onTv = tv[n],
                 plex = plexShows[n]?.let { c -> sameYear(c, part.year) { it.year } },
+                silo = siloCopy(part.title, part.year, true),
             )
         }
     }
@@ -118,6 +122,7 @@ fun TunerViewModel.chooseLikePick(p: LikePick) {
     when {
         // Yours: its own info card (with ▶ Play) takes this one's place.
         p.film != null -> openMovieInfo(p.film)
+        p.silo != null && p.plex == null -> openSiloInfo(p.silo)
         p.show != null -> {
             closeFilmInfo()
             openSeriesDetail(p.show)
@@ -221,6 +226,7 @@ fun TunerViewModel.loadStreamingRows(isSeries: Boolean) {
 fun TunerViewModel.chooseLikePickFromBrowse(p: LikePick) {
     when {
         p.film != null -> playMovie(p.film, fromStart = false)
+        p.silo != null && p.plex == null -> playSiloCopy(p.silo)
         p.show != null -> openSeriesDetail(p.show)
         p.plex != null -> openPlexPick(p.plex)
         else -> openFilmInfo(p.part.title, p.series)
@@ -282,7 +288,15 @@ internal suspend fun TunerViewModel.trailerKeyFor(title: String, isSeries: Boole
 
 
 /** The info card's buttons for something you have: ▶ Play or Resume, and Play from the start. */
-class InfoPlay(val label: String, val play: () -> Unit, val fromStart: (() -> Unit)? = null)
+class InfoPlay(
+    val label: String,
+    val play: () -> Unit,
+    val fromStart: (() -> Unit)? = null,
+    /** [play] is Silo's copy already. */
+    val onSilo: Boolean = false,
+    /** Plays your provider's copy, where [play] would pick another. */
+    val provider: (() -> Unit)? = null,
+)
 
 /** A Plex film or show: its info first (▶ Play / Resume, or ▶ Episodes for a show). */
 fun TunerViewModel.openPlexEntryInfo(e: com.titanejstudios.tuner.integrations.Plex.Entry) {
@@ -310,7 +324,8 @@ fun TunerViewModel.openMovieInfo(m: VodItem) {
     val partWay = (resume[m.id]?.positionMs ?: 0L) > 0
     openFilmInfo(
         m.name, false,
-        InfoPlay(if (partWay) "▶ Resume" else "▶ Play", { playMovie(m, fromStart = false) }, if (partWay) ({ playMovie(m, fromStart = true) }) else null),
+        InfoPlay(if (partWay) "▶ Resume" else "▶ Play", { playMovie(m, fromStart = false) }, if (partWay) ({ playMovie(m, fromStart = true) }) else null,
+            provider = if (siloCopy(m.name, null, false) != null && siloFirst) ({ playMovie(m, fromStart = false, viaPlex = false) }) else null),
     )
 }
 
@@ -319,6 +334,7 @@ fun TunerViewModel.openLikePickInfo(p: LikePick) {
     when {
         p.film != null -> openMovieInfo(p.film)
         p.plex != null -> openPlexEntryInfo(p.plex)
+        p.silo != null -> openSiloInfo(p.silo)
         p.show != null -> openSeriesDetail(p.show)
         else -> openInfoLookingOnPlex(p)
     }

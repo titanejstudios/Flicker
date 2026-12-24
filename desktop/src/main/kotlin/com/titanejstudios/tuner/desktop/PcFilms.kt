@@ -199,11 +199,13 @@ fun TmdbExtras(app: AppState, info: Tmdb.Info, isSeries: Boolean, onOpenFilm: (V
         Text("More like this", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(like.size) { i ->
-                val (p, mine) = like[i]
+                val (p, own) = like[i]
+                val mine = own ?: app.siloCopy(p.title, p.year, isSeries)
                 PosterTile(p.title, p.poster, if (mine != null) "In library" else p.year, width = 110.dp) {
                     when (mine) {
                         is VodItem -> onOpenFilm(mine)
                         is SeriesItem -> app.showSeries(mine)
+                        is com.titanejstudios.tuner.integrations.MediaServer.Item -> app.openSilo(mine)
                         else -> app.say("${p.title} isn't in your library")
                     }
                 }
@@ -318,8 +320,12 @@ fun ActorPage(app: AppState, a: PcActor) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(films.size) { i ->
                         val (p, mine) = films[i]
-                        PosterTile(p.title, p.poster, if (mine != null) "In library" else p.year, width = 120.dp) {
-                            if (mine != null) {
+                        val silo = if (mine == null) app.siloCopy(p.title, p.year, false) else null
+                        PosterTile(p.title, p.poster, if (mine != null || silo != null) "In library" else p.year, width = 120.dp) {
+                            if (silo != null) {
+                                app.actor = null
+                                app.openSilo(silo)
+                            } else if (mine != null) {
                                 app.actor = null
                                 app.showFilm(mine)
                             } else app.say("${p.title} isn't in your films")
@@ -332,8 +338,12 @@ fun ActorPage(app: AppState, a: PcActor) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(shows.size) { i ->
                         val (p, mine) = shows[i]
-                        PosterTile(p.title, p.poster, if (mine != null) "In library" else p.year, width = 120.dp) {
-                            if (mine != null) {
+                        val silo = if (mine == null) app.siloCopy(p.title, p.year, true) else null
+                        PosterTile(p.title, p.poster, if (mine != null || silo != null) "In library" else p.year, width = 120.dp) {
+                            if (silo != null) {
+                                app.actor = null
+                                app.openSilo(silo)
+                            } else if (mine != null) {
                                 app.actor = null
                                 app.showSeries(mine)
                             } else app.say("${p.title} isn't in your series")
