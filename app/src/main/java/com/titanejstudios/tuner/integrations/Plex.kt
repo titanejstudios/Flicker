@@ -346,6 +346,8 @@ class Plex(private val clientId: String) {
         val genres: List<String> = emptyList(),
         /** IMDb or TMDB score out of 10, for "Highest rated" (null when Plex only has Rotten Tomatoes or nothing). */
         val score: Double? = null,
+        /** What the file is, for the badges on its poster: "4K", "1080P", "5.1"… (see qualityOf). */
+        val quality: List<String> = emptyList(),
     ) {
         val isShow: Boolean get() = type == "show"
 
@@ -356,13 +358,13 @@ class Plex(private val clientId: String) {
          */
         fun slim(): Entry = Entry(
             ratingKey, title, year, image, type, playUrl, viewOffsetMs, durationMs, watched, null, rating, season, episode,
-            leafCount, viewedLeafCount, server, library, sectionKey, null, contentRating, showKey, showName, genres, score,
+            leafCount, viewedLeafCount, server, library, sectionKey, null, contentRating, showKey, showName, genres, score, quality,
         )
 
         /** The same entry with someone else's progress (a profile that keeps its own, see PlexPrivate). */
         fun withProgress(offsetMs: Long, isWatched: Boolean, viewedLeaves: Int = viewedLeafCount): Entry = Entry(
             ratingKey, title, year, image, type, playUrl, offsetMs, durationMs, isWatched, summary, rating, season, episode,
-            leafCount, viewedLeaves, server, library, sectionKey, art, contentRating, showKey, showName, genres, score,
+            leafCount, viewedLeaves, server, library, sectionKey, art, contentRating, showKey, showName, genres, score, quality,
         )
 
         /** An episode's show, as an entry its page can open. */
@@ -628,6 +630,27 @@ class Plex(private val clientId: String) {
 
     private fun norm(s: String) = com.titanejstudios.tuner.data.PlainText.run { withoutArticle(words(s)) }
 
+    /**
+     * A file's badges from what a library list says of it: its picture ("4K", "1080P", "720P", "SD")
+     * and surround sound ("5.1", "7.1"). HDR and Atmos aren't in the list, so they're left off.
+     */
+    internal fun qualityOf(media: JSONObject?): List<String> {
+        if (media == null) return emptyList()
+        val res = when (media.optString("videoResolution").lowercase()) {
+            "4k", "2160" -> "4K"
+            "1080" -> "1080P"
+            "720" -> "720P"
+            "sd", "480", "576" -> "SD"
+            else -> null
+        }
+        val audio = when (media.optInt("audioChannels")) {
+            6 -> "5.1"
+            8 -> "7.1"
+            else -> null
+        }
+        return listOfNotNull(res, audio)
+    }
+
     private fun entries(md: org.json.JSONArray, s: Server, poster: Boolean): List<Entry> {
         val out = ArrayList<Entry>(md.length())
         for (i in 0 until md.length()) {
@@ -669,6 +692,7 @@ class Plex(private val clientId: String) {
                 showName = m.optString("grandparentTitle").takeIf { it.isNotBlank() },
                 score = score,
                 genres = m.optJSONArray("Genre")?.let { g -> (0 until g.length()).mapNotNull { g.optJSONObject(it)?.optString("tag")?.takeIf { t -> t.isNotBlank() } } } ?: emptyList(),
+                quality = qualityOf(m.optJSONArray("Media")?.optJSONObject(0)),
             )
         }
         return out

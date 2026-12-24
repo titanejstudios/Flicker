@@ -44,6 +44,8 @@ object Tmdb {
         /** A series: how many seasons and episodes TMDB knows of (null for films / unknown). */
         val seasons: Int? = null,
         val episodes: Int? = null,
+        /** The title's own logo (a transparent PNG), for the big panel on Films & TV. */
+        val logo: String? = null,
     )
 
     /** An episode that hasn't been shown yet. [date] is "2026-12-03". */
@@ -252,7 +254,10 @@ object Tmdb {
 
     private const val API = "https://api.themoviedb.org/3"
     private const val IMAGES = "https://image.tmdb.org/t/p/"
-    private val cache = HashMap<String, Info?>()
+    // The most recent few hundred (Films & TV's big panel looks up each poster you stop on).
+    private val cache = object : LinkedHashMap<String, Info?>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Info?>?) = size > 400
+    }
 
     private val bracketTag = Regex("^\\s*[|\\[(][A-Za-z0-9 +]{1,8}[|\\])]\\s*[-:|]?\\s*")
     private val plainTag = Regex("^[A-Z]{2,3}\\s*[-:|]\\s+")
@@ -352,7 +357,7 @@ object Tmdb {
     }
 
     private fun details(apiKey: String, kind: String, id: Long): Info {
-        val o = get(apiKey, "$API/$kind/$id?append_to_response=credits,videos,external_ids,release_dates,content_ratings&language=en-GB")
+        val o = get(apiKey, "$API/$kind/$id?append_to_response=credits,videos,external_ids,release_dates,content_ratings,images&include_image_language=en,null&language=en-GB")
         val date = o.optString("release_date").ifEmpty { o.optString("first_air_date") }
         val runtime = o.optInt("runtime", 0).takeIf { it > 0 }
             ?: o.optJSONArray("episode_run_time")?.optInt(0, 0)?.takeIf { it > 0 }
@@ -400,7 +405,16 @@ object Tmdb {
             id = id,
             seasons = o.optInt("number_of_seasons", 0).takeIf { it > 0 },
             episodes = o.optInt("number_of_episodes", 0).takeIf { it > 0 },
+            logo = logoOf(o),
         )
+    }
+
+    /** The English logo if there is one, else one with no words (PNGs only: the posters can't show SVG). */
+    internal fun logoOf(o: JSONObject): String? {
+        val a = o.optJSONObject("images")?.optJSONArray("logos") ?: return null
+        val pngs = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { it.optString("file_path").let { p -> p.startsWith("/") && p.endsWith(".png", true) } }
+        val pick = pngs.firstOrNull { it.optString("iso_639_1") == "en" } ?: pngs.firstOrNull()
+        return pick?.let { IMAGES + "w500" + it.optString("file_path") }
     }
 
     /** The UK age rating from a film's release dates or a show's content ratings (US one, translated, if no UK one). */

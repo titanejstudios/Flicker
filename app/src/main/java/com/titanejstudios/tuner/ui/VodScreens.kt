@@ -108,11 +108,19 @@ internal fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    /** What the file is ("4K", "1080P", "5.1"), shown in its corner – Plex's, where the library says. */
+    badges: List<String> = emptyList(),
+    /** For Films & TV's big panel: a line of its own, and whether it's in your library. */
+    heroNote: String? = null,
+    yours: Boolean = false,
 ) {
+    // Films & TV on the TV: highlighting this shows it in the big panel at the top.
+    val report = rememberHeroReporter { HeroTarget(title, image, badges = badges, note = heroNote, yours = yours) }
     FocusSurface(
         memoryKey = "poster|$title",
         onClick = onClick,
         onLongClick = onLongClick,
+        onFocused = report,
         baseColor = TunerColors.Panel,
         shape = RoundedCornerShape(10.dp),
         modifier = modifier,
@@ -129,6 +137,16 @@ internal fun PosterCard(
                 Text(clean, color = Color(0xFFDDE4FA), fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(10.dp))
                 if (image != null) {
                     AsyncImage(model = image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+                if (badges.isNotEmpty()) {
+                    Column(Modifier.align(Alignment.TopStart).padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        badges.forEach { b ->
+                            Text(
+                                b, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1,
+                                modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xA6000000)).padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
                 }
                 if (progress != null) {
                     ProgressBar(progress, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp))
@@ -1383,19 +1401,38 @@ private fun <T> TvBrowse(
     val index = rememberCatIndex(info, all, nameOf, categoryOf)
     val rowCells = rememberBrowseRows(index, all, info, nameOf)
     val first = remember { FocusRequester() }
-    val heroFocus = remember { FocusRequester() }
+    val rowsFocus = remember { FocusRequester() }
+    // The big panel at the top follows the highlighted poster (BrowseHero); until one's highlighted,
+    // one of the popular titles you have.
+    val browseFocus = remember(info.isSeries) { BrowseFocus(info.isSeries) }
+    LaunchedEffect(hero.firstOrNull()?.pick?.part?.title) {
+        val p = hero.firstOrNull()?.pick ?: return@LaunchedEffect
+        if (browseFocus.target == null) {
+            browseFocus.target = HeroTarget(p.part.title + (p.part.year?.let { " ($it)" } ?: ""), p.part.poster, isSeries = p.series, yours = p.yours)
+        }
+    }
+    val heroShown = rememberHero(vm, browseFocus)
     // 🔍 Search: your provider's and your Plex's, in place of the rows (Back clears it).
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var typing by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = query.isNotBlank()) { query = "" }
     val plexFound = rememberPlexMatches(vm, query, info.isSeries)
     val found = remember(all, query) { if (query.isBlank()) emptyList() else searchRank(all.filter { nameOf(it).contains(query.trim(), ignoreCase = true) }, query, nameOf) }
-    LaunchedEffect(hero.isNotEmpty()) {
-        delay(80)
-        runCatching { if (hero.isNotEmpty()) heroFocus.requestFocus() else first.requestFocus() }
+    var screenHasFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // The first poster (the rows' first focusable, once they've arrived); else ☰ Categories.
+        repeat(16) {
+            delay(150)
+            if (screenHasFocus) return@LaunchedEffect
+            runCatching { rowsFocus.requestFocus() }
+        }
+        if (!screenHasFocus) runCatching { first.requestFocus() }
     }
+    androidx.compose.runtime.CompositionLocalProvider(LocalBrowseFocus provides browseFocus) {
+    Box(Modifier.fillMaxSize().background(TunerColors.BackgroundBottom)) {
+    if (query.isBlank()) HeroBackdrop(heroShown)
     Column(
-        Modifier.fillMaxSize().background(TunerColors.BackgroundBottom).padding(horizontal = 40.dp, vertical = 20.dp),
+        Modifier.fillMaxSize().onFocusChanged { screenHasFocus = it.hasFocus }.padding(horizontal = 40.dp, vertical = 20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (filmsSeries) FilmsSeriesSwitch(isSeries = info.isSeries, onSwitch = onSwitch)
@@ -1451,11 +1488,9 @@ private fun <T> TvBrowse(
             }
         } else {
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-        val scope = androidx.compose.runtime.rememberCoroutineScope()
-        LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
-            if (hero.isNotEmpty()) item(key = "hero") {
-                StreamHero(vm, hero, compact = false, playFocus = heroFocus, onButtonsFocused = { scope.launch { scrollFullyToTop(listState) } })
-            }
+        // A fixed height, so the rows don't move as the panel's words change.
+        Box(Modifier.fillMaxWidth().height(196.dp).padding(top = 4.dp)) { HeroDetails(vm, browseFocus, heroShown) }
+        LazyColumn(Modifier.weight(1f).focusRequester(rowsFocus), state = listState, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
             // Carry on watching: your provider's and your Plex's, part-watched.
             val plexGoing = vm.myPlexItems.filter { (it.subtitle?.let { s -> Regex("^S\\d+ E\\d+").containsMatchIn(s) } == true) == info.isSeries }
             if (continueEntries.isNotEmpty() || plexGoing.isNotEmpty()) {
@@ -1469,6 +1504,7 @@ private fun <T> TvBrowse(
                                 caption = listOfNotNull(it.subtitle?.substringBefore("  "), "Plex").joinToString(" · "),
                                 progress = if (it.durationMs > 0) it.viewOffsetMs.toFloat() / it.durationMs else null,
                                 onClick = { vm.openPlexItemInfo(it) }, modifier = Modifier.width(140.dp),
+                                heroNote = it.subtitle?.substringBefore("  "), yours = true,
                             )
                         }
                         items(continueEntries.size) { ci ->
@@ -1478,6 +1514,7 @@ private fun <T> TvBrowse(
                                 caption = e.subtitle ?: "${clock(e.positionMs)} of ${clock(e.durationMs)}",
                                 progress = if (e.durationMs > 0) e.positionMs.toFloat() / e.durationMs else null,
                                 onClick = { onResume(e) }, modifier = Modifier.width(140.dp),
+                                heroNote = e.subtitle ?: "${clock(e.positionMs)} of ${clock(e.durationMs)}",
                             )
                         }
                     }
@@ -1516,6 +1553,8 @@ private fun <T> TvBrowse(
             smartRows.filter { it.section != com.titanejstudios.tuner.data.SmartCategories.SEC_TOP }.forEach { cellRow(it.id, it.label) }
         }
         }
+    }
+    }
     }
     haHold?.let { HaHoldMenu(vm, it) { haHold = null } }
     if (typing) {
@@ -1564,11 +1603,13 @@ internal fun plexOnly(plex: List<com.titanejstudios.tuner.integrations.Plex.Entr
 @Composable
 internal fun PlexResultTile(vm: TunerViewModel, e: com.titanejstudios.tuner.integrations.Plex.Entry, modifier: Modifier) {
     PosterCard(
-        title = e.title, image = e.image,
-        caption = listOfNotNull(e.year, "Plex").joinToString(" · "),
+        title = e.title + (e.year?.let { " ($it)" } ?: ""), image = e.image,
+        caption = "Plex",
         progress = null,
         onClick = { vm.openPlexEntryInfo(e) },
         modifier = modifier,
+        badges = e.quality,
+        yours = true,
     )
 }
 
