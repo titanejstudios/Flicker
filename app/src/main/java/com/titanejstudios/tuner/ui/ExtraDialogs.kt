@@ -427,7 +427,11 @@ fun LikeTile(
     checking: Boolean = false,
     onClick: () -> Unit,
 ) {
-    FocusSurface(onClick = onClick, onLongClick = onLongClick, baseColor = TunerColors.PanelLight, modifier = Modifier.width(width)) { _ ->
+    // Films & TV on the TV: highlighting this shows it in the big panel at the top.
+    val report = rememberHeroReporter {
+        HeroTarget(p.part.title + (p.part.year?.let { " ($it)" } ?: ""), p.part.poster, isSeries = p.series, yours = p.yours)
+    }
+    FocusSurface(onClick = onClick, onLongClick = onLongClick, onFocused = report, baseColor = TunerColors.PanelLight, modifier = Modifier.width(width)) { _ ->
         Column {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
                 AsyncImage(model = p.part.poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
