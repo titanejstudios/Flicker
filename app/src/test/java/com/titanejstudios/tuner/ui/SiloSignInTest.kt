@@ -99,13 +99,24 @@ class SiloSignInTest {
         return media
     }
 
+    private fun waitForTitles(media: MediaServerFeature) {
+        val end = System.currentTimeMillis() + 15_000
+        while (media.titles.isEmpty && System.currentTimeMillis() < end) {
+            // (Runs what's waiting on the main thread, which waiting alone doesn't.)
+            compose.waitForIdle()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
+        }
+        assertTrue("servers ${media.servers.size}, status ${media.status}, titles ${media.titlesStatus}, asked $asked", !media.titles.isEmpty)
+    }
+
     @Test
     fun pickingAProfileFinishesSigningIn() {
         val media = signIn()
         val said = ArrayList<String>()
         media.onNotice = { said += it }
         compose.onNodeWithText("Second").performClick()
-        compose.waitUntil(15_000) { media.servers.isNotEmpty() && !media.titles.isEmpty }
+        waitForTitles(media)
         assertEquals("p2", SiloApi.Auth.decode(media.servers.single().token)?.profileId)
         assertTrue(media.profileChoice == null)
         assertEquals("Heat", media.titles.films.single().name)
@@ -121,7 +132,7 @@ class SiloSignInTest {
         old = true
         val media = signIn()
         compose.onNodeWithText("Everyone").performClick()
-        compose.waitUntil(15_000) { !media.titles.isEmpty }
+        waitForTitles(media)
         assertEquals("Heat", media.titles.films.single().name)
         assertEquals("/api/v2/catalog?type=movie&sort=-added_at&limit=200", SiloApi.withoutOptions("/api/v2/catalog?type=movie&sort=-added_at&limit=200&poster_width=300&skip_total=true"))
         assertEquals("/api/v2/catalog/items/1", SiloApi.withoutOptions("/api/v2/catalog/items/1?poster_width=300"))
