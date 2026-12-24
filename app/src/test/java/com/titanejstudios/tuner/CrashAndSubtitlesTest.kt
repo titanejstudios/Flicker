@@ -232,4 +232,21 @@ class CrashAndSubtitlesTest {
         assertFalse(json.contains("tok"))
         assertEquals(listOf(s), m.serversFromJson(json) { if (it == "id1") "tok" else null })
     }
+
+    @Test
+    fun siloIsKnownAndItsAppPortUsed() {
+        val m = com.titanejstudios.tuner.integrations.MediaServer
+        assertEquals("silo", m.kindOf("Silo Server", false))
+        assertEquals("jellyfin", m.kindOf("Jellyfin Server", true))
+        assertEquals("emby", m.kindOf("Emby Server", false))
+        assertEquals("jellyfin", m.kindOf("", true))
+        assertEquals("Silo", m.labelOf("silo"))
+        // The web page's address (8090) → the one apps use (8096); anything else left alone.
+        assertEquals("http://192.168.1.20:8096", m.siloAppAddress(m.normalise("192.168.1.20:8090")))
+        assertEquals("https://silo.example.com:8096", m.siloAppAddress("https://silo.example.com:8090"))
+        assertEquals(null, m.siloAppAddress("http://192.168.1.20:8096"))
+        assertEquals(null, m.siloAppAddress("https://silo.example.com"))
+        val s = com.titanejstudios.tuner.integrations.MediaServer.Server("id2", "silo", "Home", "http://192.168.1.20:8096", "u", "Mark", "tok")
+        assertEquals("Silo", s.label)
+    }
 }

@@ -32,7 +32,7 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
         val token: String,
     ) {
         /** "Emby" or "Jellyfin". */
-        val label: String get() = if (kind == "emby") "Emby" else "Jellyfin"
+        val label: String get() = labelOf(kind)
 
         /** On your home network (plays the original file; no conversion needed). */
         val local: Boolean get() = isLocalAddress(url)
@@ -84,16 +84,24 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
      * "Can't find that server"…).
      */
     fun signIn(address: String, username: String, password: String): Server {
-        val url = normalise(address)
-        val info = try {
-            JSONObject(get(url, "/System/Info/Public", null))
-        } catch (e: IOException) {
-            throw IOException(reason(e), e)
-        } catch (e: org.json.JSONException) {
-            throw IOException("That address answered, but not like an Emby or Jellyfin server – check it (and the port, usually :8096)")
+        // Silo's own web page is on 8090; apps talk to it on 8096 – try that first.
+        val tries = normalise(address).let { listOfNotNull(siloAppAddress(it), it) }
+        var url = tries.last()
+        var info: JSONObject? = null
+        var problem: IOException? = null
+        for (t in tries) {
+            try {
+                info = JSONObject(get(t, "/System/Info/Public", null))
+                url = t
+                break
+            } catch (e: IOException) {
+                if (problem == null) problem = IOException(reason(e), e)
+            } catch (e: org.json.JSONException) {
+                problem = IOException("That address answered, but not like an Emby, Jellyfin or Silo server – check it (and the port, usually :8096)")
+            }
         }
-        val product = info.optString("ProductName")
-        val kind = if (product.contains("jellyfin", true) || info.has("StartupWizardCompleted") && !product.contains("emby", true)) "jellyfin" else "emby"
+        if (info == null) throw problem ?: IOException("Couldn't reach that server")
+        val kind = kindOf(info.optString("ProductName"), info.has("StartupWizardCompleted"))
         val body = JSONObject().put("Username", username).put("Pw", password).toString()
         val reply = try {
             JSONObject(post(url, "/Users/AuthenticateByName", null, body))
@@ -106,7 +114,7 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
         return Server(
             id = info.optString("Id").ifEmpty { reply.optString("ServerId") }.ifEmpty { url },
             kind = kind,
-            name = info.optString("ServerName").ifEmpty { if (kind == "emby") "Emby" else "Jellyfin" },
+            name = info.optString("ServerName").ifEmpty { labelOf(kind) },
             url = url,
             userId = user.optString("Id"),
             userName = user.optString("Name").ifEmpty { username },
@@ -334,6 +342,29 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
         private const val FIELDS = "Overview,ProductionYear,OfficialRating,UserData,RunTimeTicks,SeriesPrimaryImageTag,ParentBackdropImageTags,BackdropImageTags"
 
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+        /** "emby", "silo" or "jellyfin", from what the server calls itself. */
+        fun kindOf(product: String, hasStartupWizard: Boolean): String = when {
+            product.contains("silo", true) -> "silo"
+            product.contains("jellyfin", true) -> "jellyfin"
+            product.contains("emby", true) -> "emby"
+            hasStartupWizard -> "jellyfin"
+            else -> "emby"
+        }
+
+        fun labelOf(kind: String): String = when (kind) {
+            "emby" -> "Emby"
+            "silo" -> "Silo"
+            else -> "Jellyfin"
+        }
+
+        /** Silo's web page address (port 8090) → the one its apps use (8096); null for anything else. */
+        fun siloAppAddress(url: String): String? {
+            val afterScheme = url.substringAfter("://")
+            val hostPort = afterScheme.substringBefore('/')
+            if (!hostPort.endsWith(":8090")) return null
+            return url.substringBefore("://") + "://" + hostPort.removeSuffix(":8090") + ":8096"
+        }
 
         /** "192.168.1.5" → "http://192.168.1.5:8096"; trailing slashes and "/web/…" taken off. */
         fun normalise(address: String): String {

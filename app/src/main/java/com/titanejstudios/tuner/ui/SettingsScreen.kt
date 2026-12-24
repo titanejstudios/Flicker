@@ -656,9 +656,9 @@ fun SettingsScreen(vm: TunerViewModel) {
             }
             item {
                 SettingRow(
-                    "Emby & Jellyfin",
+                    "Emby, Jellyfin & Silo",
                     subtitle = if (vm.media.linked) vm.media.servers.joinToString(" · ") { "${it.label}: ${it.name}" }
-                    else "Sign in to your own Emby or Jellyfin server – Continue watching on Home, your libraries in Films & TV",
+                    else "Sign in to your own Emby, Jellyfin or Silo server – Continue watching on Home, your libraries in Films & TV",
                     detail = if (vm.media.linked) "Signed in" else "Sign in",
                     onClick = { vm.openMediaServers() },
                 )
