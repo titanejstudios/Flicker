@@ -347,7 +347,7 @@ fun SearchPage(app: AppState) {
             item { SectionTitle("Films") }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(films, key = { it.id }) { m -> PosterTile(m.name, m.poster, m.category, width = 130.dp) { app.playFilm(m) } }
+                    items(films, key = { it.id }) { m -> PosterTile(m.name, m.poster, m.category, width = 130.dp) { app.playBest(m) } }
                 }
             }
         }

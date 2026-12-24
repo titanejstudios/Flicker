@@ -2,7 +2,6 @@ package com.titanejstudios.tuner
 
 import androidx.lifecycle.viewModelScope
 import com.titanejstudios.tuner.data.AppLog
-import com.titanejstudios.tuner.integrations.MediaServer
 import com.titanejstudios.tuner.integrations.SiloApi
 import com.titanejstudios.tuner.integrations.Tmdb
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +18,10 @@ internal suspend fun TunerViewModel.loadSiloRequest(info: Tmdb.Info, isSeries: B
     if (servers.none { it.kind == SiloApi.KIND }) return
     val found = withContext(Dispatchers.IO) { media.client.requestInfo(servers, info.id, isSeries) }
     // (Not under a card opened since.)
-    if (filmInfo === info) siloRequest = found
+    if (filmInfo !== info) return
+    siloRequest = found
+    // It's there, but not in the list Flicker keeps: ▶ Play can use it.
+    if (found?.second?.contentId != null) loadPlaces(info)
 }
 
 /** ＋ Request: a film straight away, a series after choosing seasons (when the server takes them one by one). */
@@ -52,21 +54,5 @@ fun TunerViewModel.sendSiloRequest(seasons: List<Int>) {
             // Someone may have asked for it meanwhile: show how it stands now.
             if (info != null) loadSiloRequest(info, r.series)
         }
-    }
-}
-
-/** It's on your Silo: play the film, or open the show. */
-fun TunerViewModel.openSiloTitle() {
-    val (s, r) = siloRequest ?: return
-    val id = r.contentId ?: return
-    viewModelScope.launch {
-        val item = withContext(Dispatchers.IO) { runCatching { media.client.silo.itemById(s, id) } }
-        val found: MediaServer.Item? = item.getOrNull()
-        if (found == null) {
-            showNotice("Couldn't open ${r.title} on ${s.name}")
-            return@launch
-        }
-        closeFilmInfo()
-        playMediaItem(found)
     }
 }

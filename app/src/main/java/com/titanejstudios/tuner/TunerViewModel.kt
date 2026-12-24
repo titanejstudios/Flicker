@@ -197,6 +197,8 @@ class PlexCopyChoice(
     val fromStart: Boolean,
     /** The IPTV copy, when the choice came from Films & TV. */
     val iptv: VodItem?,
+    /** What to play if Plex won't. */
+    val fallback: (() -> Unit)? = null,
 )
 
 /** A film on live TV you joined part way, that you also have on Plex or in your provider's films. */
@@ -1669,6 +1671,30 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var filmInfoOpen by mutableStateOf(false); private set
     /** The info card's ▶ Play / Resume (and Play from the start) for something you have; null for just info. */
     var filmInfoPlay by mutableStateOf<InfoPlay?>(null); private set
+    /** Everywhere the info card's title can be played from, best first (VmPlaces). */
+    internal var filmPlaces by mutableStateOf<List<PlayPlace>>(emptyList())
+
+    /** What to play instead if the film just asked for never starts: (its id, the timer, what). */
+    private var startFallback: Triple<String, Job, () -> Unit>? = null
+
+    /** [go] if [contentId] won't play at all (refused, or nothing after half a minute). */
+    internal fun ifNeverStarts(contentId: String, go: () -> Unit) {
+        startFallback?.second?.cancel()
+        playback.expectStart()
+        startFallback = Triple(contentId, viewModelScope.launch { delay(30_000); neverStarted() }, go)
+    }
+
+    private fun neverStarted(): Boolean {
+        val (id, timer, go) = startFallback ?: return false
+        startFallback = null
+        if (playback.started || (mode as? PlayMode.Vod)?.contentId != id || screen != Screen.Player) {
+            timer.cancel()
+            return false
+        }
+        AppLog.info("It didn't start: trying the next place that has it")
+        viewModelScope.launch { go() }
+        return true
+    }
     /** Home Assistant watchlist: its items as picks (yours, on TV, or neither), in the list's order. */
     var haPicks by mutableStateOf<List<Pair<com.titanejstudios.tuner.integrations.HomeAssistant.Item, LikePick>>>(emptyList()); internal set
     var haStatus by mutableStateOf<String?>(null); internal set
@@ -1942,6 +1968,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         loadSettingsFromStore()
         playback.onEnded = { onPlaybackEnded() }
         playback.onRecovery = { showNotice(it) }
+        playback.onNeverStarted = { neverStarted() }
         playback.onAlternate = { url -> onBackupLink(url) }
         playback.cushionFor = { id -> cushion.cushionMs(id) }
         playback.onStreamTrouble = { id -> cushion.trouble(id) }
@@ -4210,10 +4237,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** OK on a trending tile: play it where you have it, otherwise show its info. */
     fun openTrending(item: TrendingItem) {
         when {
-            item.plex != null -> if (item.plex.isShow) openPlexShow(item.plex) else playPlexEntry(item.plex)
+            item.trend.isTv && item.available -> openShowPlaces(item.series, item.plex, item.silo)
             item.film != null -> playMovie(item.film, fromStart = false)
+            item.plex != null -> playPlexEntry(item.plex, fallback = item.silo?.let { i -> { playSiloCopy(i) } })
             item.silo != null -> playSiloCopy(item.silo)
-            item.series != null -> openSeriesDetail(item.series)
             else -> openFilmInfo(item.trend.title + (item.trend.year?.let { " ($it)" } ?: ""), isSeries = item.trend.isTv)
         }
     }
@@ -4658,7 +4685,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         rememberWatched("film", m.id, m.name, m.category)
         // Also on Plex? Plex's copy is usually better (and its progress is shared with the Plex app).
         // "☆ Always use your IPTV provider": straight there, no Plex lookup.
-        if (viaPlex && plexLinked && preferPlexFilms && preferredCopy != "iptv") {
+        // Part-way through your provider's copy: carry on with that one, rather than lose your place.
+        val going = !fromStart && (resume[m.id]?.positionMs ?: 0L) > 0L
+        if (viaPlex && !going && plexLinked && preferPlexFilms && preferredCopy != "iptv") {
             viewModelScope.launch {
                 val (title, year) = FilmName.parse(m.name)
                 showNotice("Starting ${m.name}…")
@@ -4669,8 +4698,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 when {
                     copies.isEmpty() -> playMovie(m, fromStart, viaPlex = false, ageChecked = true, viaSilo = viaSilo)
                     copies.size == 1 -> {
-                        showNotice("Playing from Plex" + (copies[0].library?.let { " ($it)" } ?: "") + " – hold OK on the film for the IPTV copy")
-                        playPlexEntry(copies[0], fromStart, chosen = true, fallback = { playMovie(m, fromStart, viaPlex = false) })
+                        showNotice("Playing from Plex" + (copies[0].library?.let { " ($it)" } ?: ""))
+                        playPlexEntry(copies[0], fromStart, chosen = true, fallback = { playMovie(m, fromStart, viaPlex = false, ageChecked = true, viaSilo = viaSilo) })
                     }
                     else -> {
                         // You've said which you prefer: no need to ask.
@@ -4679,7 +4708,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                             pick == "iptv" -> playMovie(m, fromStart, viaPlex = false)
                             pick != null -> copies.first { copyId(it) == pick }.let { c ->
                                 showNotice("Playing from Plex" + (c.library?.let { " ($it)" } ?: "") + " – your usual choice")
-                                playPlexEntry(c, fromStart, chosen = true, fallback = { playMovie(m, fromStart, viaPlex = false) })
+                                playPlexEntry(c, fromStart, chosen = true, fallback = { playMovie(m, fromStart, viaPlex = false, ageChecked = true, viaSilo = viaSilo) })
                             }
                             else -> plexCopyChoice = PlexCopyChoice(m.name, copies, fromStart, m)
                         }
@@ -4688,10 +4717,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             }
             return
         }
-        // Not on Plex, but on your Silo: that copy, unless you're part-way through your provider's.
-        val silo = if (viaSilo && siloFirst && (resume[m.id]?.positionMs ?: 0L) == 0L) siloCopy(m.name, null, false) else null
-        if (silo != null) {
-            playSiloCopy(silo, fromStart, onFail = { playMovie(m, fromStart, viaPlex = false) })
+        // Not on Plex, but on your Jellyfin, Emby or Silo: that copy.
+        val others = if (viaSilo && !going && siloFirst) siloCopies(m.name, null, false) else emptyList()
+        if (others.isNotEmpty()) {
+            playCopies(others, fromStart) { playMovie(m, fromStart, viaPlex = false) }
             return
         }
         episodeQueue = emptyList()
@@ -5593,12 +5622,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     AppLog.info("Silo: playing ${item.title} (${p.note})")
                     playback.play(p.url, live = false, startPositionMs = p.startMs, metadata = meta)
                     media.startedPlaying(s, item, p.session, p.startMs)
+                    onFail?.let { ifNeverStarts("ms:${s.id}:${item.id}", it) }
                     com.titanejstudios.tuner.data.SafeMode.doing = "Watching ${item.title} on Silo"
                     navigate(Screen.Player)
                 }.onFailure {
                     AppLog.warn("Silo: couldn't play ${item.title}", it)
                     if (onFail != null) {
-                        showNotice("${s.name} couldn't play ${item.title} – using your provider's copy")
+                        showNotice("${s.name} couldn't play ${item.title} – trying the next place")
                         onFail()
                         return@onFailure
                     }
@@ -5614,6 +5644,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         AppLog.info("${s.label}: playing ${item.title}" + (if (alternates.isEmpty()) " (original file)" else " (converted to fit, away from home)"))
         playback.play(url, live = false, startPositionMs = startMs, metadata = meta, alternates = alternates)
         media.startedPlaying(s, item, session, startMs)
+        onFail?.let { ifNeverStarts("ms:${s.id}:${item.id}", it) }
         com.titanejstudios.tuner.data.SafeMode.doing = "Watching ${item.title} on ${s.label}"
         navigate(Screen.Player)
     }
@@ -5658,10 +5689,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 when {
                     found != null -> playPlex(
                         Plex.Item(item.ratingKey, item.title, item.subtitle, item.image, found, item.viewOffsetMs, item.durationMs, item.server),
-                        fromStart,
+                        fromStart, fallback,
                     )
                     fallback != null -> {
-                        showNotice("Plex wouldn't play ${item.title} – playing your provider's copy")
+                        showNotice("Plex wouldn't play ${item.title} – trying the next place")
                         fallback()
                     }
                     else -> showNotice("Plex wouldn't play ${item.title} – is the Plex server on?")
@@ -5682,6 +5713,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             else -> plexPrivate[item.ratingKey]?.takeIf { !it.watched }?.positionMs ?: 0L
         }
         startPlexPlayback(item, url, startMs, meta.build())
+        fallback?.let { ifNeverStarts("plex:" + item.ratingKey, it) }
         (mode as? PlayMode.Vod)?.let { subtitlesOnStart(it) }
         (mode as? PlayMode.Vod)?.let { maybeRecap(it, startMs) }
         com.titanejstudios.tuner.data.SafeMode.doing = "Watching ${item.title}" + (item.subtitle?.let { " $it" } ?: "") + " on Plex"
@@ -5842,8 +5874,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 val pick = if (copies.size > 1) preferredPick(copies, hasIptv = false) else null
                 when {
                     pick != null -> playPlexEntry(copies.first { copyId(it) == pick }, fromStart, chosen = true, fallback = fallback, ageChecked = ageChecked)
-                    copies.size > 1 -> plexCopyChoice = PlexCopyChoice(entry.title, copies, fromStart, null)
-                    else -> playPlexEntry(entry, fromStart, chosen = true, fallback = fallback, ageChecked = ageChecked)
+                    copies.size > 1 -> plexCopyChoice = PlexCopyChoice(entry.title, copies, fromStart, null, fallback)
+                    // (Fresh from Plex: where you've got to may have moved on since the library was read.)
+                    else -> playPlexEntry(copies.firstOrNull { it.ratingKey == entry.ratingKey } ?: entry, fromStart, chosen = true, fallback = fallback, ageChecked = ageChecked)
                 }
             }
             return
@@ -5864,7 +5897,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
      */
     fun choosePlexCopy(c: PlexCopyChoice, copy: com.titanejstudios.tuner.integrations.Plex.Entry?) {
         plexCopyChoice = null
-        if (copy != null) playPlexEntry(copy, c.fromStart, chosen = true, fallback = c.iptv?.let { m -> { playMovie(m, c.fromStart, viaPlex = false) } })
+        if (copy != null) playPlexEntry(copy, c.fromStart, chosen = true, fallback = c.fallback ?: c.iptv?.let { m -> { playMovie(m, c.fromStart, viaPlex = false, viaSilo = true) } })
         else c.iptv?.let { playMovie(it, c.fromStart, viaPlex = false) }
     }
 
@@ -5997,7 +6030,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     fun togglePreferPlexFilms() {
         preferPlexFilms = !preferPlexFilms
         store.preferPlexFilms = preferPlexFilms
-        showNotice(if (preferPlexFilms) "Films you also have on Plex will play from Plex" else "Films play from your IPTV provider")
+        showNotice(if (preferPlexFilms) "Plays from Plex, Jellyfin, Emby or Silo first, then your IPTV provider" else "Plays from your IPTV provider first")
     }
 
     val plexServerCount: Int get() = plexFeature.servers.size
@@ -7083,6 +7116,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         filmLike = null
         filmLikeChecking = false
         filmInfoExtras = null
+        filmPlaces = emptyList()
         siloRequest = null
         siloSeasons = false
         val gen = ++filmInfoGen
@@ -7102,6 +7136,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     filmInfoImdb = withContext(Dispatchers.IO) { runCatching { Omdb.imdbRating(omdb, info.imdbId) }.getOrNull() }?.takeIf { it > 0.0 }
                 }
                 filmCollection = null
+                if (info != null) launch { loadPlaces(info) }
                 if (info != null) launch { loadSiloRequest(info, isSeries) }
                 // Straight away, with your Plex copies added once your library's been read.
                 if (info != null) launch {

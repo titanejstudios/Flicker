@@ -663,15 +663,15 @@ fun SettingsScreen(vm: TunerViewModel) {
                     onClick = { vm.openMediaServers() },
                 )
             }
+            if (vm.plexLinked || vm.media.linked) item {
+                SettingRow(
+                    "Play from your own servers first",
+                    subtitle = "Films and shows play from Plex, else Jellyfin or Emby, else Silo, else your IPTV provider – the first that has it. Hold OK on ▶ Play to pick. Off: your provider first.",
+                    detail = if (vm.preferPlexFilms) "On" else "Off",
+                    onClick = { vm.togglePreferPlexFilms() },
+                )
+            }
             if (vm.plexLinked) {
-                item {
-                    SettingRow(
-                        "Play films from Plex when you have them",
-                        subtitle = "A film in Films & TV that's also on your Plex plays from Plex (usually a better copy). Hold OK on a film for the IPTV copy.",
-                        detail = if (vm.preferPlexFilms) "On" else "Off",
-                        onClick = { vm.togglePreferPlexFilms() },
-                    )
-                }
                 item {
                     SettingRow(
                         "Plex quality away from home",

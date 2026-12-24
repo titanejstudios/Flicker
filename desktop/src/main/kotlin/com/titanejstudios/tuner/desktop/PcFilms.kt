@@ -231,7 +231,7 @@ fun TmdbExtras(app: AppState, info: Tmdb.Info, isSeries: Boolean, onOpenFilm: (V
     }
 }
 
-/** ＋ Request (and Play, once it's there) for your Silo server; nothing without one that takes requests. */
+/** ＋ Request for your Silo server; nothing without one that takes requests. */
 @Composable
 private fun SiloRequest(app: AppState, info: Tmdb.Info, isSeries: Boolean) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -257,16 +257,6 @@ private fun SiloRequest(app: AppState, info: Tmdb.Info, isSeries: Boolean) {
         }
     }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        r.contentId?.takeIf { !isSeries }?.let { id ->
-            item {
-                Pill("▶ Play on Silo") {
-                    scope.launch {
-                        val film = withContext(Dispatchers.IO) { runCatching { app.media.silo.itemById(s, id) }.getOrNull() }
-                        if (film != null) app.playMedia(film) else app.say("Couldn't open ${r.title} on ${s.name}")
-                    }
-                }
-            }
-        }
         if (r.shown) item {
             Pill((if (r.requestable) "＋ " else "✓ ") + r.label, selected = !r.requestable) {
                 when {

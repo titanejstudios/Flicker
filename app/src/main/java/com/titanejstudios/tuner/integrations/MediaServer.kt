@@ -190,6 +190,27 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
         items(s, JSONObject(get(s.url, "/Shows/$seriesId/Episodes?UserId=${s.userId}&Fields=$FIELDS", s.token)))
             .sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }))
 
+    /** Every film (or show), newest added first, up to [most] (see [SiloApi.titles]). */
+    fun titles(s: Server, series: Boolean, most: Int, busy: () -> Boolean = { false }): List<Item> {
+        if (s.kind == SiloApi.KIND) return silo.titles(s, series, most, busy)
+        val out = ArrayList<Item>()
+        while (out.size < most) {
+            while (busy()) Thread.sleep(5_000)
+            val o = JSONObject(get(s.url, "/Users/${s.userId}/Items?Recursive=true&IncludeItemTypes=${if (series) "Series" else "Movie"}" +
+                "&SortBy=DateCreated,SortName&SortOrder=Descending&StartIndex=${out.size}&Limit=200&Fields=Genres,DateCreated,ProductionYear,OfficialRating&EnableImageTypes=Primary", s.token))
+            val page = items(s, o)
+            if (page.isEmpty()) break
+            // (Where you'd got to is asked for when it's played: this list is hours old by then.)
+            page.mapTo(out) { it.copy(overview = null, backdrop = null, positionMs = 0L, played = false, lastPlayedMs = 0L) }
+            if (out.size >= o.optInt("TotalRecordCount", 0)) break
+        }
+        return out.distinctBy { it.id }.take(most)
+    }
+
+    /** One title as it is now (where you've got to, a fresh poster). */
+    fun itemById(s: Server, id: String): Item? = if (s.kind == SiloApi.KIND) silo.itemById(s, id) else
+        item(s, JSONObject(get(s.url, "/Users/${s.userId}/Items/${enc(id)}?Fields=$FIELDS", s.token)))
+
     /** Films, series and episodes matching [query]. */
     fun search(s: Server, query: String, limit: Int = 30): List<Item> {
         if (s.kind == SiloApi.KIND) return silo.search(s, query, limit)
@@ -338,6 +359,9 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
             played = user?.optBoolean("Played") == true,
             lastPlayedMs = user?.optString("LastPlayedDate")?.let { parseDate(it) } ?: 0L,
             rating = o.optString("OfficialRating").ifEmpty { null },
+            genres = o.optJSONArray("Genres")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty(),
+            score = o.optDouble("CommunityRating", 0.0).takeIf { it > 0 },
+            addedMs = o.optString("DateCreated").takeIf { it.isNotEmpty() }?.let { parseDate(it) } ?: 0L,
         )
     }
 

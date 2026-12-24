@@ -97,6 +97,24 @@ class TvLayoutTest {
     }
 
     @Test
+    fun filmInfoHasOnePlayButton() {
+        val info = Tmdb.Info("Inception", "2010", longPlot, 8.8, 148, null, null, listOf("Action"), listOf("Leonardo DiCaprio"), trailerKey = "abc")
+        compose.setContent {
+            FilmInfoCard(
+                info = info, status = null, imdb = 8.8, collection = null, trailerAutoplay = false, thumb = 0,
+                onClose = {}, onTrailer = { _, _ -> }, onThumb = {}, onWhereToWatch = {}, onPart = {},
+                play = com.titanejstudios.tuner.InfoPlay("▶ Play", {}, from = "Silo"), onChoose = {},
+            )
+        }
+        compose.waitForIdle()
+        landmarks = arrayOf("Inception", "Close", "Where to watch")
+        shot("film_info_one_play")
+        fullyOnScreen("Plays from Silo")
+        fullyOnScreen("Close")
+        compose.onNodeWithText("Play on Silo", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun longReleaseNotesScrollAndTheButtonStaysVisible() {
         val notes = (1..40).joinToString("\n") { "• Change number $it, with a few words about what's different" }
         compose.setContent { WhatsNewCard("v6.6.9", notes) {} }

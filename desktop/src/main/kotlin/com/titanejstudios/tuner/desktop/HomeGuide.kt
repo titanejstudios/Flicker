@@ -248,7 +248,7 @@ fun HomePage(app: AppState) {
                 }
                 "topfilms" -> {
                         if (topFilms.isNotEmpty() && !app.kids) row(app, "Top rated films") {
-                            items(topFilms, key = { it.id }) { m -> PosterTile(m.name, m.poster, m.rating?.let { "★ $it" }, width = 140.dp) { app.playFilm(m) } }
+                            items(topFilms, key = { it.id }) { m -> PosterTile(m.name, m.poster, m.rating?.let { "★ $it" }, width = 140.dp) { app.playBest(m) } }
                         }
                 }
                 "plexnew" -> {
@@ -294,14 +294,14 @@ fun HomePage(app: AppState) {
                 }
                 "because" -> because?.let { (title, films) ->
                     row(app, "Because you watched $title") {
-                        items(films, key = { "b" + it.id }) { m -> PosterTile(m.name, m.poster, m.rating?.let { "★ $it" }, width = 140.dp) { app.playFilm(m) } }
+                        items(films, key = { "b" + it.id }) { m -> PosterTile(m.name, m.poster, m.rating?.let { "★ $it" }, width = 140.dp) { app.playBest(m) } }
                     }
                 }
                 "trending" -> if (trending.isNotEmpty()) row(app, "Trending this week") {
                     items(trending, key = { "tr" + it.first.rank }) { (t, hit) ->
                         PosterTile(t.title, t.poster, "#${t.rank}" + (t.year?.let { " · $it" } ?: ""), width = 140.dp) {
                             when (hit) {
-                                is com.titanejstudios.tuner.data.VodItem -> app.playFilm(hit)
+                                is com.titanejstudios.tuner.data.VodItem -> app.playBest(hit)
                                 is com.titanejstudios.tuner.data.SeriesItem -> {
                                     app.openSeriesId = hit.id
                                     app.page = Page.Series

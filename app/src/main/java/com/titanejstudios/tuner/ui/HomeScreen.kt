@@ -2,6 +2,7 @@
 
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.serverLabel
 import com.titanejstudios.tuner.haTickOff
 import com.titanejstudios.tuner.refreshHaWatchlist
 import com.titanejstudios.tuner.openPlexItemInfo
@@ -379,7 +380,7 @@ private fun trendingCard(vm: TunerViewModel, item: com.titanejstudios.tuner.Tren
     val where = when {
         item.plex != null -> "On your Plex" + (item.plex.library?.let { " · $it" } ?: "")
         item.film != null -> "In Films & TV"
-        item.silo != null -> "On your Silo"
+        item.silo != null -> "On " + vm.serverLabel(item.silo)
         item.series != null -> "In Series"
         else -> "Not in your library · OK for info and trailer"
     }

@@ -90,9 +90,8 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         forgetTitles()
         status = null
         AppLog.info("${s.label}: signed in to ${s.name} as ${s.userName}")
-        val silo = s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND
-        tellTitles = silo
-        onNotice("Signed in to ${s.label} as ${s.userName.substringAfter(" · ")}" + if (silo) " – now reading its films and shows" else "")
+        tellTitles = true
+        onNotice("Signed in to ${s.label} as ${s.userName.substringAfter(" · ")}" + " – now reading its films and shows")
         refresh(force = true)
     }
 
@@ -224,59 +223,58 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
 
     /** The saved titles straight away, then the server's if they're over 6 hours old. */
     fun loadTitles() {
-        val silos = servers.filter { it.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND }
-        if (silos.isEmpty() || titlesJob?.isActive == true) return
+        val from = servers
+        if (from.isEmpty() || titlesJob?.isActive == true) return
         val now = System.currentTimeMillis()
         if (now - titlesAt < TITLES_FOR_MS || now - titlesTriedAt < 10 * 60_000L) return
-        com.titanejstudios.tuner.integrations.SiloPosters.ask = { on, id -> servers.firstOrNull { it.id == on }?.let { client.silo.itemById(it, id)?.image } }
+        com.titanejstudios.tuner.integrations.SiloPosters.ask = { on, id -> servers.firstOrNull { it.id == on }?.let { client.itemById(it, id)?.image } }
         // Boxes that give Flicker little memory keep the newest few thousand.
         val most = if (com.titanejstudios.tuner.smallMemory) 3_000 else 20_000
+        val what = from.map { it.label }.distinct().joinToString(" and ")
         titlesJob = scope.launch {
             fun key(s: MediaServer.Server, series: Boolean): String =
                 Integer.toHexString((s.id + "|" + com.titanejstudios.tuner.integrations.SiloApi.Auth.decode(s.token)?.profileId).hashCode()) + if (series) "_shows" else "_films"
-            if (titles.isEmpty) {
-                val saved = withContext(Dispatchers.IO) { silos.flatMap { s -> listOf(cache.loadSilo(key(s, false)), cache.loadSilo(key(s, true))) } }
-                if (saved.all { it != null }) {
-                    val read = com.titanejstudios.tuner.integrations.SiloTitles(
-                        saved.filterIndexed { i, _ -> i % 2 == 0 }.flatMap { it!!.items }.sortedByDescending { it.addedMs },
-                        saved.filterIndexed { i, _ -> i % 2 == 1 }.flatMap { it!!.items }.sortedByDescending { it.addedMs },
-                    )
-                    withContext(Dispatchers.Default) { read.warm() }
-                    titles = read
-                    titlesStatus = "Silo: ${countOf(read)} in Films & TV"
-                    titlesAt = saved.minOf { it!!.savedAt }
-                    if (System.currentTimeMillis() - titlesAt < TITLES_FOR_MS) return@launch
-                }
+            fun together(l: List<Pair<List<MediaServer.Item>, List<MediaServer.Item>>>) = com.titanejstudios.tuner.integrations.SiloTitles(
+                l.flatMap { it.first }.sortedByDescending { it.addedMs }, l.flatMap { it.second }.sortedByDescending { it.addedMs },
+            )
+            val saved = withContext(Dispatchers.IO) { from.map { s -> cache.loadSilo(key(s, false)) to cache.loadSilo(key(s, true)) } }
+            if (titles.isEmpty && saved.any { it.first != null || it.second != null }) {
+                val read = together(saved.map { (f, t) -> f?.items.orEmpty() to t?.items.orEmpty() })
+                withContext(Dispatchers.Default) { read.warm() }
+                titles = read
+                titlesStatus = "$what: ${countOf(read)} in Films & TV"
+                // (A server added since isn't in there yet: read it now.)
+                if (saved.all { it.first != null && it.second != null }) titlesAt = saved.minOf { minOf(it.first!!.savedAt, it.second!!.savedAt) }
+                if (System.currentTimeMillis() - titlesAt < TITLES_FOR_MS) return@launch
             }
             titlesTriedAt = System.currentTimeMillis()
-            if (titles.isEmpty) titlesStatus = "Silo: reading its films and shows… (a few minutes for a big library)"
+            if (titles.isEmpty) titlesStatus = "$what: reading its films and shows… (a few minutes for a big library)"
+            // One server that can't be reached doesn't stop the others: its last list stays.
             val fresh = withContext(Dispatchers.IO) {
-                runCatching {
-                    silos.map { s ->
-                        listOf(false, true).map { series ->
-                            client.silo.titles(s, series, most, pauseWhile).map { com.titanejstudios.tuner.integrations.SiloPosters.named(it) }
-                                .also { list -> runCatching { cache.saveSilo(key(s, series), list) } }
-                        }
-                    }
+                from.map { s ->
+                    runCatching {
+                        fun read(series: Boolean) = client.titles(s, series, most, pauseWhile).map { com.titanejstudios.tuner.integrations.SiloPosters.named(it) }
+                            .also { list -> runCatching { cache.saveSilo(key(s, series), list) } }
+                        read(false) to read(true)
+                    }.onFailure { AppLog.warn("${s.label}: couldn't read its films and shows for Films & TV", it) }
                 }
             }
             ensureActive()
-            fresh.onSuccess { l ->
-                val read = com.titanejstudios.tuner.integrations.SiloTitles(l.flatMap { it[0] }.sortedByDescending { it.addedMs }, l.flatMap { it[1] }.sortedByDescending { it.addedMs })
+            val failed = fresh.indices.firstOrNull { fresh[it].isFailure }
+            val why = failed?.let { "${from[it].label}: couldn't read its films and shows – ${com.titanejstudios.tuner.integrations.SiloApi.reason(fresh[it].exceptionOrNull()!!)}" }
+            if (fresh.any { it.isSuccess }) {
+                val read = together(fresh.mapIndexed { i, r -> r.getOrNull() ?: (saved[i].first?.items.orEmpty() to saved[i].second?.items.orEmpty()) })
                 withContext(Dispatchers.Default) { read.warm() }
                 titles = read
-                titlesAt = System.currentTimeMillis()
-                titlesStatus = if (read.isEmpty) "Silo: this profile has no films or shows it can see" else "Silo: ${countOf(read)} in Films & TV"
-                if (tellTitles) onNotice(if (read.isEmpty) "Silo has no films or shows this profile can see" else "Silo's ${countOf(read)} are now in Films & TV")
-                tellTitles = false
-                AppLog.info("Silo: ${countOf(read)} for Films & TV")
-            }.onFailure {
-                AppLog.warn("Silo: couldn't read its films and shows for Films & TV", it)
-                val why = "Silo: couldn't read its films and shows – ${com.titanejstudios.tuner.integrations.SiloApi.reason(it)}"
+                if (failed == null) titlesAt = System.currentTimeMillis()
+                titlesStatus = why ?: if (read.isEmpty) "$what: this profile has no films or shows it can see" else "$what: ${countOf(read)} in Films & TV"
+                if (tellTitles) onNotice(why ?: if (read.isEmpty) "$what has no films or shows this profile can see" else "$what's ${countOf(read)} are now in Films & TV")
+                AppLog.info("$what: ${countOf(read)} for Films & TV")
+            } else {
                 titlesStatus = why
-                if (tellTitles) onNotice(why)
-                tellTitles = false
+                if (tellTitles && why != null) onNotice(why)
             }
+            tellTitles = false
         }
     }
 

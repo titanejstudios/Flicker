@@ -14,7 +14,9 @@ import com.titanejstudios.tuner.chooseLikePickFromBrowse
 import com.titanejstudios.tuner.addWatchFor
 import com.titanejstudios.tuner.trailerKeyFor
 import com.titanejstudios.tuner.loadStreamingRows
+import com.titanejstudios.tuner.openSeriesBest
 import com.titanejstudios.tuner.openSiloGoing
+import com.titanejstudios.tuner.serverLabel
 import com.titanejstudios.tuner.siloCopy
 import com.titanejstudios.tuner.withSilo
 import com.titanejstudios.tuner.haTickOff
@@ -518,7 +520,7 @@ fun MoviesScreen(vm: TunerViewModel) {
                 add(MenuItem(if (vm.inWatchlist(m.id)) "Remove from My list" else "＋ Add to My list") { vm.toggleWatchlist(m) })
                 add(MenuItem("Play from the beginning") { vm.playMovie(m, fromStart = true) })
                 add(MenuItem("📚 Add to a collection…") { vm.collectingItem = com.titanejstudios.tuner.data.WatchItem.of(m, System.currentTimeMillis()) })
-                if (vm.plexLinked && vm.preferPlexFilms) add(MenuItem("Play the IPTV copy", "not Plex's") { vm.playMovie(m, fromStart = false, viaPlex = false) })
+                if ((vm.plexLinked || vm.media.linked) && vm.preferPlexFilms) add(MenuItem("Play the IPTV copy", "your provider's") { vm.playMovie(m, fromStart = false, viaPlex = false) })
                 if (vm.isPhone && vm.link.linked) add(MenuItem("📺 Watch on TV") { vm.watchOnTv(vm.filmJson(m)) })
                 if (vm.isPhone) addAll(downloadItems(vm, m.id) { vm.downloadMovie(m) })
             },
@@ -571,7 +573,7 @@ fun SeriesScreen(vm: TunerViewModel) {
                 )
                     .joinToString("  ·  ").ifEmpty { null },
                 progress = null,
-                onClick = { vm.openSeriesDetail(s) },
+                onClick = { vm.openSeriesBest(s) },
                 onLongClick = { menuFor = s },
                 modifier = mod,
             )
@@ -590,7 +592,7 @@ fun SeriesScreen(vm: TunerViewModel) {
         MenuDialog(
             title = s.name,
             items = listOf(
-                MenuItem("Open") { vm.openSeriesDetail(s) },
+                MenuItem("Open", if (vm.plexLinked || vm.media.linked) "from your provider" else null) { vm.openSeriesDetail(s) },
                 MenuItem("ℹ Series info & trailer") { vm.openFilmInfo(s.name, isSeries = true) },
                 MenuItem(if (vm.inWatchlist(s.id)) "Remove from My list" else "＋ Add to My list") { vm.toggleWatchlist(s) },
                 MenuItem("📚 Add to a collection…") { vm.collectingItem = com.titanejstudios.tuner.data.WatchItem.of(s, System.currentTimeMillis()) },
@@ -964,7 +966,7 @@ private fun <T> PhoneCatalogue(
                         items(plexExtra.size) { i -> PlexResultTile(vm, plexExtra[i], Modifier) }
                     }
                     if (siloExtra.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) { Text("On your Silo", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
+                        item(span = { GridItemSpan(maxLineSpan) }) { Text("On ${vm.media.label}", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
                         items(siloExtra.size) { i -> SiloTile(vm, siloExtra[i], Modifier) }
                     }
                 }
@@ -1518,7 +1520,7 @@ private fun <T> TvBrowse(
                     items(plexExtra.size) { i -> PlexResultTile(vm, plexExtra[i], Modifier) }
                 }
                 if (siloExtra.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) { Text("On your Silo", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
+                    item(span = { GridItemSpan(maxLineSpan) }) { Text("On ${vm.media.label}", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
                     items(siloExtra.size) { i -> SiloTile(vm, siloExtra[i], Modifier) }
                 }
                 if (plexFound == null) item(span = { GridItemSpan(maxLineSpan) }) { Text("Looking on your Plex…", color = TunerColors.TextSecondary, fontSize = 14.sp) }
@@ -1659,11 +1661,10 @@ internal fun siloOnly(vm: TunerViewModel, query: String, series: Boolean, haveNa
     return vm.media.titles.search(query, series).filter { searchKey(it.name) !in have }.distinctBy { searchKey(it.name) + "|" + it.year }
 }
 
-/** Part-watched on your Silo (and the next episode of its shows), for Carry on watching. */
+/** Part-watched on your Silo, Jellyfin or Emby (and the next episode of its shows), for Carry on watching. */
 internal fun siloCarryOn(vm: TunerViewModel, series: Boolean): List<com.titanejstudios.tuner.integrations.MediaServer.Item> {
     if (vm.activeProfile.kids) return emptyList()
-    val silos = vm.media.servers.filter { it.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND }.map { it.id }
-    return if (silos.isEmpty()) emptyList() else vm.media.resume.filter { it.serverId in silos && (it.type == "Episode") == series && (series || it.type == "Movie") }
+    return vm.media.resume.filter { (it.type == "Episode") == series && (series || it.type == "Movie") }
 }
 
 @Composable
@@ -1671,7 +1672,7 @@ internal fun SiloGoingTile(vm: TunerViewModel, i: com.titanejstudios.tuner.integ
     val where = if (i.type == "Episode" && i.season != null && i.episode != null) "S${i.season} E${i.episode}" else null
     PosterCard(
         title = i.seriesName?.takeIf { i.type == "Episode" } ?: i.name, image = i.image,
-        caption = listOfNotNull(where, "Silo").joinToString(" · "),
+        caption = listOfNotNull(where, vm.serverLabel(i)).joinToString(" · "),
         progress = if (i.durationMs > 0 && i.positionMs > 0) i.positionMs.toFloat() / i.durationMs else null,
         onClick = { vm.openSiloGoing(i) }, modifier = modifier, heroNote = where, yours = true,
     )

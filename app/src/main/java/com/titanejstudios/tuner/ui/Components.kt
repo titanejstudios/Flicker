@@ -459,9 +459,11 @@ fun PillButton(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     compact: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     FocusSurface(
         onClick = onClick,
+        onLongClick = onLongClick,
         modifier = modifier.height(if (compact) 42.dp else 48.dp),
         selected = selected,
         memoryKey = "pill|$text",

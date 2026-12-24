@@ -55,8 +55,9 @@ import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.inMyList
 import com.titanejstudios.tuner.toggleMyList
 import com.titanejstudios.tuner.integrations.Tmdb
-import com.titanejstudios.tuner.openOnSilo
-import com.titanejstudios.tuner.siloCopy
+import com.titanejstudios.tuner.cardPlay
+import com.titanejstudios.tuner.playPlaces
+import com.titanejstudios.tuner.playThrough
 import com.titanejstudios.tuner.sendSiloRequest
 import com.titanejstudios.tuner.siloRequestPressed
 import kotlinx.coroutines.delay
@@ -106,6 +107,26 @@ fun FilmInfoDialog(vm: TunerViewModel) {
         return
     }
     val info = vm.filmInfo
+    val series = vm.filmInfoSeries
+    // One ▶ Play, from the best place that has it; hold OK on it to pick another.
+    val places = vm.filmPlaces
+    val play = cardPlay(vm.filmInfoPlay, places, series) { order, fromStart -> vm.playPlaces(order, fromStart, info, series) }
+    var choosing by remember(info) { mutableStateOf(false) }
+    if (choosing) {
+        MenuDialog(
+            title = if (series) "Open it where?" else "Which copy?",
+            subtitle = info?.title,
+            items = places.map { p ->
+                MenuItem(p.name.replaceFirstChar { it.uppercase() }, listOfNotNull(p.detail, if (p.partWay) "you've started this one" else null).joinToString(" · ").ifEmpty { null }) {
+                    vm.closeFilmInfo()
+                    // (That one, as you've picked it: no jumping to another.)
+                    playThrough(listOf(p), false) { vm.showNotice(it) }
+                }
+            },
+            onDismiss = { choosing = false },
+        )
+        return
+    }
     val thumb = remember(vm.tasteVersion, info?.title) { info?.let { vm.thumbOf(it.title) } ?: 0 }
     FilmInfoCard(
         info = info,
@@ -125,15 +146,14 @@ fun FilmInfoDialog(vm: TunerViewModel) {
         isSeries = vm.filmInfoSeries,
         onLike = { vm.chooseLikePick(it) },
         // Something you have doesn't need "Watch for".
-        onWatchFor = if (vm.filmInfoPlay == null) ({ info?.let { vm.addWatchFor(it.title) } ?: Unit }) else null,
-        play = vm.filmInfoPlay,
+        onWatchFor = if (play == null) ({ info?.let { vm.addWatchFor(it.title) } ?: Unit }) else null,
+        play = play,
+        onChoose = if (places.size > 1) ({ choosing = true }) else null,
+        onEpisodes = if (series && vm.filmInfoPlay?.strict == true && places.isNotEmpty()) ({ vm.playPlaces(com.titanejstudios.tuner.playOrder(places), false, info, true) }) else null,
         onPlay = { go -> vm.closeFilmInfo(); go() },
         // Not for kids' profiles (My list is the grown-ups' Home Assistant list).
         request = silo?.second,
         onRequest = { vm.siloRequestPressed() },
-        // Its Silo copy, unless that's what ▶ Play does already.
-        onSilo = if (vm.filmInfoPlay?.onSilo == true || info == null) null
-        else if (silo?.second?.contentId != null || vm.siloCopy(info.title, info.year, vm.filmInfoSeries) != null) ({ vm.openOnSilo() }) else null,
         inMyList = if (info == null || vm.activeProfile.kids) null else remember(vm.haPicks, vm.watchlist, info.title) { vm.inMyList(info.title) },
         onMyList = { info?.let { vm.toggleMyList(it.title, it.year, vm.filmInfoSeries) } },
         extras = if (vm.activeProfile.kids) null else vm.filmInfoExtras,
@@ -228,8 +248,10 @@ fun FilmInfoCard(
     /** Where it stands on your Silo server (null: no Silo, or it doesn't take requests). */
     request: com.titanejstudios.tuner.integrations.SiloApi.RequestInfo? = null,
     onRequest: () -> Unit = {},
-    /** Plays it (or opens the show) on your Silo server, where it's there. */
-    onSilo: (() -> Unit)? = null,
+    /** It's in more than one place: pick which (holding OK on ▶ Play). */
+    onChoose: (() -> Unit)? = null,
+    /** Where 📺 Episodes goes, when it isn't what ▶ Play does ([extras]' own if null). */
+    onEpisodes: (() -> Unit)? = null,
 ) {
     var watchedMenu by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
@@ -320,20 +342,27 @@ fun FilmInfoCard(
                     Spacer(Modifier.height(10.dp))
                     Text("With " + info.cast.joinToString(", "), color = TunerColors.TextSecondary, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(if (play?.from == null) 18.dp else 12.dp))
+                play?.from?.let { from ->
+                    val does = when {
+                        play.label == "▶ Episodes" -> "Opens on"
+                        play.label.startsWith("▶ Resume") -> "Carries on from"
+                        else -> "Plays from"
+                    }
+                    Text("$does $from" + if (onChoose != null) "  ·  hold OK on ${play.label.removePrefix("▶ ")} to pick another" else "", color = TunerColors.TextSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(8.dp))
+                }
                 // Wraps onto a second line when there isn't room (phones), rather than running off the edge.
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val trailer = info.trailerKey
-                    if (play != null) PillButton(play.label, { onPlay(play.play) }, Modifier.focusRequester(first), selected = true)
+                    if (play != null) PillButton(play.label, { onPlay(play.play) }, Modifier.focusRequester(first), selected = true, onLongClick = onChoose)
                     play?.fromStart?.let { f -> PillButton("Play from the start", { onPlay(f) }) }
                     // A series: its episodes, watched marks and following (when Flicker knows where it is).
-                    extras?.onEpisodes?.takeIf { play?.label != "▶ Episodes" }?.let { go -> PillButton("📺 Episodes", { onPlay(go) }) }
+                    (onEpisodes ?: extras?.onEpisodes)?.takeIf { play?.label != "▶ Episodes" }?.let { go -> PillButton("📺 Episodes", { onPlay(go) }) }
                     extras?.takeIf { it.watchedChoices.isNotEmpty() }?.let { PillButton("✓ Watched…", { watchedMenu = true }) }
                     extras?.following?.let { f -> val on = f(); PillButton(if (on) "⭐ Following" else "⭐ Follow", extras.onFollow, selected = on) }
                     if (trailer != null) PillButton(if (play != null) "Trailer" else "▶ Trailer", { onTrailer(trailer, info.title) }, if (play == null) Modifier.focusRequester(first) else Modifier)
                     PillButton("Close", onClose, if (trailer == null && play == null) Modifier.focusRequester(first) else Modifier)
-                    onSilo?.let { PillButton(if (isSeries) "📺 Open on Silo" else "▶ Play on Silo", it) }
-                    play?.provider?.let { go -> PillButton("▶ Play from your provider", { onPlay(go) }) }
                     if (request?.shown == true) PillButton((if (request.requestable) "＋ " else "✓ ") + request.label, onRequest, selected = !request.requestable)
                     // 👍 / 👎: more or fewer like it in recommendations and Surprise me.
                     inMyList?.let { inList -> PillButton(if (inList) "✓ My list" else "＋ My list", onMyList, selected = inList) }
