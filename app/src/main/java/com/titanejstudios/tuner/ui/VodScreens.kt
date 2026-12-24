@@ -215,11 +215,12 @@ private fun <T> CatalogueScreen(
     }
     // TVs open on the Netflix-style rows; "☰ Categories" shows the list-and-grid (Back returns).
     var browse by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
-    if (!compact && phone != null && browse && items != null && status == null && items.isNotEmpty()) {
-        val hideAdult = phone.vm.hideAdult || phone.vm.activeProfile.kids
-        val all = remember(items, hideAdult) { items.filter { !hideAdult || !isAdultTitle(nameOf(it), categoryOf(it)) } }
+    val shownTitles = if (phone != null) rememberShownTitles(phone, items, nameOf, categoryOf) else null
+    // Straight away, before the list's ready: Carry on watching, Trending and My list don't need it.
+    if (!compact && phone != null && browse && opensOnRows(items)) {
         TvBrowse(
-            phone, title, all, categoryOf, nameOf, continueEntries, tile, onResume, myList, updating,
+            phone, title, shownTitles?.all.orEmpty(), shownTitles?.recent.orEmpty(),
+            if (shownTitles == null) status ?: "Getting your ${if (phone.isSeries) "series" else "films"} ready…" else null, categoryOf, nameOf, continueEntries, tile, onResume, myList, updating,
             onCategories = { browse = false }, switchLabel = switchLabel, onSwitch = onSwitch, onSurprise = onSurprise,
             onPlex = onPlex, onServer = onServer, serverLabel = serverLabel, onEverything = onEverything,
             filmsSeries = filmsSeries,
@@ -232,8 +233,7 @@ private fun <T> CatalogueScreen(
     var category by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (continueEntries.isNotEmpty()) CONTINUE else ALL_ITEMS) }
     val vm = phone?.vm
     val sort = vm?.vodSort ?: "default"
-    val hideAdult = vm != null && (vm.hideAdult || vm.activeProfile.kids)
-    val allItems = remember(items, hideAdult) { items.orEmpty().filter { !hideAdult || !isAdultTitle(nameOf(it), categoryOf(it)) } }
+    val allItems = shownTitles?.all.orEmpty()
     // Flicker's own categories (TMDB's genres and so on, with your Plex), in sections.
     val index = if (phone != null) rememberCatIndex(phone, allItems, nameOf, categoryOf) else null
     var hideAsk by remember { mutableStateOf<com.titanejstudios.tuner.data.SmartCategories.Cat?>(null) }
@@ -440,6 +440,9 @@ private fun <T> CatalogueScreen(
         )
     }
 }
+
+/** The rows open while the list's still coming; only an empty one (no films from your provider) has nothing to show. */
+internal fun opensOnRows(items: List<*>?): Boolean = items == null || items.isNotEmpty()
 
 /** Top rated: 7+ and well-known first (a film rated by thousands beats one rated by twenty). */
 internal fun <T> topRated(info: PhoneCatalogueInfo<T>, all: List<T>, nameOf: (T) -> String): List<T> =
@@ -869,8 +872,8 @@ private fun <T> PhoneCatalogue(
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    val hideAdult = vm.hideAdult || vm.activeProfile.kids
-    val all = remember(items, hideAdult) { items.orEmpty().filter { !hideAdult || !isAdultTitle(nameOf(it), categoryOf(it)) } }
+    val shownTitles = rememberShownTitles(info, items, nameOf, categoryOf)
+    val all = shownTitles?.all.orEmpty()
     // Flicker's own categories (TMDB's genres and so on, with your Plex).
     val index = rememberCatIndex(info, all, nameOf, categoryOf)
     val plexFound = rememberPlexMatches(vm, query, info.isSeries)
@@ -921,7 +924,7 @@ private fun <T> PhoneCatalogue(
         if (updating) Text("⟳ Updating the list…", color = TunerColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(8.dp))
         when {
-            items == null || status != null -> CenterMessage(status ?: "Loading…")
+            shownTitles == null -> CenterMessage(status ?: "Loading…")
             all.isEmpty() -> CenterMessage("Nothing here – your provider may not include $title.")
             grid != null -> {
                 // A category (or search results): chips, sorting and a grid.
@@ -956,17 +959,15 @@ private fun <T> PhoneCatalogue(
             }
             else -> {
                 // Browse: rows.
-                val recent = remember(all) { all.sortedByDescending { addedOrder(info.idOf(it)) }.take(30) }
+                val recent = shownTitles.recent
                 // Top rated: real ratings (IMDb/TMDB) as they arrive – the provider's best-scored first in line.
                 LaunchedEffect(all) {
                     val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { byKey(all) { ratingOf(info.providerRating(it)) }.take(120) }.getOrDefault(emptyList()) } + recent
                     vm.requestRatings(candidates.map(nameOf), info.isSeries)
                 }
-                val known = vm.vodRatings.size
-                val factsVersion = vm.titleFacts.version
-                val top = rememberInBackground(all, known, factsVersion, initial = emptyList<T>()) { topRated(info, all, nameOf) }
+                val top = rememberTopRated(info, all, nameOf)
                 val rowCells = rememberBrowseRows(index, all, info, nameOf)
-                val rowsMap = if (info.isSeries) vm.streamRowsSeries else vm.streamRowsFilms
+                val rowsMap = if (vm.activeProfile.kids) emptyMap() else if (info.isSeries) vm.streamRowsSeries else vm.streamRowsFilms
                 val hero = remember(rowsMap) { heroPicks(rowsMap) }
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
                     if (hero.isNotEmpty()) item(key = "hero") { StreamHero(vm, hero, compact = true) }
@@ -1371,6 +1372,9 @@ private fun <T> TvBrowse(
     info: PhoneCatalogueInfo<T>,
     title: String,
     all: List<T>,
+    recent: List<T>,
+    /** What it's waiting for, while [all] isn't ready yet. */
+    loading: String?,
     categoryOf: (T) -> String,
     nameOf: (T) -> String,
     continueEntries: List<ResumeEntry>,
@@ -1392,16 +1396,15 @@ private fun <T> TvBrowse(
     var haHold by remember { mutableStateOf<com.titanejstudios.tuner.LikePick?>(null) }
     LaunchedEffect(Unit) { vm.refreshHaWatchlist() }
     LaunchedEffect(Unit) { vm.loadTrending() }
-    val rowsMap = if (info.isSeries) vm.streamRowsSeries else vm.streamRowsFilms
+    // (Not on kids' profiles, even if a grown-up's was open before.)
+    val rowsMap = if (vm.activeProfile.kids) emptyMap() else if (info.isSeries) vm.streamRowsSeries else vm.streamRowsFilms
     val hero = remember(rowsMap) { heroPicks(rowsMap) }
-    val recent = remember(all) { all.sortedByDescending { addedOrder(info.idOf(it)) }.take(30) }
     LaunchedEffect(all) {
+        if (all.isEmpty()) return@LaunchedEffect
         val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { byKey(all) { ratingOf(info.providerRating(it)) }.take(120) }.getOrDefault(emptyList()) } + recent
         vm.requestRatings(candidates.map(nameOf), info.isSeries)
     }
-    val known = vm.vodRatings.size
-    val factsVersion = vm.titleFacts.version
-    val top = rememberInBackground(all, known, factsVersion, initial = emptyList<T>()) { topRated(info, all, nameOf) }
+    val top = rememberTopRated(info, all, nameOf)
     val index = rememberCatIndex(info, all, nameOf, categoryOf)
     val rowCells = rememberBrowseRows(index, all, info, nameOf)
     val first = remember { FocusRequester() }
@@ -1422,11 +1425,13 @@ private fun <T> TvBrowse(
     var typing by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = query.isNotBlank()) { query = "" }
     val plexFound = rememberPlexMatches(vm, query, info.isSeries)
-    val found = remember(all, query) { if (query.isBlank()) emptyList() else searchRank(all.filter { nameOf(it).contains(query.trim(), ignoreCase = true) }, query, nameOf) }
+    val found = rememberInBackground(all, query, initial = emptyList<T>()) { if (query.isBlank()) emptyList() else searchRank(all.filter { nameOf(it).contains(query.trim(), ignoreCase = true) }, query, nameOf) }
     var screenHasFocus by remember { mutableStateOf(false) }
+    val waiting by androidx.compose.runtime.rememberUpdatedState(loading != null)
     LaunchedEffect(Unit) {
         // The first poster (the rows' first focusable, once they've arrived); else ☰ Categories.
-        repeat(16) {
+        for (go in 0 until 32) {
+            if (go >= 16 && !waiting) break
             delay(150)
             if (screenHasFocus) return@LaunchedEffect
             runCatching { rowsFocus.requestFocus() }
@@ -1443,7 +1448,7 @@ private fun <T> TvBrowse(
             if (filmsSeries) FilmsSeriesSwitch(isSeries = info.isSeries, onSwitch = onSwitch)
             else Text(title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
             Spacer(Modifier.width(16.dp))
-            (if (updating) "Updating the list…" else factsProgressText(vm))?.let { Text(it, fontSize = 14.sp, color = TunerColors.TextSecondary, maxLines = 1) }
+            (loading ?: if (updating) "Updating the list…" else factsProgressText(vm))?.let { Text(it, fontSize = 14.sp, color = TunerColors.TextSecondary, maxLines = 1) }
             Spacer(Modifier.weight(1f))
             PillButton(if (query.isBlank()) "🔍 Search" else "🔍 \"$query\"", { typing = true }, selected = query.isNotBlank(), compact = true)
             Spacer(Modifier.width(8.dp))
@@ -1477,7 +1482,7 @@ private fun <T> TvBrowse(
         if (query.isNotBlank()) {
             val plexExtra = plexOnly(plexFound.orEmpty(), found.map(nameOf))
             if (found.isEmpty() && plexExtra.isEmpty()) {
-                CenterMessage(if (plexFound == null) "Searching…" else "Nothing found for \"$query\"")
+                CenterMessage(if (plexFound == null || loading != null) "Searching…" else "Nothing found for \"$query\"")
             } else LazyVerticalGrid(
                 columns = GridCells.Adaptive(112.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

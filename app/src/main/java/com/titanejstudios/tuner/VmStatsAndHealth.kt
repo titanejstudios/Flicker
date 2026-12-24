@@ -475,8 +475,7 @@ internal fun TunerViewModel.addSourceFromPhone(s: Source) {
         store.activeSourceId = s.id
     }
     showNotice("${s.name} added from your phone – loading channels…")
-    movies = null
-    series = null
+    resetVod()
     refreshJob?.cancel()
     refresh(listOf(s))
 }
