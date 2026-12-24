@@ -243,7 +243,9 @@ class TvLayoutTest {
         val h = compose.onRoot().fetchSemanticsNode().size.height
         val max = with(compose.density) { space.toPx() }
         assertTrue("a row is $h px tall, $max px to fit in", h <= max)
-        fullyOnScreen("Film 5")
+        // The line under the name (a name is on its blank poster too, so it's there twice).
+        fullyOnScreen("Plex")
+        compose.onAllNodesWithText("Film 5", substring = true).assertCountEquals(2)
     }
 
     @Test
