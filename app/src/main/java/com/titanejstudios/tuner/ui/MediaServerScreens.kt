@@ -65,18 +65,28 @@ fun MediaServersScreen(vm: TunerViewModel) {
         Text("Emby, Jellyfin & Silo", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
         Text(
             "Your own films and TV from an Emby, Jellyfin or Silo server: Carry on watching and what's new on Home, " +
-                "your libraries in Films & TV, and in search. Where you got to is saved on the server, so it matches its own apps.",
+                "your libraries in Films & TV, and in search. Each profile watches as itself: where you got to is saved on the server, so it matches its own apps.",
             fontSize = 17.sp, color = TunerColors.TextSecondary,
         )
 
         if (media.servers.isNotEmpty()) {
             Text("Signed in", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = TunerColors.TextPrimary)
             media.servers.forEach { s ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("${s.label} · ${s.name} · ${s.userName}", fontSize = 17.sp, color = Color.White, modifier = Modifier.weight(1f, fill = false))
+                val name = vm.activeProfile.name
+                val person = com.titanejstudios.tuner.integrations.MediaWho.personOf(s.userName)
+                Text("${s.label} · ${s.name} · " + if (s.own) "$name watches as $person" else "$name's place is kept in Flicker", fontSize = 17.sp, color = Color.White)
+                WrapRow(10.dp) {
                     PillButton("Open", { vm.openMediaLibrary(s) }, compact = true)
+                    if (!vm.activeProfile.kids) {
+                        if (s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND) PillButton(if (s.own) "Change profile" else "Choose $name's profile", { media.pickProfile(s) }, compact = true)
+                        else if (s.own) PillButton("Keep $name's place in Flicker", { media.beNobody(s.id) }, compact = true)
+                        else PillButton("Watch as $person", { media.useSignIn(s) }, compact = true)
+                    }
                     PillButton("Sign out", { media.remove(s) }, compact = true)
                 }
+            }
+            if (media.servers.any { !it.own && it.kind != com.titanejstudios.tuner.integrations.SiloApi.KIND }) {
+                Text("Somebody else with their own Jellyfin or Emby user: switch to their profile, then sign in below.", fontSize = 16.sp, color = TunerColors.TextSecondary)
             }
             media.titlesStatus?.let { Text(it, fontSize = 16.sp, color = TunerColors.TextSecondary) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -138,7 +148,7 @@ internal fun SiloProfileBox(media: com.titanejstudios.tuner.features.MediaServer
                 MenuItem(p.name, listOfNotNull(if (p.primary) "main" else null, if (p.child) "child" else null, if (p.hasPin) "🔒 PIN" else null).joinToString(" · ").ifEmpty { null }) {
                     if (p.hasPin) pinFor = p else media.chooseProfile(p, null)
                 }
-            },
+            } + if (media.changing) listOf(MenuItem("None of these", "Your place is kept in Flicker instead") { media.beNobody(choice.server.id) }) else emptyList(),
             onDismiss = { media.cancelProfileChoice() },
             closeOnPick = false,
         )
@@ -184,7 +194,7 @@ fun MediaLibraryScreen(vm: TunerViewModel) {
             Spacer(Modifier.width(14.dp))
             Text(if (showingResume) "Carry on watching" else media.library?.name ?: "", fontSize = 18.sp, color = TunerColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.weight(1f))
-            if (s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND && !vm.activeProfile.kids) {
+            if (s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND && s.own) {
                 PillButton("＋ My requests", { media.loadRequests(s); showingRequests = true }, compact = true)
                 Spacer(Modifier.width(8.dp))
             }
