@@ -98,7 +98,7 @@ fun MediaServersScreen(vm: TunerViewModel) {
         }
 
         Column(Modifier.widthIn(max = 900.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ServerField("Server address (e.g. 192.168.1.20:8096 or https://jellyfin.example.com – Silo uses :8096 too)", address, KeyboardType.Uri, Modifier.focusRequester(first)) { address = it }
+            ServerField("Server address (e.g. 192.168.1.20:8096, https://jellyfin.example.com, or your Silo's web address)", address, KeyboardType.Uri, Modifier.focusRequester(first)) { address = it }
             ServerField("Username", username, KeyboardType.Text) { username = it }
             ServerField("Password (leave blank if there isn't one)", password, KeyboardType.Password, isPassword = true) { password = it }
         }
@@ -115,6 +115,29 @@ fun MediaServersScreen(vm: TunerViewModel) {
             if (!media.looking) PillButton("🔎 Find on my network", { media.discover() })
         }
         Text("Tip: the Google TV app on your phone lets you type or paste into these boxes.", fontSize = 14.sp, color = TunerColors.TextSecondary)
+    }
+    // Silo: which of the account's profiles (and its PIN, if it has one).
+    var pinFor by remember { mutableStateOf<com.titanejstudios.tuner.integrations.SiloApi.Profile?>(null) }
+    val choice = media.profileChoice
+    if (choice != null && pinFor == null) {
+        MenuDialog(
+            title = "Who's watching on ${choice.server.name}?",
+            items = choice.profiles.map { p ->
+                MenuItem(p.name, listOfNotNull(if (p.primary) "main" else null, if (p.child) "child" else null, if (p.hasPin) "🔒 PIN" else null).joinToString(" · ").ifEmpty { null }) {
+                    if (p.hasPin) pinFor = p else media.chooseProfile(p, null)
+                }
+            },
+            onDismiss = { media.cancelProfileChoice() },
+        )
+    }
+    pinFor?.let { p ->
+        TextInputDialog(
+            title = "PIN for ${p.name}", label = "PIN", password = true, keyboard = KeyboardType.NumberPassword,
+            onDismiss = { pinFor = null },
+        ) { pin ->
+            pinFor = null
+            media.chooseProfile(p, pin.trim())
+        }
     }
 }
 

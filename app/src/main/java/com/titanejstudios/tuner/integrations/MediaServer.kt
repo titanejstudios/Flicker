@@ -19,7 +19,13 @@ import java.net.URLEncoder
  * the token it gives back. Films and episodes play straight from the server ("direct stream"), or
  * converted to fit a slower connection away from home.
  */
-class MediaServer(private val deviceId: String, private val deviceName: String, private val version: String) {
+class MediaServer(private val deviceId: String, private val deviceName: String, private val version: String, tv: Boolean = true) {
+
+    /** Silo's own connection, for [SiloApi.KIND] servers (every call below hands those over). */
+    val silo = SiloApi(deviceId, deviceName, version, tv)
+
+    /** Signed in to Silo, but which profile? (One with a PIN, or several to choose from.) */
+    class NeedsProfile(val server: Server, val profiles: List<SiloApi.Profile>) : IOException("Choose a profile")
 
     /** A server you've signed in to. [token] never goes in backups (see Store). */
     data class Server(
@@ -84,8 +90,16 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
      * "Can't find that server"…).
      */
     fun signIn(address: String, username: String, password: String): Server {
-        // Silo's own web page is on 8090; apps talk to it on 8096 – try that first.
         val tries = addressesToTry(address)
+        // Silo's own connection (hosted Silo servers often offer only that): where the web page is.
+        for (base in siloAddressesToTry(address)) {
+            if (!silo.answers(base)) continue
+            val (server, profiles) = silo.signIn(base, username, password)
+            val only = profiles.singleOrNull() ?: profiles.firstOrNull { it.primary }.takeIf { profiles.size == 1 }
+            if (only != null && !only.hasPin) return silo.useProfile(server, only, null) ?: server
+            if (profiles.isEmpty()) return server
+            throw NeedsProfile(server, profiles)
+        }
         var url = tries.last()
         var info: JSONObject? = null
         var problem: IOException? = null
@@ -124,27 +138,30 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
 
     /** Tells the server this device has signed out (the token stops working). */
     fun signOut(s: Server) {
+        if (s.kind == SiloApi.KIND) return silo.signOut(s)
         runCatching { post(s.url, "/Sessions/Logout", s.token, "") }
     }
 
     // ---------------- What's on the server ----------------
 
     /** Carry on watching: part-watched films and episodes, most recent first. */
-    fun resume(s: Server, limit: Int = 20): List<Item> =
+    fun resume(s: Server, limit: Int = 20): List<Item> = if (s.kind == SiloApi.KIND) silo.resume(s) else
         items(s, JSONObject(get(s.url, "/Users/${s.userId}/Items/Resume?Limit=$limit&MediaTypes=Video&Recursive=true&Fields=$FIELDS&EnableImageTypes=Primary,Backdrop,Thumb", s.token)))
 
     /** Next up: the next episode of series you're part-way through. */
-    fun nextUp(s: Server, limit: Int = 20): List<Item> =
+    fun nextUp(s: Server, limit: Int = 20): List<Item> = if (s.kind == SiloApi.KIND) silo.nextUp(s) else
         items(s, JSONObject(get(s.url, "/Shows/NextUp?UserId=${s.userId}&Limit=$limit&Fields=$FIELDS", s.token)))
 
     /** Recently added films and series. */
     fun latest(s: Server, limit: Int = 30): List<Item> {
+        if (s.kind == SiloApi.KIND) return silo.latest(s)
         val a = JSONArray(get(s.url, "/Users/${s.userId}/Items/Latest?Limit=$limit&IncludeItemTypes=Movie,Series&Fields=$FIELDS&GroupItems=true", s.token))
         return (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let { o -> item(s, o) } }
     }
 
     /** Your libraries (films and TV only). */
     fun libraries(s: Server): List<Library> {
+        if (s.kind == SiloApi.KIND) return silo.libraries(s)
         val o = JSONObject(get(s.url, "/Users/${s.userId}/Views", s.token))
         val a = o.optJSONArray("Items") ?: return emptyList()
         return (0 until a.length()).mapNotNull { i ->
@@ -157,22 +174,27 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
 
     /** A library's films and series, A–Z, a page at a time. */
     fun libraryItems(s: Server, libraryId: String, start: Int = 0, limit: Int = 200): Pair<List<Item>, Int> {
+        if (s.kind == SiloApi.KIND) return silo.libraryItems(s, libraryId, start, limit)
         val o = JSONObject(get(s.url, "/Users/${s.userId}/Items?ParentId=$libraryId&Recursive=true&IncludeItemTypes=Movie,Series,Video&SortBy=SortName&SortOrder=Ascending&StartIndex=$start&Limit=$limit&Fields=$FIELDS", s.token))
         return items(s, o) to o.optInt("TotalRecordCount", 0)
     }
 
     /** Every episode of a series, in order. */
-    fun episodes(s: Server, seriesId: String): List<Item> =
+    fun episodes(s: Server, seriesId: String): List<Item> = if (s.kind == SiloApi.KIND) silo.episodes(s, seriesId) else
         items(s, JSONObject(get(s.url, "/Shows/$seriesId/Episodes?UserId=${s.userId}&Fields=$FIELDS", s.token)))
             .sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }))
 
     /** Films, series and episodes matching [query]. */
     fun search(s: Server, query: String, limit: Int = 30): List<Item> {
+        if (s.kind == SiloApi.KIND) return silo.search(s, query, limit)
         val q = URLEncoder.encode(query, "UTF-8")
         return items(s, JSONObject(get(s.url, "/Users/${s.userId}/Items?SearchTerm=$q&Recursive=true&IncludeItemTypes=Movie,Series,Episode&Limit=$limit&Fields=$FIELDS", s.token)))
     }
 
     // ---------------- Playing ----------------
+
+    /** Silo's own connection: asks it to play [itemId] (blocking) – the address, start and its session. */
+    fun siloStart(s: Server, itemId: String, positionMs: Long): SiloApi.Play = silo.start(s, itemId, positionMs)
 
     /** The original file, straight from the server. */
     fun directUrl(s: Server, itemId: String): String =
@@ -189,26 +211,32 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
 
     /** Started playing (so the server shows it as playing and keeps your place). */
     fun started(s: Server, itemId: String, positionMs: Long, session: String) {
+        // (Silo's start already told it.)
+        if (s.kind == SiloApi.KIND) return
         runCatching { post(s.url, "/Sessions/Playing", s.token, progressJson(itemId, positionMs, false, session).toString()) }
     }
 
     /** Where you've got to (every so often while playing, and when paused). */
     fun progress(s: Server, itemId: String, positionMs: Long, paused: Boolean, session: String) {
+        if (s.kind == SiloApi.KIND) return runCatching { silo.progress(s, session, positionMs, paused) }.let { }
         runCatching { post(s.url, "/Sessions/Playing/Progress", s.token, progressJson(itemId, positionMs, paused, session).toString()) }
     }
 
     /** Stopped: the server saves your place (or marks it watched if you got to the end). */
     fun stopped(s: Server, itemId: String, positionMs: Long, session: String) {
+        if (s.kind == SiloApi.KIND) return runCatching { silo.stopped(s, session, positionMs) }.let { }
         runCatching { post(s.url, "/Sessions/Playing/Stopped", s.token, progressJson(itemId, positionMs, false, session).toString()) }
     }
 
     /** Marks a film or episode as watched. */
     fun markWatched(s: Server, itemId: String) {
+        if (s.kind == SiloApi.KIND) return runCatching { silo.markWatched(s, itemId) }.let { }
         runCatching { post(s.url, "/Users/${s.userId}/PlayedItems/$itemId", s.token, "") }
     }
 
     /** Marks a film or episode as not watched. */
     fun markUnwatched(s: Server, itemId: String) {
+        if (s.kind == SiloApi.KIND) return runCatching { silo.markUnwatched(s, itemId) }.let { }
         runCatching { request(s.url, "/Users/${s.userId}/PlayedItems/$itemId", s.token, "DELETE", null) }
     }
 
@@ -354,8 +382,18 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
 
         fun labelOf(kind: String): String = when (kind) {
             "emby" -> "Emby"
-            "silo" -> "Silo"
+            "silo", SiloApi.KIND -> "Silo"
             else -> "Jellyfin"
+        }
+
+        /** Where Silo's own connection may be for what was typed: https first for a hosted one, the web page port at home. */
+        fun siloAddressesToTry(address: String): List<String> {
+            val tries = addressesToTry(address)
+            // The Jellyfin-style port isn't Silo's own: its web page (8090) is.
+            return tries.flatMap { t ->
+                val hostPort = t.substringAfter("://").substringBefore('/')
+                if (hostPort.endsWith(":8096")) listOf(t.replace(":8096", ":8090"), t) else listOf(t)
+            }.distinct()
         }
 
         /** Silo's web page address (port 8090) → the one its apps use (8096); null for anything else. */
