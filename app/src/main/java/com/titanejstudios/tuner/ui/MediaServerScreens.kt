@@ -62,9 +62,9 @@ fun MediaServersScreen(vm: TunerViewModel) {
         Modifier.fillMaxSize().skyBackground().verticalScroll(rememberScrollState()).padding(screenPadding(64.dp, 40.dp)),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Emby & Jellyfin", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
+        Text("Emby, Jellyfin & Silo", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
         Text(
-            "Your own films and TV from an Emby or Jellyfin server: Carry on watching and what's new on Home, " +
+            "Your own films and TV from an Emby, Jellyfin or Silo server: Carry on watching and what's new on Home, " +
                 "your libraries in Films & TV, and in search. Where you got to is saved on the server, so it matches its own apps.",
             fontSize = 17.sp, color = TunerColors.TextSecondary,
         )
@@ -98,7 +98,7 @@ fun MediaServersScreen(vm: TunerViewModel) {
         }
 
         Column(Modifier.widthIn(max = 900.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ServerField("Server address (e.g. 192.168.1.20:8096 or https://jellyfin.example.com)", address, KeyboardType.Uri, Modifier.focusRequester(first)) { address = it }
+            ServerField("Server address (e.g. 192.168.1.20:8096 or https://jellyfin.example.com – Silo uses :8096 too)", address, KeyboardType.Uri, Modifier.focusRequester(first)) { address = it }
             ServerField("Username", username, KeyboardType.Text) { username = it }
             ServerField("Password (leave blank if there isn't one)", password, KeyboardType.Password, isPassword = true) { password = it }
         }

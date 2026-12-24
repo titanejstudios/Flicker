@@ -95,7 +95,7 @@ fun MediaPage(app: AppState) {
     }
 
     Column(Modifier.fillMaxSize().padding(24.dp)) {
-        Text("Emby & Jellyfin", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+        Text("Emby, Jellyfin & Silo", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
         Spacer(Modifier.height(10.dp))
         if (adding || app.mediaServers.isEmpty()) {
             SignInForm(app, canCancel = app.mediaServers.isNotEmpty(), onDone = {
@@ -203,7 +203,7 @@ private fun SignInForm(app: AppState, canCancel: Boolean, onDone: () -> Unit, on
     LaunchedEffect(Unit) { found = withContext(Dispatchers.IO) { app.media.discover() } }
     Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            "Sign in to your Emby or Jellyfin server to watch your own films and TV here. Where you got to is saved on the server, so it matches your TV and its own apps.",
+            "Sign in to your Emby, Jellyfin or Silo server to watch your own films and TV here. Where you got to is saved on the server, so it matches your TV and its own apps.",
             color = Soft, fontSize = 15.sp,
         )
         if (found.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
