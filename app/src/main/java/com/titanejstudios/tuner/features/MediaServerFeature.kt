@@ -90,15 +90,23 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         forgetTitles()
         status = null
         AppLog.info("${s.label}: signed in to ${s.name} as ${s.userName}")
+        val silo = s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND
+        tellTitles = silo
+        onNotice("Signed in to ${s.label} as ${s.userName.substringAfter(" · ")}" + if (silo) " – now reading its films and shows" else "")
         refresh(force = true)
     }
 
     /** The Silo profile to use ([pin] for one that has one). */
     fun chooseProfile(p: com.titanejstudios.tuner.integrations.SiloApi.Profile, pin: String?) {
         val choice = profileChoice ?: return
+        if (openingProfile) return
+        openingProfile = true
         status = "Opening ${p.name}…"
         scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { client.silo.useProfile(choice.server, p, pin) } }
+            openingProfile = false
+            // Given up (Back) meanwhile.
+            if (profileChoice !== choice) return@launch
             r.onSuccess { s ->
                 if (s == null) {
                     status = "That PIN isn't right – try again"
@@ -108,9 +116,14 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
                 signedIn(s)
                 pendingDone?.invoke()
                 pendingDone = null
-            }.onFailure { status = it.message ?: "Couldn't open ${p.name}" }
+            }.onFailure {
+                AppLog.warn("Silo: couldn't open the profile", it)
+                status = "Couldn't open ${p.name}: ${com.titanejstudios.tuner.integrations.SiloApi.reason(it)}"
+            }
         }
     }
+
+    private var openingProfile = false
 
     fun cancelProfileChoice() {
         profileChoice?.let { c -> scope.launch(Dispatchers.IO) { client.silo.signOut(c.server) } }
@@ -181,6 +194,16 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
 
     /** Everything on your Silo server(s), as last read (saved, so Films & TV never waits for it). */
     var titles by mutableStateOf(com.titanejstudios.tuner.integrations.SiloTitles.NONE); private set
+    /** How reading them is going, or why it couldn't be done (null without a Silo). */
+    var titlesStatus by mutableStateOf<String?>(null); private set
+    /** Just signed in: say how many were found. */
+    private var tellTitles = false
+    /** Shows a message (set by the view model). */
+    var onNotice: (String) -> Unit = {}
+
+    private fun countOf(t: com.titanejstudios.tuner.integrations.SiloTitles): String =
+        String.format(java.util.Locale.UK, "%,d %s and %,d %s", t.films.size, if (t.films.size == 1) "film" else "films", t.shows.size, if (t.shows.size == 1) "show" else "shows")
+
     private var titlesJob: Job? = null
     private var titlesAt = 0L
     private var titlesTriedAt = 0L
@@ -194,6 +217,7 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         titles = com.titanejstudios.tuner.integrations.SiloTitles.NONE
         titlesAt = 0L
         titlesTriedAt = 0L
+        titlesStatus = null
         com.titanejstudios.tuner.integrations.SiloPosters.forget()
         scope.launch(Dispatchers.IO) { cache.forgetSilo() }
     }
@@ -219,11 +243,13 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
                     )
                     withContext(Dispatchers.Default) { read.warm() }
                     titles = read
+                    titlesStatus = "Silo: ${countOf(read)} in Films & TV"
                     titlesAt = saved.minOf { it!!.savedAt }
                     if (System.currentTimeMillis() - titlesAt < TITLES_FOR_MS) return@launch
                 }
             }
             titlesTriedAt = System.currentTimeMillis()
+            if (titles.isEmpty) titlesStatus = "Silo: reading its films and shows… (a few minutes for a big library)"
             val fresh = withContext(Dispatchers.IO) {
                 runCatching {
                     silos.map { s ->
@@ -240,8 +266,17 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
                 withContext(Dispatchers.Default) { read.warm() }
                 titles = read
                 titlesAt = System.currentTimeMillis()
-                AppLog.info("Silo: ${titles.films.size} films and ${titles.shows.size} shows for Films & TV")
-            }.onFailure { AppLog.warn("Silo: couldn't read its films and shows for Films & TV", it) }
+                titlesStatus = if (read.isEmpty) "Silo: this profile has no films or shows it can see" else "Silo: ${countOf(read)} in Films & TV"
+                if (tellTitles) onNotice(if (read.isEmpty) "Silo has no films or shows this profile can see" else "Silo's ${countOf(read)} are now in Films & TV")
+                tellTitles = false
+                AppLog.info("Silo: ${countOf(read)} for Films & TV")
+            }.onFailure {
+                AppLog.warn("Silo: couldn't read its films and shows for Films & TV", it)
+                val why = "Silo: couldn't read its films and shows – ${com.titanejstudios.tuner.integrations.SiloApi.reason(it)}"
+                titlesStatus = why
+                if (tellTitles) onNotice(why)
+                tellTitles = false
+            }
         }
     }
 

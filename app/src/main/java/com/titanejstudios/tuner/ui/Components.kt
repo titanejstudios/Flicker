@@ -719,6 +719,8 @@ fun MenuDialog(
     items: List<MenuItem>,
     onDismiss: () -> Unit,
     subtitle: String? = null,
+    /** False where [onDismiss] means "no" (Back): picking something only does what was picked. */
+    closeOnPick: Boolean = true,
 ) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -744,7 +746,7 @@ fun MenuDialog(
                 itemsIndexed(items) { i, item ->
                     FocusSurface(
                         onClick = {
-                            onDismiss()
+                            if (closeOnPick) onDismiss()
                             item.onClick()
                         },
                         baseColor = TunerColors.PanelLight,

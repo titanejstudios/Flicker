@@ -1474,6 +1474,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     // properties below just forward to them so the screens didn't need to change.
     /** Emby and Jellyfin. */
     val media = com.titanejstudios.tuner.features.MediaServerFeature(store, viewModelScope, VodCache(app.filesDir)).also { f ->
+        f.onNotice = { showNotice(it) }
         f.pauseWhile = { screen == Screen.Player }
     }
 
