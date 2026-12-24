@@ -293,6 +293,14 @@ fun SearchPage(app: AppState) {
             .sortedByDescending { it.second }.map { it.first }.take(15).toList()
     } }
 
+    // Films and shows first, unless it's a channel you're after.
+    val channelsFirst = remember(q, chans, films, shows, plex, onServer) {
+        chans.isEmpty() || com.titanejstudios.tuner.data.ChannelSearch.channelsFirst(
+            q, chans.map { it.name to it.number },
+            films.map { it.name } + shows.map { it.name } + plex.map { it.title } + onServer.map { it.seriesName ?: it.name },
+        ) || (q.isNotEmpty() && q.all { it.isDigit() })
+    }
+
     // Stopped typing for a couple of seconds and it found something: keep it as a recent search.
     LaunchedEffect(q, chans.isEmpty() && progs.isEmpty() && films.isEmpty() && shows.isEmpty()) {
         if (q.length < 2 || (chans.isEmpty() && progs.isEmpty() && films.isEmpty() && shows.isEmpty())) return@LaunchedEffect
@@ -317,21 +325,24 @@ fun SearchPage(app: AppState) {
                 }
             }
         }
-        if (chans.isNotEmpty()) {
-            item { SectionTitle("Channels") }
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(chans, key = { it.id }) { c -> Pill(c.name) { app.playChannel(c) } } }
+        fun channelRows() {
+            if (chans.isNotEmpty()) {
+                item { SectionTitle("Channels") }
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(chans, key = { it.id }) { c -> Pill(c.name) { app.playChannel(c) } } }
+                }
+            }
+            val groups = listOf(
+                "On now" to progs.filter { it.second.start <= now && it.second.stop > now },
+                "Coming up" to progs.filter { it.second.start > now },
+                "Earlier – catch-up" to progs.filter { it.second.stop <= now && it.first.hasCatchup }.reversed(),
+            )
+            for ((title, list) in groups) if (list.isNotEmpty()) {
+                item { SectionTitle(title) }
+                items(list.take(25), key = { (c, p) -> title + c.id + "@" + p.start }) { (c, p) -> ProgrammeRow(app, c, p) }
             }
         }
-        val groups = listOf(
-            "On now" to progs.filter { it.second.start <= now && it.second.stop > now },
-            "Coming up" to progs.filter { it.second.start > now },
-            "Earlier – catch-up" to progs.filter { it.second.stop <= now && it.first.hasCatchup }.reversed(),
-        )
-        for ((title, list) in groups) if (list.isNotEmpty()) {
-            item { SectionTitle(title) }
-            items(list.take(25), key = { (c, p) -> title + c.id + "@" + p.start }) { (c, p) -> ProgrammeRow(app, c, p) }
-        }
+        if (channelsFirst) channelRows()
         if (films.isNotEmpty()) {
             item { SectionTitle("Films") }
             item {
@@ -378,6 +389,7 @@ fun SearchPage(app: AppState) {
                 }
             }
         }
+        if (!channelsFirst) channelRows()
         if (youtube.isNotEmpty()) {
             item { SectionTitle("YouTube") }
             item {
@@ -386,7 +398,7 @@ fun SearchPage(app: AppState) {
                 }
             }
         }
-        if (q.length >= 3 && chans.isEmpty() && progs.isEmpty() && films.isEmpty() && shows.isEmpty() && plex.isEmpty() && youtube.isEmpty()) {
+        if (q.length >= 3 && chans.isEmpty() && progs.isEmpty() && films.isEmpty() && shows.isEmpty() && plex.isEmpty() && onServer.isEmpty() && youtube.isEmpty()) {
             item { Text("Nothing found for \"$query\"", color = Soft, fontSize = 15.sp, modifier = Modifier.padding(top = 12.dp)) }
         }
     }

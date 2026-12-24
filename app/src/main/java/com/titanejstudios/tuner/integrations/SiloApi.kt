@@ -446,6 +446,7 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
             rating = c.optString("content_rating").ifBlank { null },
             genres = c.optJSONArray("genres")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty(),
             score = c.optDouble("rating_imdb", 0.0).takeIf { it > 0 } ?: c.optDouble("rating_tmdb", 0.0).takeIf { it > 0 },
+            scoreFrom = if (c.optDouble("rating_imdb", 0.0) > 0) "IMDb" else if (c.optDouble("rating_tmdb", 0.0) > 0) "TMDB" else null,
             addedMs = parseTime(c.optString("added_at")),
         )
     }

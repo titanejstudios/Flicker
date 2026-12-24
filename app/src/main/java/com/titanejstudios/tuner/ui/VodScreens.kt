@@ -266,11 +266,11 @@ private fun <T> CatalogueScreen(
             runCatching {
                 when (category) {
                     CONTINUE -> emptyList()
-                    MY_LIST -> myList
-                    ALL_ITEMS -> allItems
+                    MY_LIST -> myList.map(nameOf)
+                    ALL_ITEMS -> index?.let { namesToRate(it.cells(CatIndex.ALL_ID, allItems), nameOf) } ?: allItems.map(nameOf)
                     // Not worked out yet: this runs again when it is.
-                    else -> index?.let { ownOf(it.cells(category, allItems)) }.orEmpty()
-                }.map(nameOf)
+                    else -> index?.let { namesToRate(it.cells(category, allItems), nameOf) }.orEmpty()
+                }
             }.getOrDefault(emptyList())
         }
         requestRatingsForSort(phone.vm, names, phone.isSeries)
@@ -311,7 +311,7 @@ private fun <T> CatalogueScreen(
             Text(index?.label(category)?.takeIf { category !in listOf(CONTINUE, MY_LIST, ALL_ITEMS) } ?: category, fontSize = 18.sp, color = TunerColors.TextSecondary, maxLines = 1)
             Spacer(Modifier.width(16.dp))
             Text(
-                if (updating) "Updating the list…" else vm?.let { ratingsProgressText(it, sort) ?: factsProgressText(it) } ?: "",
+                if (updating) "Updating the list…" else vm?.let { ratingsProgressText(it, sort) ?: factsProgressText(it) ?: imdbLimitText(it) } ?: "",
                 fontSize = 14.sp,
                 color = TunerColors.TextSecondary,
                 maxLines = 1,
@@ -891,7 +891,7 @@ private fun <T> PhoneCatalogue(
         }
         kotlinx.coroutines.delay(RATING_SORT_WAIT_MS)
         val names = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            runCatching { (if (category == ALL_ITEMS) all else index?.let { ownOf(it.cells(category, all)) }.orEmpty()).map(nameOf) }.getOrDefault(emptyList())
+            runCatching { index?.let { namesToRate(it.cells(if (category == ALL_ITEMS) CatIndex.ALL_ID else category, all), nameOf) } ?: if (category == ALL_ITEMS) all.map(nameOf) else emptyList() }.getOrDefault(emptyList())
         }
         requestRatingsForSort(vm, names, info.isSeries)
     }
@@ -1470,7 +1470,7 @@ private fun <T> TvBrowse(
             if (filmsSeries) FilmsSeriesSwitch(isSeries = info.isSeries, onSwitch = onSwitch)
             else Text(title, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = TunerColors.TextPrimary)
             Spacer(Modifier.width(16.dp))
-            (loading ?: if (updating) "Updating the list…" else factsProgressText(vm))?.let { Text(it, fontSize = 14.sp, color = TunerColors.TextSecondary, maxLines = 1) }
+            (loading ?: if (updating) "Updating the list…" else factsProgressText(vm) ?: imdbLimitText(vm))?.let { Text(it, fontSize = 14.sp, color = TunerColors.TextSecondary, maxLines = 1) }
             Spacer(Modifier.weight(1f))
             PillButton(if (query.isBlank()) "🔍 Search" else "🔍 \"$query\"", { typing = true }, selected = query.isNotBlank(), compact = true)
             Spacer(Modifier.width(8.dp))
@@ -1695,7 +1695,7 @@ internal fun plexOnly(plex: List<com.titanejstudios.tuner.integrations.Plex.Entr
 internal fun PlexResultTile(vm: TunerViewModel, e: com.titanejstudios.tuner.integrations.Plex.Entry, modifier: Modifier) {
     PosterCard(
         title = e.title + (e.year?.let { " ($it)" } ?: ""), image = e.image,
-        caption = "Plex",
+        caption = ratedCaption(vm, titleOf(e), e.isShow, e.score, null, "Plex"),
         progress = null,
         onClick = { vm.openPlexEntryInfo(e) },
         modifier = modifier,

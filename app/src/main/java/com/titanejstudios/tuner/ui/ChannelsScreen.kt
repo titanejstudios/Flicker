@@ -502,7 +502,9 @@ fun ChannelRow(
         ) {
             Text(
                 number.toString(),
-                modifier = Modifier.width(if (compact) 40.dp else 52.dp),
+                // (Five figures need more room, or they run into the logo.)
+                modifier = Modifier.width((if (compact) 40.dp else 52.dp) + if (number > 9_999) 14.dp else 0.dp),
+                maxLines = 1,
                 color = secondary,
                 fontSize = if (compact) 15.sp else 18.sp,
             )

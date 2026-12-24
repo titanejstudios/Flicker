@@ -1,5 +1,6 @@
 package com.titanejstudios.tuner.ui
 
+import com.titanejstudios.tuner.qualityOf
 import com.titanejstudios.tuner.whatDidTheySay
 import com.titanejstudios.tuner.toggleSubtitleYellow
 import com.titanejstudios.tuner.toggleSubtitleBold
@@ -1189,11 +1190,20 @@ private fun InfoBanner(vm: TunerViewModel, channel: Channel, modifier: Modifier,
     val isFavourite = channel.id in vm.favouriteSet
     val score: String? = null
     val name = channel.name.uppercase()
-    val badges = buildList {
-        when {
-            Regex("\\b(UHD|4K)\\b").containsMatchIn(name) -> add("4K")
-            Regex("\\b(FHD|HD|1080P?|720P?)\\b").containsMatchIn(name) -> add("HD")
+    // What's really playing (the picture size once it arrives), not just what the name says.
+    val size by androidx.compose.runtime.produceState<Pair<Int, Int>?>(null, channel.id) {
+        // (Not straight away: the last channel's picture can still be there for a moment.)
+        kotlinx.coroutines.delay(1_500)
+        while (true) {
+            value = vm.playback.videoSize()
+            kotlinx.coroutines.delay(2_000)
         }
+    }
+    val picture = com.titanejstudios.tuner.data.ChannelQuality.pictureBadge(
+        channel.name, channel.group, size?.first ?: 0, size?.second ?: 0, vm.qualityOf(channel),
+    )
+    val badges = buildList {
+        picture?.let { add(it.first) }
         if (name.contains("5.1")) add("5.1")
         if (remember(channel.id, now / 60_000) { vm.playback.tracks(C.TRACK_TYPE_TEXT).isNotEmpty() }) add("SUBTITLES")
         if (vm.catchupVersion(channel) != null) add("↺ CATCH-UP")
@@ -1233,8 +1243,10 @@ private fun InfoBanner(vm: TunerViewModel, channel: Channel, modifier: Modifier,
                         modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0x66000000)).padding(horizontal = 12.dp, vertical = 1.dp))
                 }
                 badges.forEach { b ->
-                    Text(b, color = if (b == "● REC") TunerColors.NowLine else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.border(1.dp, Color(0x80FFFFFF), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
+                    // Amber when the picture isn't what the name says ("1080p · not 4K").
+                    val warn = picture?.second == true && b == picture.first
+                    Text(b, color = if (b == "● REC") TunerColors.NowLine else if (warn) TunerColors.Gold else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.border(1.dp, if (warn) TunerColors.Gold else Color(0x80FFFFFF), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
                 }
                 Spacer(Modifier.weight(1f))
                 Text(hhmm(now), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)

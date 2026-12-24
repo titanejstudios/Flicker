@@ -127,8 +127,8 @@ internal fun <T> sortCells(
     }
     fun rated(c: Cell<T>): Double = when (c) {
         is Cell.Own -> RatingRules.order(info.ratingValue(c.v), facts.get(nameOf(c.v), info.isSeries)?.votes)
-        is Cell.Px -> RatingRules.order(c.e.score ?: 0.0, facts.get(c.e.title + (c.e.year?.let { " ($it)" } ?: ""), info.isSeries)?.votes)
-        is Cell.Ms -> RatingRules.order(c.i.score ?: 0.0, facts.get(c.i.name + (c.i.year?.let { " ($it)" } ?: ""), info.isSeries)?.votes)
+        is Cell.Px -> RatingRules.order(c.e.score ?: info.vm.ratingValueFor(titleOf(c.e), info.isSeries, null), facts.get(c.e.title + (c.e.year?.let { " ($it)" } ?: ""), info.isSeries)?.votes)
+        is Cell.Ms -> RatingRules.order(c.i.score ?: info.vm.ratingValueFor(titleOf(c.i), info.isSeries, null), facts.get(c.i.name + (c.i.year?.let { " ($it)" } ?: ""), info.isSeries)?.votes)
     }
     return when (sort) {
         "new" -> {
@@ -194,6 +194,31 @@ internal fun rememberRatingsTick(vm: com.titanejstudios.tuner.TunerViewModel, on
     return tick
 }
 
+/** IMDb's lookups for the day are used up (shared by all your devices): says so, rather than ratings just stopping. */
+internal fun imdbLimitText(vm: com.titanejstudios.tuner.TunerViewModel): String? =
+    if (vm.imdbAgainAt > vm.now) "IMDb's limit for today is reached – new ratings are TMDB's for now" else null
+
+/** The names to look ratings up by for titles that aren't your provider's. */
+internal fun titleOf(e: Plex.Entry): String = e.title + (e.year?.let { " ($it)" } ?: "")
+internal fun titleOf(i: com.titanejstudios.tuner.integrations.MediaServer.Item): String = i.name + (i.year?.let { " ($it)" } ?: "")
+
+/** What to look up for ⇅ Highest rated: all of your provider's, and Plex's and Silo's without a score of their own. */
+internal fun <T> namesToRate(cells: List<Cell<T>>, nameOf: (T) -> String): List<String> = cells.mapNotNull { c ->
+    when (c) {
+        is Cell.Own -> nameOf(c.v)
+        is Cell.Px -> if (c.e.score == null) titleOf(c.e) else null
+        is Cell.Ms -> if (c.i.score == null) titleOf(c.i) else null
+    }
+}
+
+/** A Plex or Silo poster's words: its rating (its own, or looked up the first time it's on screen), then where it is. */
+@Composable
+internal fun ratedCaption(vm: com.titanejstudios.tuner.TunerViewModel, name: String, isSeries: Boolean, score: Double?, from: String?, place: String): String {
+    val own = RatingRules.text(score, from)
+    if (own == null) LaunchedEffect(name, isSeries) { vm.requestRatings(listOf(name), isSeries) }
+    return listOfNotNull(own ?: vm.ratingLabelFor(name, isSeries, null), place).joinToString("  ·  ")
+}
+
 /** "Getting ratings… 120 to go" while sorting by rating. */
 internal fun ratingsProgressText(vm: com.titanejstudios.tuner.TunerViewModel, sort: String): String? =
     vm.ratingsLeft.takeIf { sort == "rating" && it > 0 }?.let { String.format(java.util.Locale.UK, "Getting ratings… %,d to go", it) }
@@ -202,7 +227,7 @@ internal fun ratingsProgressText(vm: com.titanejstudios.tuner.TunerViewModel, so
 @Composable
 internal fun SiloTile(vm: com.titanejstudios.tuner.TunerViewModel, i: com.titanejstudios.tuner.integrations.MediaServer.Item, modifier: Modifier) {
     PosterCard(
-        title = i.name + (i.year?.let { " ($it)" } ?: ""), image = i.image, caption = "Silo", progress = null,
+        title = i.name + (i.year?.let { " ($it)" } ?: ""), image = i.image, caption = ratedCaption(vm, titleOf(i), i.isSeries, i.score, i.scoreFrom, "Silo"), progress = null,
         onClick = { vm.openSiloInfo(i) }, modifier = modifier, yours = true,
     )
 }

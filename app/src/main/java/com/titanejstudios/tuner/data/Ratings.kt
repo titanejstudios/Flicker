@@ -14,6 +14,10 @@ object RatingRules {
     /** IMDb couldn't be asked (its daily limit, say): what TMDB says will do until tomorrow. */
     const val TRY_AGAIN = DAY
 
+    /** "IMDb 7.5" ("★ 7.5" if it doesn't say whose it is); null without a score. */
+    fun text(score: Double?, from: String?): String? =
+        score?.takeIf { it > 0.0 && !it.isNaN() }?.let { (from ?: "★") + " " + String.format(java.util.Locale.UK, "%.1f", it) }
+
     /** When to look a rating up again: about six months for titles two or more years old, else 30 days. */
     fun until(at: Long, found: Boolean, year: Int?, nowYear: Int): Long =
         at + if (found && year != null && year <= nowYear - 2) OLD_TITLE else NEW_TITLE
