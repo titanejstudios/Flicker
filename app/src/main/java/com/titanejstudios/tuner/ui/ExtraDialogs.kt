@@ -55,6 +55,9 @@ import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.inMyList
 import com.titanejstudios.tuner.toggleMyList
 import com.titanejstudios.tuner.integrations.Tmdb
+import com.titanejstudios.tuner.openSiloTitle
+import com.titanejstudios.tuner.sendSiloRequest
+import com.titanejstudios.tuner.siloRequestPressed
 import kotlinx.coroutines.delay
 
 /** "Are you still watching?" – after a few hours with no button pressed. Stops by itself after 90 s. */
