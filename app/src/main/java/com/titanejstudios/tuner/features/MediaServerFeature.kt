@@ -547,6 +547,13 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         )
     }
 
+    /** Where [positionMs] of the stream is in the title itself, and how long that is (a converted stream can start part-way). */
+    fun placeNow(positionMs: Long, durationMs: Long): Pair<Long, Long> {
+        val (s, item, session) = playing ?: return positionMs to durationMs
+        val offset = if (s.kind == SiloApi.KIND) client.silo.offsetMs(session) else 0L
+        return positionMs + offset to (item.durationMs.takeIf { it > 0 } ?: (durationMs + offset))
+    }
+
     fun startedPlaying(s: MediaServer.Server, item: MediaServer.Item, session: String, positionMs: Long) {
         playing = Triple(s, item, session)
         playingFor = profile.id

@@ -147,9 +147,12 @@ object LinkSync {
     }
 
     /** Remembers that [contentId] was finished (keeps the newest 200). */
+    /** How many finished films and episodes each profile keeps (one long show can be 200 by itself). */
+    const val KEEP_DONE = 2_000
+
     fun markDone(store: Store, contentId: String, at: Long = System.currentTimeMillis()) {
         val all = store.resumeDone + (contentId to at.toString())
-        store.resumeDone = all.entries.sortedByDescending { it.value.toLongOrNull() ?: 0L }.take(200).associate { it.key to it.value }
+        store.resumeDone = all.entries.sortedByDescending { it.value.toLongOrNull() ?: 0L }.take(KEEP_DONE).associate { it.key to it.value }
     }
 
     /** Each profile's own places and finished list, by name (ids differ between devices). */

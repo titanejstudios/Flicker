@@ -37,6 +37,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.titanejstudios.tuner.data.ShowCopies
 import com.titanejstudios.tuner.integrations.MediaServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -89,6 +90,7 @@ fun MediaPage(app: AppState) {
         val id = if (i.isSeries) i.id else i.seriesId ?: return
         show = if (i.isSeries) i else i.copy(id = id, type = "Series", name = i.seriesName ?: i.name)
         episodes = null
+        show?.let { app.shows.load(it.name, it.year?.takeIf { _ -> i.isSeries }?.toString(), server = it) }
         scope.launch { episodes = withContext(Dispatchers.IO) { runCatching { app.media.episodes(s, id) }.getOrDefault(emptyList()) }.map { app.mineOnServer(it) } }
     }
     // Picked from Films, Series or an actor's page.
@@ -162,23 +164,41 @@ fun MediaPage(app: AppState) {
                 Spacer(Modifier.height(10.dp))
                 val eps = episodes
                 if (eps == null) Text("Loading episodes…", color = Soft, fontSize = 15.sp)
-                else LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(eps.size, key = { eps[it].id }) { n ->
-                        val e = eps[n]
-                        WithMenu(menuFor(e) { openShow(sh) }) {
+                else {
+                val page = app.shows.page(remember(eps) { ShowCopies(sh.name, sh.year?.toString(), null, null, listOf(sh), serverEps = mapOf(sh.serverId to eps)) }) { c -> c.servers.any { it.serverId == sh.serverId && it.id == sh.id } }
+                ShowMainButton(app, page)
+                Spacer(Modifier.height(10.dp))
+                val keys = page.copies?.keys.orEmpty()
+                val list = androidx.compose.foundation.lazy.rememberLazyListState()
+                LaunchedEffect(page.next?.key) { page.next?.key?.let { k -> if (k in keys) list.scrollToItem(keys.indexOf(k)) } }
+                LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(keys.size, key = { keys[it] }) { n ->
+                        val key = keys[n]
+                        val e = page.copies?.onServer(sh.serverId, key)
+                        if (e == null) {
+                            OtherEpisodeRow(app, page, key)
+                            return@items
+                        }
+                        val mark = page.marks[key]
+                        val ticked = mark?.done == true
+                        WithMenu(listOf(
+                            "⏮ From the start" to { app.shows.play(key, fromStart = true) },
+                            (if (ticked) "↺ Mark as unwatched" else "✓ Mark as watched") to { app.setMediaWatched(e, !ticked); page.copies?.let { app.shows.changed(it, listOf(key), !ticked) } },
+                        )) {
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Panel)
-                                    .clickable { app.playMedia(e, queue = eps.drop(n + 1)) }.padding(12.dp),
+                                    .clickable { app.shows.play(key, fromStart = ticked) }.padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    (if (e.played) "✓ " else if (e.positionMs > 0) "▶ " else "") + "S${e.season ?: "?"} E${e.episode ?: "?"}  ${e.title}",
+                                    (if (ticked) "✓ " else if ((mark?.positionMs ?: 0L) > 0) "▶ " else "") + "S${e.season ?: "?"} E${e.episode ?: "?"}  ${e.title}",
                                     color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                                 )
                                 if (e.durationMs > 0) Text("${e.durationMs / 60_000} min", color = Soft, fontSize = 13.sp)
                             }
                         }
                     }
+                }
                 }
             }
             lib == null -> {

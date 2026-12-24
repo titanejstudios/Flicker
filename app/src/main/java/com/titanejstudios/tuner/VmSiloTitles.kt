@@ -54,7 +54,7 @@ fun TunerViewModel.openSiloGoing(i: MediaServer.Item) {
 }
 
 /** Plays a server's film from where you'd got to there (a show opens); [onFail] if the server can't. */
-fun TunerViewModel.playSiloCopy(i: MediaServer.Item, fromStart: Boolean = false, onFail: (() -> Unit)? = null) {
+fun TunerViewModel.playSiloCopy(i: MediaServer.Item, fromStart: Boolean = false, onFail: (() -> Unit)? = null, startAt: Long? = null) {
     val s = media.server(i.serverId)
     if (i.isSeries || s == null) {
         if (s != null) openMediaShow(i) else onFail?.invoke()
@@ -68,7 +68,9 @@ fun TunerViewModel.playSiloCopy(i: MediaServer.Item, fromStart: Boolean = false,
             onFail()
             return@launch
         }
-        playMediaItem((now ?: siloGoing(i) ?: i).copy(image = i.image), fromStart, onFail = onFail)
+        val it = (now ?: siloGoing(i) ?: i).copy(image = i.image)
+        // ([startAt]: where you'd got to, perhaps in another copy.)
+        playMediaItem(if (startAt != null && startAt > 0) it.copy(positionMs = startAt, played = false) else it, fromStart, onFail = onFail)
     }
 }
 

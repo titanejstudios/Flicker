@@ -163,13 +163,13 @@ internal fun TunerViewModel.whereToWatch(query: String) {
         found?.first?.forEach { f ->
             out += WhereOption("▶ Your provider's films", listOfNotNull(FilmName.parse(f.name).second, f.category).joinToString("  ·  ")) {
                 closeWhereTo()
-                playMovie(f, fromStart = (resume[f.id]?.positionMs ?: 0L) == 0L)
+                playMovie(f, fromStart = (resume[f.id]?.positionMs ?: 0L) == 0L, viaPlex = false)
             }
         }
         found?.second?.forEach { s ->
             out += WhereOption("▶ Your provider's series", s.category) {
                 closeWhereTo()
-                openSeriesDetail(s)
+                openSeriesDetail(s, here = true)
             }
         }
         recordings.filter { it.status == RecStatus.DONE && whereKey(it.title) == key }.take(3).forEach { r ->
@@ -303,7 +303,7 @@ internal fun TunerViewModel.runVoiceCommand(text: String): Boolean {
 
 /** The most recent thing in Carry on watching. */
 internal fun TunerViewModel.carryOnWatching() {
-    val r = myResume.values.maxByOrNull { it.updatedAt }
+    val r = providerGoing().firstOrNull()
     if (r == null) showNotice("Nothing to carry on with yet")
     else {
         showNotice("▶ ${r.title}" + (r.subtitle?.let { " – $it" } ?: ""))

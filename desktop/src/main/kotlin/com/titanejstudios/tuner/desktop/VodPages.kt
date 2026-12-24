@@ -373,7 +373,7 @@ private fun FilmDetail(app: AppState, m: VodItem, onOpen: (VodItem) -> Unit, onC
                 if (from != null) Text("Plays from $from", color = Soft, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (r != null && r.dur > 0) {
-                        Pill("▶ Carry on from ${clock(r.pos)}", selected = true) { onClose(); app.playFilm(m) }
+                        Pill("▶ Carry on from ${clock(r.pos)}", selected = true) { onClose(); app.playBest(m) }
                         Pill("From the start") { onClose(); app.playBest(m, fromStart = true) }
                     } else Pill("▶ Play", selected = true) { onClose(); app.playBest(m) }
                     Pill(if (inList) "✓ In My list" else "+ My list") { app.toggleWatchlist(WatchItem.of(m, System.currentTimeMillis())) }
@@ -484,7 +484,7 @@ fun SeriesPage(app: AppState) {
                     }
                     val s = (c as Cell.Own<SeriesItem>).v
                     val caption = ranks[s.id]?.takeIf { category == TOP10 }?.let { "#$it in the UK" } ?: pcRating(facts, s.name, true, s.rating)
-                    WithMenu(listOf("Open from your provider" to { open = s })) { PosterTile(tidy(s.name), s.cover, caption) { if (!app.openElsewhere(s)) open = s } }
+                    WithMenu(listOf("Open from your provider" to { app.shows.pinProvider(); open = s })) { PosterTile(tidy(s.name), s.cover, caption) { if (!app.openElsewhere(s)) open = s } }
                 }
                 }
             }
@@ -496,15 +496,18 @@ fun SeriesPage(app: AppState) {
 private fun SeriesDetail(app: AppState, s: SeriesItem, onBack: () -> Unit) {
     var episodes by remember(s.id) { mutableStateOf<List<Episode>?>(null) }
     var season by remember(s.id) { mutableStateOf<Int?>(null) }
+    var pickedSeason by remember(s.id) { mutableStateOf(false) }
     LaunchedEffect(s.id) {
         val list = app.episodes(s).sortedWith(compareBy({ it.season }, { it.number }))
         episodes = list
-        // Open on the season you're part way through.
-        val resumeSeason = list.filter { app.config.resume[it.id] != null }.maxByOrNull { app.config.resume[it.id]?.at ?: 0L }?.season
-        season = resumeSeason ?: list.firstOrNull()?.season
+        if (season == null) season = list.firstOrNull()?.season
     }
     val inList = remember(app.listsVersion) { app.inWatchlist(s.id) }
     val list = episodes
+    // The show wherever you have it, with your place in it.
+    LaunchedEffect(s.id) { com.titanejstudios.tuner.data.FilmName.parse(s.name).let { (t, y) -> app.shows.load(t, y, provider = s, fromProvider = app.shows.takePin()) } }
+    val page = app.shows.page(remember(list) { list?.let { l -> com.titanejstudios.tuner.data.ShowCopies(s.name, null, s, null, emptyList(), providerEps = l) } }) { it.provider?.id == s.id }
+    LaunchedEffect(page.next?.key) { page.next?.key?.let { if (!pickedSeason) season = com.titanejstudios.tuner.data.ShowCopies.seasonOf(it) } }
     // TMDB's details: the cast and More like this, under ℹ About it.
     var info by remember(s.id) { mutableStateOf<Tmdb.Info?>(null) }
     var about by remember(s.id) { mutableStateOf(false) }
@@ -523,11 +526,8 @@ private fun SeriesDetail(app: AppState, s: SeriesItem, onBack: () -> Unit) {
                 Text(tidy(s.name), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
                 Text(listOfNotNull(s.category, s.rating?.let { "★ $it" }).joinToString("  ·  "), color = Gold, fontSize = 14.sp)
                 s.plot?.let { Text(it, color = Soft, fontSize = 14.sp, maxLines = 5, overflow = TextOverflow.Ellipsis) }
+                ShowMainButton(app, page)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // Carry on: the episode you were last watching (or the next one).
-                    val last = list?.filter { app.config.resume[it.id] != null }?.maxByOrNull { app.config.resume[it.id]?.at ?: 0L }
-                    if (list != null && last != null) Pill("▶ Carry on: S${last.season} E${last.number}", selected = true) { app.playEpisode(s, list, list.indexOf(last)) }
-                    else if (!list.isNullOrEmpty()) Pill("▶ Play from the start", selected = true) { app.playEpisode(s, list, 0, fromStart = true) }
                     Pill(if (inList) "✓ In My list" else "+ My list") { app.toggleWatchlist(WatchItem.of(s, System.currentTimeMillis())) }
                     if (!list.isNullOrEmpty()) {
                         Pill("✓ Season $season watched") {
@@ -554,23 +554,24 @@ private fun SeriesDetail(app: AppState, s: SeriesItem, onBack: () -> Unit) {
             Text("No episodes found.", color = Soft, fontSize = 15.sp)
             return@Column
         }
-        val seasons = list.map { it.season }.distinct()
+        val seasons = page.copies?.seasons ?: list.map { it.season }.distinct()
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(seasons, key = { it }) { n -> Pill("Season $n", selected = n == season) { season = n } }
+            items(seasons, key = { it }) { n -> Pill("Season $n", selected = n == season) { pickedSeason = true; season = n } }
         }
         Spacer(Modifier.height(10.dp))
         val eps = list.filter { it.season == season }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(eps, key = { it.id }) { e ->
-                val r = app.config.resume[e.id]
-                val done = (app.config.done[e.id] ?: 0L) > 0L || (r != null && r.dur > 0 && r.pos >= r.dur * 9 / 10)
+                val key = com.titanejstudios.tuner.data.ShowCopies.key(e.season, e.number)
+                val r = page.marks[key]
+                val done = r?.done == true
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Panel).clickable { app.playEpisode(s, list, list.indexOf(e)) }.padding(10.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Panel).clickable { app.shows.play(key, exact = e) }.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.width(160.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(PanelLight)) {
                         NetImage(e.image ?: s.cover, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        if (r != null && r.dur > 0) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(r.pos.toFloat() / r.dur).height(4.dp).background(Sky))
+                        if (r != null && !r.done && r.durationMs > 0) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth((r.positionMs.toFloat() / r.durationMs).coerceIn(0f, 1f)).height(4.dp).background(Sky))
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
@@ -581,6 +582,9 @@ private fun SeriesDetail(app: AppState, s: SeriesItem, onBack: () -> Unit) {
                     DownloadPill(app, e.id, tidy(s.name), "S${e.season} E${e.number}  ${e.title}", e.image ?: s.cover, e.url, short = true)
                 }
             }
+            // (Ones your provider doesn't have, but somewhere else does.)
+            val have = eps.map { com.titanejstudios.tuner.data.ShowCopies.key(it.season, it.number) }.toSet()
+            items(page.copies?.keys.orEmpty().filter { com.titanejstudios.tuner.data.ShowCopies.seasonOf(it) == season && it !in have }, key = { "o$it" }) { k -> OtherEpisodeRow(app, page, k) }
         }
     }
     val inf = info

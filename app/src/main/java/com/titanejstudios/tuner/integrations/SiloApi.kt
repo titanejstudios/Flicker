@@ -204,8 +204,17 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         val series = runCatching { JSONObject(get(s, "/api/v2/catalog/items/${enc(seriesId)}")) }.getOrNull()
         val seriesName = series?.optString("title")?.ifBlank { null }
         val poster = series?.optString("poster_url")?.let { abs(s, it) }
-        return seasons.flatMap { season ->
-            val num = season.optInt("season_number")
+        // (Season by season is all it offers: a few at once, or a long show takes a long time.)
+        val few = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            return seasons.map { season -> few.submit(java.util.concurrent.Callable { seasonEpisodes(s, seriesId, season.optInt("season_number"), seriesName, poster) }) }
+                .flatMap { f -> try { f.get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e } }
+        } finally {
+            few.shutdown()
+        }
+    }
+
+    private fun seasonEpisodes(s: MediaServer.Server, seriesId: String, num: Int, seriesName: String?, poster: String?): List<MediaServer.Item> =
             objects(JSONObject(get(s, "/api/v2/catalog/series/${enc(seriesId)}/seasons/$num/episodes?still_width=480")).optJSONArray("items")).map { e ->
                 val ud = e.optJSONObject("user_data")
                 MediaServer.Item(
@@ -219,8 +228,6 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
                     played = s.own && ud?.optBoolean("played") == true, lastPlayedMs = 0L, rating = null,
                 )
             }
-        }
-    }
 
     fun search(s: MediaServer.Server, query: String, limit: Int = 30): List<MediaServer.Item> =
         objects(JSONObject(get(s, "/api/v2/catalog?q=${enc(query)}&limit=$limit&poster_width=300&skip_total=true")).optJSONArray("items"))

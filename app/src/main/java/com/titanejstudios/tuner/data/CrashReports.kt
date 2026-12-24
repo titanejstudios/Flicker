@@ -91,6 +91,7 @@ object CrashReports {
             io.sentry.Sentry.configureScope { s ->
                 s.setTag("doing", scrubbed(doing).take(190))
                 s.setExtra("memory", scrubbed(memory))
+                MemoryWatch.biggestUsers.takeIf { it.isNotEmpty() }?.let { s.setExtra("biggest users", scrubbed(it)) }
                 s.setTag("lite", Lite.on.toString()) // can be changed in Settings
             }
         }

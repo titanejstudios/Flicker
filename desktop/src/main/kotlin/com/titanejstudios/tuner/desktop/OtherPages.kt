@@ -1,5 +1,6 @@
 package com.titanejstudios.tuner.desktop
 
+import com.titanejstudios.tuner.data.ShowCopies
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
@@ -69,6 +70,7 @@ fun PlexPage(app: AppState) {
         show = e
         episodes = null
         season = null
+        app.shows.load(e.title, e.year, plex = e)
         scope.launch { episodes = withContext(Dispatchers.IO) { runCatching { app.plex.episodes(e) }.getOrDefault(emptyList()) } }
     }
     fun loadSection(s: Plex.Section) {
@@ -142,24 +144,32 @@ fun PlexPage(app: AppState) {
                 }
                 Spacer(Modifier.height(10.dp))
                 val eps = episodes
-                val seasons = remember(eps) { eps.orEmpty().map { it.season }.distinct().sorted() }
-                // The season you're up to (the first unwatched episode's).
-                val upTo = remember(eps) { eps.orEmpty().firstOrNull { !it.watched }?.season ?: seasons.lastOrNull() }
+                val page = app.shows.page(remember(eps) { eps?.let { l -> ShowCopies(sh.title, sh.year, null, sh, emptyList(), plexEps = l) } }) { it.plex?.ratingKey == sh.ratingKey }
+                if (!eps.isNullOrEmpty()) {
+                    ShowMainButton(app, page)
+                    Spacer(Modifier.height(10.dp))
+                }
+                val seasons = page.copies?.seasons.orEmpty()
+                val upTo = page.next?.key?.let { ShowCopies.seasonOf(it) } ?: seasons.lastOrNull()
                 val sn = season ?: upTo
                 if (seasons.size > 1) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 8.dp)) {
                     items(seasons, key = { it }) { n -> Pill(if (n == 0) "Specials" else "Season $n", selected = n == sn) { season = n } }
                 }
                 if (eps == null) Text("Loading episodes…", color = Soft, fontSize = 15.sp)
                 else LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val others = page.copies?.keys.orEmpty().filter { k -> (sn == null || ShowCopies.seasonOf(k) == sn) && page.copies?.onPlex(k) == null }
+                    items(others, key = { "o$it" }) { k -> OtherEpisodeRow(app, page, k) }
                     items(eps.filter { sn == null || it.season == sn }, key = { it.ratingKey }) { e ->
+                        val key = ShowCopies.key(e.season, e.episode)
+                        val ticked = page.marks[key]?.done == true
                         WithMenu(listOf(
-                            "▶ Play" to { app.playPlex(e.ratingKey, sh.title, "S${e.season} E${e.episode}  ${e.title}", e.image, e.playUrl, e.server, e.viewOffsetMs) },
-                            "⏮ From the start" to { app.playPlex(e.ratingKey, sh.title, "S${e.season} E${e.episode}  ${e.title}", e.image, e.playUrl, e.server, 0L, fromStart = true) },
-                            (if (e.watched) "↺ Mark as unwatched" else "✓ Mark as watched") to { app.setPlexWatched(e, !e.watched) { loadShow(sh) } },
+                            "▶ Play" to { app.shows.play(key, fromStart = ticked) },
+                            "⏮ From the start" to { app.shows.play(key, fromStart = true) },
+                            (if (ticked) "↺ Mark as unwatched" else "✓ Mark as watched") to { app.setPlexWatched(e, !ticked) { loadShow(sh) }; page.copies?.let { app.shows.changed(it, listOf(key), !ticked) } },
                         )) {
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Panel)
-                                .clickable { app.playPlex(e.ratingKey, sh.title, "S${e.season} E${e.episode}  ${e.title}", e.image, e.playUrl, e.server, e.viewOffsetMs) }
+                                .clickable { app.shows.play(key, fromStart = ticked) }
                                 .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -168,7 +178,7 @@ fun PlexPage(app: AppState) {
                             }
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("S${e.season} E${e.episode}  ${e.title}" + if (e.watched) "  ✓" else "", color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("S${e.season} E${e.episode}  ${e.title}" + if (ticked) "  ✓" else "", color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 e.summary?.let { Text(it, color = Soft, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                             }
                         }

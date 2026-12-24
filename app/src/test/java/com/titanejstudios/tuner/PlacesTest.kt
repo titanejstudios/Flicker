@@ -1,5 +1,6 @@
 package com.titanejstudios.tuner
 
+import com.titanejstudios.tuner.data.EpMark
 import com.titanejstudios.tuner.integrations.MediaServer
 import com.titanejstudios.tuner.integrations.SiloTitles
 import org.junit.Assert.assertEquals
@@ -21,14 +22,14 @@ import kotlin.concurrent.thread
 class PlacesTest {
     private val did = ArrayList<String>()
 
-    private fun place(name: String, partWay: Boolean = false, opened: Boolean = false, works: Boolean = true) =
-        PlayPlace(name, partWay, opened) { fromStart, onFail ->
-            did += name + if (fromStart) " from the start" else ""
+    private fun place(name: String, at: Long = 0, seen: Long = 0, works: Boolean = true) =
+        PlayPlace(name, if (at > 0) EpMark(at, 100_000, false, seen) else null) { from, onFail ->
+            did += name + if (from != null) " at $from" else ""
             if (!works) onFail?.invoke() ?: run { did += "error" }
         }
 
-    private fun card(opened: InfoPlay?, places: List<PlayPlace>, series: Boolean = false) =
-        cardPlay(opened, places, series) { order, fromStart -> playThrough(order, fromStart) {} }
+    private fun card(opened: InfoPlay?, places: List<PlayPlace>, series: Boolean = false, show: InfoPlay? = null) =
+        cardPlay(opened, places, series, show) { order, from -> playThrough(order, from) {} }
 
     @Test
     fun playsFromTheFirstPlaceThatHasIt() {
@@ -51,23 +52,24 @@ class PlacesTest {
     }
 
     @Test
-    fun carriesOnWithTheCopyYouStarted() {
-        val p = card(null, listOf(place("Plex"), place("Silo"), place("your provider", partWay = true)))!!
+    fun yourPlaceComesWithYou() {
+        // Started at the provider: Silo's still first, from the same place. (The newest place of two.)
+        val p = card(null, listOf(place("Silo", at = 5, seen = 1), place("your provider", at = 700, seen = 2)))!!
         assertEquals("▶ Resume", p.label)
-        assertEquals("your provider", p.from)
+        assertEquals("Silo", p.from)
         p.play()
-        // From the start there's no place to lose: the usual order.
         p.fromStart!!()
-        assertEquals(listOf("your provider", "Plex from the start"), did)
-        // Two started: the one you opened.
-        assertEquals("Silo", playOrder(listOf(place("Plex", partWay = true), place("Silo", partWay = true, opened = true))).first().name)
+        assertEquals(listOf("Silo at 700", "Silo at 0"), did)
+        did.clear()
+        card(null, listOf(place("Silo", works = false), place("your provider", at = 700, seen = 2)))!!.play()
+        assertEquals(listOf("Silo at 700", "your provider at 700"), did)
     }
 
     @Test
-    fun showsOpenAndEpisodesStayExact() {
+    fun showsSayWhatsNextOnceTheyKnow() {
         assertEquals("▶ Episodes", card(null, listOf(place("Jellyfin"), place("your provider")), series = true)!!.label)
-        val episode = InfoPlay("▶ Resume S2 E3", {}, from = "Plex", strict = true)
-        assertSame(episode, card(episode, listOf(place("Silo")), series = true))
+        val next = InfoPlay("▶ Play next: S7 E17", {}, from = "Silo")
+        assertSame(next, card(null, listOf(place("Silo")), series = true, show = next))
         val opened = InfoPlay("▶ Play", {})
         assertSame(opened, card(opened, emptyList()))
         assertNull(card(null, emptyList()))

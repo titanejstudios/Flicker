@@ -192,6 +192,7 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
     LaunchedEffect(player.ready) { if (player.ready) controlsBar.install() }
     LaunchedEffect(Unit) {
         player.onFinished { app.finished() }
+        player.onFailed { app.wontPlay() }
         player.onDoubleClick { toggleFullScreen() }
         if (config.sources.isNotEmpty()) app.reload()
         if (config.plexToken != null) app.loadPlex()
@@ -457,7 +458,7 @@ private fun Shell(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Un
                 Text("NEXT IN THE SERIES", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Text(m.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("▶ Play it", selected = true) { app.nextInSeries = null; app.playFilm(m, fromStart = true) }
+                    Pill("▶ Play it", selected = true) { app.nextInSeries = null; app.playBest(m, fromStart = true) }
                     Pill("Not now") { app.nextInSeries = null }
                 }
             }

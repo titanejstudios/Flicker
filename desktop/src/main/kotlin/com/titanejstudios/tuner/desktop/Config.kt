@@ -141,7 +141,7 @@ class Config {
     fun ownPlaces(): JSONObject = JSONObject().also { all ->
         for (p in profiles) {
             val places = resumeBy[p.id].orEmpty().values.sortedByDescending { it.at }.take(50)
-            val finished = doneBy[p.id].orEmpty().entries.sortedByDescending { it.value }.take(200)
+            val finished = doneBy[p.id].orEmpty().entries.sortedByDescending { it.value }.take(2_000)
             if (places.isEmpty() && finished.isEmpty()) continue
             all.put(
                 OwnPlaces.nameKey(p.name),

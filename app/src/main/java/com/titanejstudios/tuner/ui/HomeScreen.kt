@@ -3,6 +3,7 @@
 package com.titanejstudios.tuner.ui
 
 import com.titanejstudios.tuner.serverLabel
+import com.titanejstudios.tuner.providerGoing
 import com.titanejstudios.tuner.haTickOff
 import com.titanejstudios.tuner.refreshHaWatchlist
 import com.titanejstudios.tuner.openPlexItemInfo
@@ -718,7 +719,7 @@ fun HomeScreen(vm: TunerViewModel) {
                 vm.finishable.take(4).forEach { add(it.at to unfinishedCard(vm, it)) }
                 vm.myPlexItems.take(8).forEach { item -> add(maxOf(item.lastViewedMs, vm.watchedAt("p:" + item.ratingKey)) to plexItemCard(vm, item) { plexMenu = item }) }
                 if (!vm.activeProfile.kids) vm.media.resume.take(8).forEach { item -> add(maxOf(item.lastPlayedMs, vm.watchedAt("m:" + item.id)) to mediaCard(vm, item, if (item.positionMs > 0) vm.media.server(item.serverId)?.label?.uppercase() ?: "SERVER" else "NEXT UP") { mediaMenu = item }) }
-                if (vm.hasVod) vm.myResume.values.sortedByDescending { it.updatedAt }.take(8).forEach { add(it.updatedAt to resumeCard(vm, it)) }
+                if (vm.hasVod) vm.providerGoing().take(8).forEach { add(it.updatedAt to resumeCard(vm, it)) }
                 if (vm.youTubeAllowed) vm.youtube.history.filter { it.unfinished }.take(4).forEach { add(it.at to youTubeResumeCard(vm, it)) }
                 // Channels watched before this was added have no time yet: they keep their order, after the rest.
                 recent.forEachIndexed { i, c -> add((vm.watchedAt("c:" + c.id).takeIf { it > 0 } ?: (i * -1L - 1)) to channelCard(vm, c, recent, now, followed)) }
@@ -1759,7 +1760,7 @@ private fun KidsHome(vm: TunerViewModel) {
         buildList {
             vm.finishable.filter { it.channelId in allowed }.take(4).forEach { add(unfinishedCard(vm, it)) }
             vm.myPlexItems.take(8).forEach { item -> add(plexItemCard(vm, item) {}) }
-            if (vm.hasVod) vm.myResume.values.sortedByDescending { it.updatedAt }.take(8).forEach { add(resumeCard(vm, it)) }
+            if (vm.hasVod) vm.providerGoing().take(8).forEach { add(resumeCard(vm, it)) }
             if (vm.youTubeAllowed) vm.youtube.history.filter { it.unfinished }.take(4).forEach { add(youTubeResumeCard(vm, it)) }
             recent.forEach { add(channelCard(vm, it, recent, vm.now, emptySet())) }
         }
