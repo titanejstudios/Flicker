@@ -126,6 +126,8 @@ private fun <T> catRows(index: CatIndex<T>?, all: List<T>, categoryOf: (T) -> St
 /** Flicker's categories for [all], worked out in the background (again now and then as TMDB details arrive). */
 @Composable
 private fun <T> rememberIndex(app: AppState, all: List<T>, plex: List<com.titanejstudios.tuner.integrations.Plex.Entry>, isSeries: Boolean, nameOf: (T) -> String, categoryOf: (T) -> String): CatIndex<T>? {
+    LaunchedEffect(app.mediaServers.size) { app.loadSiloTitles() }
+    val silo = if (app.kids) com.titanejstudios.tuner.integrations.SiloTitles.NONE else app.siloTitles
     val facts = app.titleFacts
     LaunchedEffect(all, plex) {
         val names = all.map(nameOf) + plex.map { e -> e.title + (e.year?.let { " ($it)" } ?: "") }
@@ -133,10 +135,10 @@ private fun <T> rememberIndex(app: AppState, all: List<T>, plex: List<com.titane
     }
     val step = facts.version / 25
     val hidden = app.config.vodHidden
-    val index by produceState<CatIndex<T>?>(null, all, plex, step, facts.progress == null, hidden) {
+    val index by produceState<CatIndex<T>?>(null, all, plex, silo, step, facts.progress == null, hidden) {
         if (all.isEmpty() && plex.isEmpty()) return@produceState
         value = withContext(Dispatchers.Default) {
-            runCatching { buildCatIndex(all, plex, isSeries, nameOf, categoryOf, hidden, emptySet(), emptySet()) { facts.byKey(it) } }.getOrNull()
+            runCatching { buildCatIndex(all, plex, isSeries, nameOf, categoryOf, hidden, emptySet(), emptySet(), silo.of(isSeries)) { facts.byKey(it) } }.getOrNull()
         } ?: value
     }
     return index
@@ -146,11 +148,13 @@ private fun <T> rememberIndex(app: AppState, all: List<T>, plex: List<com.titane
 private fun <T> cellName(c: Cell<T>, nameOf: (T) -> String): String = when (c) {
     is Cell.Own -> nameOf(c.v)
     is Cell.Px -> c.e.title + (c.e.year?.let { " ($it)" } ?: "")
+    is Cell.Ms -> c.i.name + (c.i.year?.let { " ($it)" } ?: "")
 }
 
 private fun <T> cellKey(c: Cell<T>, idOf: (T) -> String): String = when (c) {
     is Cell.Own -> "o" + idOf(c.v)
     is Cell.Px -> "p" + c.e.server.machineId + c.e.ratingKey
+    is Cell.Ms -> "m" + c.i.serverId + c.i.id
 }
 
 /** A Plex film or show in Flicker's categories: says it's on Plex, opens there. */
@@ -215,7 +219,7 @@ fun FilmsPage(app: AppState) {
         val q = search.trim().lowercase()
         val base: List<Cell<VodItem>> = when {
             q.isNotEmpty() -> films.filter { it.name.lowercase().contains(q) }.map { Cell.Own(it) } +
-                app.plexFilms.filter { it.title.lowercase().contains(q) }.map { Cell.Px(it) }
+                app.plexFilms.filter { it.title.lowercase().contains(q) }.map { Cell.Px(it) } + index?.siloAll.orEmpty().filter { it.name.lowercase().contains(q) }.map { Cell.Ms(it) }
             category == MY_LIST -> films.filter { it.id in myList }.map { Cell.Own(it) }
             category == TOP10 -> top.map { Cell.Own(it.second) }
             index != null -> index.cells(category, films)
@@ -245,6 +249,10 @@ fun FilmsPage(app: AppState) {
                 items(shown, key = { cellKey(it) { m -> m.id } }) { c ->
                     if (c is Cell.Px) {
                         PlexCell(app, c.e, false, facts)
+                        return@items
+                    }
+                    if (c is Cell.Ms) {
+                        PosterTile(c.i.name, c.i.image, "Silo") { app.openSilo(c.i) }
                         return@items
                     }
                     val m = (c as Cell.Own<VodItem>).v
@@ -396,7 +404,7 @@ fun SeriesPage(app: AppState) {
         val q = search.trim().lowercase()
         val base: List<Cell<SeriesItem>> = when {
             q.isNotEmpty() -> all.filter { it.name.lowercase().contains(q) }.map { Cell.Own(it) } +
-                app.plexShows.filter { it.title.lowercase().contains(q) }.map { Cell.Px(it) }
+                app.plexShows.filter { it.title.lowercase().contains(q) }.map { Cell.Px(it) } + index?.siloAll.orEmpty().filter { it.name.lowercase().contains(q) }.map { Cell.Ms(it) }
             category == MY_LIST -> all.filter { it.id in myList }.map { Cell.Own(it) }
             category == TOP10 -> top.map { Cell.Own(it.second) }
             index != null -> index.cells(category, all)
@@ -422,6 +430,10 @@ fun SeriesPage(app: AppState) {
                 items(shown, key = { cellKey(it) { x -> x.id } }) { c ->
                     if (c is Cell.Px) {
                         PlexCell(app, c.e, true, facts)
+                        return@items
+                    }
+                    if (c is Cell.Ms) {
+                        PosterTile(c.i.name, c.i.image, "Silo") { app.openSilo(c.i) }
                         return@items
                     }
                     val s = (c as Cell.Own<SeriesItem>).v

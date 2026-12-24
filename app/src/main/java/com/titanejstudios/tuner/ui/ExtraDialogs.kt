@@ -55,7 +55,8 @@ import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.inMyList
 import com.titanejstudios.tuner.toggleMyList
 import com.titanejstudios.tuner.integrations.Tmdb
-import com.titanejstudios.tuner.openSiloTitle
+import com.titanejstudios.tuner.openOnSilo
+import com.titanejstudios.tuner.siloCopy
 import com.titanejstudios.tuner.sendSiloRequest
 import com.titanejstudios.tuner.siloRequestPressed
 import kotlinx.coroutines.delay
@@ -130,7 +131,9 @@ fun FilmInfoDialog(vm: TunerViewModel) {
         // Not for kids' profiles (My list is the grown-ups' Home Assistant list).
         request = silo?.second,
         onRequest = { vm.siloRequestPressed() },
-        onOpenRequested = { vm.openSiloTitle() },
+        // Its Silo copy, unless that's what ▶ Play does already.
+        onSilo = if (vm.filmInfoPlay?.onSilo == true || info == null) null
+        else if (silo?.second?.contentId != null || vm.siloCopy(info.title, info.year, vm.filmInfoSeries) != null) ({ vm.openOnSilo() }) else null,
         inMyList = if (info == null || vm.activeProfile.kids) null else remember(vm.haPicks, vm.watchlist, info.title) { vm.inMyList(info.title) },
         onMyList = { info?.let { vm.toggleMyList(it.title, it.year, vm.filmInfoSeries) } },
         extras = if (vm.activeProfile.kids) null else vm.filmInfoExtras,
@@ -225,7 +228,8 @@ fun FilmInfoCard(
     /** Where it stands on your Silo server (null: no Silo, or it doesn't take requests). */
     request: com.titanejstudios.tuner.integrations.SiloApi.RequestInfo? = null,
     onRequest: () -> Unit = {},
-    onOpenRequested: () -> Unit = {},
+    /** Plays it (or opens the show) on your Silo server, where it's there. */
+    onSilo: (() -> Unit)? = null,
 ) {
     var watchedMenu by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
@@ -328,7 +332,8 @@ fun FilmInfoCard(
                     extras?.following?.let { f -> val on = f(); PillButton(if (on) "⭐ Following" else "⭐ Follow", extras.onFollow, selected = on) }
                     if (trailer != null) PillButton(if (play != null) "Trailer" else "▶ Trailer", { onTrailer(trailer, info.title) }, if (play == null) Modifier.focusRequester(first) else Modifier)
                     PillButton("Close", onClose, if (trailer == null && play == null) Modifier.focusRequester(first) else Modifier)
-                    if (request?.contentId != null) PillButton(if (isSeries) "📺 Open on Silo" else "▶ Play on Silo", onOpenRequested)
+                    onSilo?.let { PillButton(if (isSeries) "📺 Open on Silo" else "▶ Play on Silo", it) }
+                    play?.provider?.let { go -> PillButton("▶ Play from your provider", { onPlay(go) }) }
                     if (request?.shown == true) PillButton((if (request.requestable) "＋ " else "✓ ") + request.label, onRequest, selected = !request.requestable)
                     // 👍 / 👎: more or fewer like it in recommendations and Surprise me.
                     inMyList?.let { inList -> PillButton(if (inList) "✓ My list" else "＋ My list", onMyList, selected = inList) }

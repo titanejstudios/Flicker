@@ -14,6 +14,7 @@ import com.titanejstudios.tuner.data.SmartCategories
 import com.titanejstudios.tuner.data.buildCatIndex
 import com.titanejstudios.tuner.data.browseRows
 import com.titanejstudios.tuner.integrations.Plex
+import com.titanejstudios.tuner.openSiloInfo
 import com.titanejstudios.tuner.plexCatalogue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -75,7 +76,10 @@ internal fun <T> rememberCatIndex(info: PhoneCatalogueInfo<T>, all: List<T>, nam
     val hidden = vm.vodHiddenCats
     val christmas = facts.christmas
     val halloween = facts.halloween
-    LaunchedEffect(all, plex, version, hidden, christmas, halloween, who) {
+    // Not on kids' profiles (Silo isn't there at all).
+    val silo = if (vm.activeProfile.kids || !info.withSilo) com.titanejstudios.tuner.integrations.SiloTitles.NONE else vm.media.titles
+    LaunchedEffect(Unit) { vm.media.loadTitles() }
+    LaunchedEffect(all, plex, silo, version, hidden, christmas, halloween, who) {
         if (all.isEmpty()) return@LaunchedEffect
         // What's known about each title first, or the categories are worked out twice.
         // (Reading it moves the version on, which starts this again.)
@@ -83,10 +87,10 @@ internal fun <T> rememberCatIndex(info: PhoneCatalogueInfo<T>, all: List<T>, nam
         if (facts.version != version) return@LaunchedEffect
         // If it ever fails (short of memory, say), keep what's there – the provider's lists still work.
         withContext(Dispatchers.Default) {
-            val key = listOf(plex, version, hidden, christmas, halloween)
+            val key = listOf(plex, silo, version, hidden, christmas, halloween)
             mem.index(all, who, key) ?: runCatching {
                 val t0 = android.os.SystemClock.elapsedRealtime()
-                buildCatIndex(all, plex, info.isSeries, nameOf, categoryOf, hidden, christmas, halloween) { k -> facts.getKey(k) }.also {
+                buildCatIndex(all, plex, info.isSeries, nameOf, categoryOf, hidden, christmas, halloween, silo.of(info.isSeries)) { k -> facts.getKey(k) }.also {
                     mem.keepIndex(all, who, key, plex, it)
                     com.titanejstudios.tuner.data.AppLog.info("Speed: ${if (info.isSeries) "series" else "films"} sorted into categories in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
                 }
@@ -110,10 +114,12 @@ internal fun <T> sortCells(
     fun name(c: Cell<T>) = when (c) {
         is Cell.Own -> SmartCategories.parse(nameOf(c.v)).first.lowercase()
         is Cell.Px -> c.e.title.lowercase()
+        is Cell.Ms -> c.i.name.lowercase()
     }
     fun year(c: Cell<T>): Int = when (c) {
         is Cell.Own -> SmartCategories.parse(nameOf(c.v)).second?.toIntOrNull() ?: 0
         is Cell.Px -> c.e.year?.toIntOrNull() ?: 0
+        is Cell.Ms -> c.i.year ?: 0
     }
     fun <K : Comparable<K>> keyed(key: (Cell<T>) -> K, desc: Boolean): List<Cell<T>> {
         val k = cells.map { it to key(it) }
@@ -122,12 +128,14 @@ internal fun <T> sortCells(
     fun rated(c: Cell<T>): Double = when (c) {
         is Cell.Own -> RatingRules.order(info.ratingValue(c.v), facts.get(nameOf(c.v), info.isSeries)?.votes)
         is Cell.Px -> RatingRules.order(c.e.score ?: 0.0, facts.get(c.e.title + (c.e.year?.let { " ($it)" } ?: ""), info.isSeries)?.votes)
+        is Cell.Ms -> RatingRules.order(c.i.score ?: 0.0, facts.get(c.i.name + (c.i.year?.let { " ($it)" } ?: ""), info.isSeries)?.votes)
     }
     return when (sort) {
         "new" -> {
-            val (own, px) = cells.partition { it is Cell.Own }
+            val (own, others) = cells.partition { it is Cell.Own }
+            val (silo, px) = others.partition { it is Cell.Ms }
             own.map { c -> c to ((c as? Cell.Own<T>)?.let { addedOrder(info.idOf(it.v)) } ?: 0L) }
-                .sortedByDescending { it.second }.map { it.first } + px
+                .sortedByDescending { it.second }.map { it.first } + px + silo.sortedByDescending { (it as Cell.Ms).i.addedMs }
         }
         "rating" -> byKey(cells) { rated(it) }
         "year" -> keyed({ year(it) }, desc = true)
@@ -142,6 +150,7 @@ internal fun <T> CellTile(cell: Cell<T>, vm: com.titanejstudios.tuner.TunerViewM
     when (cell) {
         is Cell.Own -> tile(cell.v, modifier)
         is Cell.Px -> if (vm != null) PlexResultTile(vm, cell.e, modifier)
+        is Cell.Ms -> if (vm != null) SiloTile(vm, cell.i, modifier)
     }
 }
 
@@ -189,6 +198,33 @@ internal fun rememberRatingsTick(vm: com.titanejstudios.tuner.TunerViewModel, on
 internal fun ratingsProgressText(vm: com.titanejstudios.tuner.TunerViewModel, sort: String): String? =
     vm.ratingsLeft.takeIf { sort == "rating" && it > 0 }?.let { String.format(java.util.Locale.UK, "Getting ratings… %,d to go", it) }
 
+/** One from your Silo server, as a poster: its info card, with ▶ Play or ▶ Episodes. */
+@Composable
+internal fun SiloTile(vm: com.titanejstudios.tuner.TunerViewModel, i: com.titanejstudios.tuner.integrations.MediaServer.Item, modifier: Modifier) {
+    PosterCard(
+        title = i.name + (i.year?.let { " ($it)" } ?: ""), image = i.image, caption = "Silo", progress = null,
+        onClick = { vm.openSiloInfo(i) }, modifier = modifier, yours = true,
+    )
+}
+
+/**
+ * A row's tiles: Silo's among your provider's (every third), not after all of them, where a row of 20
+ * would never reach them.
+ */
+internal fun <T> mixedRow(cells: List<Cell<T>>, most: Int = 20): List<Cell<T>> {
+    val (silo, rest) = cells.partition { it is Cell.Ms }
+    if (silo.isEmpty() || rest.isEmpty()) return cells.take(most)
+    val out = ArrayList<Cell<T>>(most)
+    val a = rest.iterator()
+    val b = silo.iterator()
+    while (out.size < most && (a.hasNext() || b.hasNext())) out += if ((out.size % 3 == 2 && b.hasNext()) || !a.hasNext()) b.next() else a.next()
+    return out
+}
+
+/** Recently added: your provider's newest with Silo's newest among them. */
+internal fun <T> recentCells(recent: List<T>, index: CatIndex<T>?): List<Cell<T>> =
+    mixedRow(recent.map<T, Cell<T>> { Cell.Own(it) } + index?.siloAll.orEmpty().sortedByDescending { it.addedMs }.take(15).map<com.titanejstudios.tuner.integrations.MediaServer.Item, Cell<T>> { Cell.Ms(it) }, 30)
+
 /** The titles of yours (not Plex's) among [cells]. */
 internal fun <T> ownOf(cells: List<Cell<T>>): List<T> = cells.mapNotNull { (it as? Cell.Own<T>)?.v }
 
@@ -214,7 +250,7 @@ internal fun <T> rememberBrowseRows(index: CatIndex<T>?, all: List<T>, info: Pho
     val mem = info.vm.browseMemory(info.isSeries)
     return rememberInBackground(index, all, initial = mem.rows(index).orEmpty()) {
         index?.let { ix ->
-            mem.rows(ix) ?: browseRows(ix.cats).associate { c -> c.id to sortCells(ix.cells(c.id, all), "new", info, nameOf).take(20) }.also { mem.keepRows(ix, it) }
+            mem.rows(ix) ?: browseRows(ix.cats).associate { c -> c.id to mixedRow(sortCells(ix.cells(c.id, all), "new", info, nameOf)) }.also { mem.keepRows(ix, it) }
         }.orEmpty()
     }
 }

@@ -169,6 +169,24 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         return items to total
     }
 
+    /**
+     * Every film (or show), newest added first, up to [most]: a page at a time, waiting between them
+     * while [busy] (something's playing). Fails as a whole, so half a library isn't taken for all of it.
+     */
+    fun titles(s: MediaServer.Server, series: Boolean, most: Int, busy: () -> Boolean = { false }): List<MediaServer.Item> {
+        val out = ArrayList<MediaServer.Item>()
+        var cursor: String? = null
+        while (out.size < most) {
+            while (busy()) Thread.sleep(5_000)
+            val o = JSONObject(get(s, "/api/v2/catalog?type=${if (series) "series" else "movie"}&sort=-added_at&limit=200&poster_width=300&skip_total=true" + (cursor?.let { "&cursor=${enc(it)}" } ?: "")))
+            // (Only what a poster needs: thousands of descriptions would fill a TV stick's memory.)
+            objects(o.optJSONArray("items")).mapNotNullTo(out) { c -> item(s, c)?.takeIf { it.isSeries == series }?.copy(overview = null, backdrop = null) }
+            val page = o.optJSONObject("page")
+            cursor = page?.optString("next_cursor")?.takeIf { page.optBoolean("has_more") && it.isNotBlank() && it != cursor } ?: break
+        }
+        return out.distinctBy { it.id }.take(most)
+    }
+
     fun episodes(s: MediaServer.Server, seriesId: String): List<MediaServer.Item> {
         val seasons = objects(JSONObject(get(s, "/api/v2/catalog/series/${enc(seriesId)}/seasons")).optJSONArray("items"))
             .sortedBy { if (it.optBoolean("is_specials")) 9_999 else it.optInt("season_number") }
@@ -418,11 +436,15 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
             overview = c.optString("overview").ifBlank { null },
             image = (c.optString("series_poster_url").takeIf { episode && it.isNotBlank() } ?: c.optString("poster_url").ifBlank { null })?.let { abs(s, it) },
             backdrop = c.optString("backdrop_url").ifBlank { null }?.let { abs(s, it) },
-            positionMs = (c.optDouble("position_seconds", 0.0) * 1000).toLong(),
+            // (A title's own page has where you got to under "user_data".)
+            positionMs = ((if (c.has("position_seconds")) c else c.optJSONObject("user_data") ?: c).optDouble("position_seconds", 0.0) * 1000).toLong(),
             durationMs = (c.optDouble("duration_seconds", 0.0) * 1000).toLong().takeIf { it > 0 } ?: c.optLong("runtime") * 60_000L,
             played = state?.optBoolean("played") == true,
             lastPlayedMs = parseTime(c.optString("progress_updated_at")),
             rating = c.optString("content_rating").ifBlank { null },
+            genres = c.optJSONArray("genres")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty(),
+            score = c.optDouble("rating_imdb", 0.0).takeIf { it > 0 } ?: c.optDouble("rating_tmdb", 0.0).takeIf { it > 0 },
+            addedMs = parseTime(c.optString("added_at")),
         )
     }
 

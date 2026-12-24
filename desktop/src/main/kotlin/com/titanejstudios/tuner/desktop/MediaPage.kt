@@ -87,6 +87,13 @@ fun MediaPage(app: AppState) {
         episodes = null
         scope.launch { episodes = withContext(Dispatchers.IO) { runCatching { app.media.episodes(s, id) }.getOrDefault(emptyList()) } }
     }
+    // Picked from Films, Series or an actor's page.
+    LaunchedEffect(app.openMediaShow) {
+        app.openMediaShow?.let {
+            openShow(it)
+            app.openMediaShow = null
+        }
+    }
     fun menuFor(i: MediaServer.Item, refresh: () -> Unit = {}): List<Pair<String, () -> Unit>> = buildList {
         if (i.isSeries) return@buildList
         add("⏮ From the start" to { app.playMedia(i, fromStart = true) })

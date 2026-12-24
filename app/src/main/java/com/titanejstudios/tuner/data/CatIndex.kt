@@ -1,5 +1,6 @@
 package com.titanejstudios.tuner.data
 
+import com.titanejstudios.tuner.integrations.MediaServer
 import com.titanejstudios.tuner.integrations.Plex
 
 // Flicker's own categories for Films & TV, worked out the same way on the TV, phone and Windows app.
@@ -8,6 +9,8 @@ import com.titanejstudios.tuner.integrations.Plex
 sealed class Cell<out T> {
     class Own<out T>(val v: T) : Cell<T>()
     class Px(val e: Plex.Entry) : Cell<Nothing>()
+    /** One from your Silo server. */
+    class Ms(val i: MediaServer.Item) : Cell<Nothing>()
 }
 
 /**
@@ -22,12 +25,15 @@ class CatIndex<T>(
     val plexAll: List<Plex.Entry>,
     /** Second copies of a title you already have (same name and year): shown once, not twice. */
     val dupes: Set<T> = emptySet(),
+    /** Silo titles neither your provider nor your Plex has, per category and all of them. */
+    val silo: Map<String, List<MediaServer.Item>> = emptyMap(),
+    val siloAll: List<MediaServer.Item> = emptyList(),
 ) {
     fun label(id: String): String = cats.firstOrNull { it.id == id }?.label ?: id.substringAfter(':')
 
     fun cells(id: String, all: List<T>): List<Cell<T>> =
-        if (id == ALL_ID) (if (dupes.isEmpty()) all else all.filter { it !in dupes }).map<T, Cell<T>> { Cell.Own(it) } + plexAll.map<Plex.Entry, Cell<T>> { Cell.Px(it) }
-        else own[id].orEmpty().map<T, Cell<T>> { Cell.Own(it) } + plex[id].orEmpty().map<Plex.Entry, Cell<T>> { Cell.Px(it) }
+        if (id == ALL_ID) (if (dupes.isEmpty()) all else all.filter { it !in dupes }).map<T, Cell<T>> { Cell.Own(it) } + plexAll.map<Plex.Entry, Cell<T>> { Cell.Px(it) } + siloAll.map<MediaServer.Item, Cell<T>> { Cell.Ms(it) }
+        else own[id].orEmpty().map<T, Cell<T>> { Cell.Own(it) } + plex[id].orEmpty().map<Plex.Entry, Cell<T>> { Cell.Px(it) } + silo[id].orEmpty().map<MediaServer.Item, Cell<T>> { Cell.Ms(it) }
 
     companion object {
         const val ALL_ID = "All"
@@ -48,6 +54,7 @@ fun <T> buildCatIndex(
     hidden: Set<String>,
     christmas: Set<String>,
     halloween: Set<String>,
+    silo: List<MediaServer.Item> = emptyList(),
     factsOf: (String) -> com.titanejstudios.tuner.data.TitleFacts?,
 ): CatIndex<T> {
     val cal = java.util.Calendar.getInstance()
@@ -107,11 +114,27 @@ fun <T> buildCatIndex(
         }
         if (!yours && firstCopy) plexAll += e
     }
+    // Silo's: the ones you don't already have here (each once, if two servers have it).
+    val siloBy = HashMap<String, MutableList<MediaServer.Item>>()
+    val siloAll = ArrayList<MediaServer.Item>()
+    for (m in silo) {
+        val (t, _) = SmartCategories.parse(m.name)
+        val norm = SmartCategories.norm(t)
+        if (norm in ownTitles || !seen.add(norm + "|" + (m.year ?: ""))) continue
+        val item = SmartCategories.Item(
+            name = t, year = m.year, providerCategory = null,
+            facts = factsOf(SmartCategories.key(t, m.year, isSeries)),
+            plexGenres = m.genres, seasonKey = SmartCategories.key(t, null, isSeries),
+        )
+        for (tag in SmartCategories.tagsOf(item, nowYear, christmas, halloween)) siloBy.getOrPut(tag) { ArrayList() }.add(m)
+        siloAll += m
+    }
     val counts = HashMap<String, Int>()
     own.forEach { (k, v) -> counts[k] = v.size }
     plexBy.forEach { (k, v) -> counts[k] = (counts[k] ?: 0) + v.size }
+    siloBy.forEach { (k, v) -> counts[k] = (counts[k] ?: 0) + v.size }
     val cats = SmartCategories.build(counts, month, hidden)
-    return CatIndex(cats, own, plexBy, plexAll, dupes)
+    return CatIndex(cats, own, plexBy, plexAll, dupes, siloBy, siloAll)
 }
 
 /** Categories that make good rows on the Films & TV page (seasonal first, then new, genres, family, 4K). */

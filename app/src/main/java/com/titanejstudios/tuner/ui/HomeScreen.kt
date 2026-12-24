@@ -379,6 +379,7 @@ private fun trendingCard(vm: TunerViewModel, item: com.titanejstudios.tuner.Tren
     val where = when {
         item.plex != null -> "On your Plex" + (item.plex.library?.let { " · $it" } ?: "")
         item.film != null -> "In Films & TV"
+        item.silo != null -> "On your Silo"
         item.series != null -> "In Series"
         else -> "Not in your library · OK for info and trailer"
     }

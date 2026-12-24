@@ -14,6 +14,9 @@ import com.titanejstudios.tuner.chooseLikePickFromBrowse
 import com.titanejstudios.tuner.addWatchFor
 import com.titanejstudios.tuner.trailerKeyFor
 import com.titanejstudios.tuner.loadStreamingRows
+import com.titanejstudios.tuner.openSiloGoing
+import com.titanejstudios.tuner.siloCopy
+import com.titanejstudios.tuner.withSilo
 import com.titanejstudios.tuner.haTickOff
 import com.titanejstudios.tuner.refreshHaWatchlist
 import androidx.compose.foundation.background
@@ -835,6 +838,8 @@ internal class PhoneCatalogueInfo<T>(
     /** The provider's own rating (to pick which titles to look up first). */
     val providerRating: (T) -> String?,
     val isSeries: Boolean,
+    /** Silo's titles among them (not on a mood's page, which has its own pick of titles). */
+    val withSilo: Boolean = true,
 )
 
 private const val BROWSE = "Browse"
@@ -943,7 +948,10 @@ private fun <T> PhoneCatalogue(
                 }
                 Spacer(Modifier.height(8.dp))
                 val plexExtra = if (query.isBlank()) emptyList() else plexOnly(plexFound.orEmpty(), grid.mapNotNull { (it as? Cell.Own<T>)?.v }.map(nameOf))
-                if (grid.isEmpty() && plexExtra.isEmpty()) CenterMessage(if (gridCalc == null) "Sorting…" else if (query.isNotBlank() && plexFound == null) "Searching…" else "Nothing found")
+                val siloExtra = remember(vm.media.titles, query, grid, plexExtra) {
+                    if (query.isBlank()) emptyList() else siloOnly(vm, query, info.isSeries, grid.mapNotNull { (it as? Cell.Own<T>)?.v }.map(nameOf) + plexExtra.map { it.title })
+                }
+                if (grid.isEmpty() && plexExtra.isEmpty() && siloExtra.isEmpty()) CenterMessage(if (gridCalc == null) "Sorting…" else if (query.isNotBlank() && plexFound == null) "Searching…" else "Nothing found")
                 else LazyVerticalGrid(
                     columns = GridCells.Adaptive(104.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -954,6 +962,10 @@ private fun <T> PhoneCatalogue(
                     if (plexExtra.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) { Text("On your Plex", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
                         items(plexExtra.size) { i -> PlexResultTile(vm, plexExtra[i], Modifier) }
+                    }
+                    if (siloExtra.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) { Text("On your Silo", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)) }
+                        items(siloExtra.size) { i -> SiloTile(vm, siloExtra[i], Modifier) }
                     }
                 }
             }
@@ -967,12 +979,13 @@ private fun <T> PhoneCatalogue(
                 }
                 val top = rememberTopRated(info, all, nameOf)
                 val rowCells = rememberBrowseRows(index, all, info, nameOf)
-                val rowsMap = if (vm.activeProfile.kids) emptyMap() else if (info.isSeries) vm.streamRowsSeries else vm.streamRowsFilms
+                val rowsMap = rememberStreamRows(vm, info.isSeries)
                 val hero = remember(rowsMap) { heroPicks(rowsMap) }
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
                     if (hero.isNotEmpty()) item(key = "hero") { StreamHero(vm, hero, compact = true) }
                     val plexGoing = vm.myPlexItems.filter { (it.subtitle?.let { t -> Regex("^S\\d+ E\\d+").containsMatchIn(t) } == true) == info.isSeries }
-                    if (continueEntries.isNotEmpty() || plexGoing.isNotEmpty()) {
+                    val siloGoing = siloCarryOn(vm, info.isSeries)
+                    if (continueEntries.isNotEmpty() || plexGoing.isNotEmpty() || siloGoing.isNotEmpty()) {
                         item(key = "h-cont") { RowTitle("Carry on watching", null) }
                         item(key = "r-cont") {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -984,6 +997,7 @@ private fun <T> PhoneCatalogue(
                                         onClick = { vm.openPlexItemInfo(it) }, modifier = Modifier.width(112.dp),
                                     )
                                 }
+                                items(siloGoing.size) { si -> SiloGoingTile(vm, siloGoing[si], Modifier.width(112.dp)) }
                                 items(continueEntries.size) { ci -> val e = continueEntries[ci]
                                     PosterCard(
                                         title = e.title, image = e.poster,
@@ -1024,7 +1038,16 @@ private fun <T> PhoneCatalogue(
                         }
                     }
                     smartRows.filter { it.section == com.titanejstudios.tuner.data.SmartCategories.SEC_TOP }.forEach { cellRow(it.id, it.label) }
-                    row("Recently added", recent) { sort = "new"; category = ALL_ITEMS }
+                    val newest = recentCells(recent, index)
+                    if (newest.isNotEmpty()) {
+                        val n = rowNo++
+                        item(key = "h$n") { RowTitle("Recently added") { sort = "new"; category = ALL_ITEMS } }
+                        item(key = "r$n") {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(newest.size) { i -> CellTile(newest[i], vm, tile, Modifier.width(112.dp)) }
+                            }
+                        }
+                    }
                     row("Top rated", top) { sort = "rating"; category = ALL_ITEMS }
                     smartRows.filter { it.section != com.titanejstudios.tuner.data.SmartCategories.SEC_TOP }.forEach { cellRow(it.id, it.label) }
                 }
@@ -1099,7 +1122,7 @@ fun LibraryScreen(vm: TunerViewModel) {
         tintOn = vm.tintFromPicture,
         compact = compactLayout(vm),
         // Highest rated: IMDb/TMDB only (Plex's, or looked up) – never a Rotten Tomatoes percentage.
-        phone = PhoneCatalogueInfo(vm, { it.key }, { t -> t.plex?.score ?: vm.ratingValueFor(t.title, shows, t.film?.rating ?: t.series?.rating) }, { null }, isSeries = shows),
+        phone = PhoneCatalogueInfo(vm, { it.key }, { t -> t.plex?.score ?: vm.ratingValueFor(t.title, shows, t.film?.rating ?: t.series?.rating) }, { null }, isSeries = shows, withSilo = vm.libraryMood == null),
         filmsSeries = false,
     )
 }
@@ -1296,7 +1319,7 @@ internal fun StreamHeroCard(
                 },
             ) {
                 PillButton(
-                    if (yours) (if (p.show != null || p.plex?.isShow == true) "▶ Open" else "▶ Play") else "🔎 Watch for",
+                    if (yours) (if (p.show != null || p.plex?.isShow == true || p.silo?.isSeries == true) "▶ Open" else "▶ Play") else "🔎 Watch for",
                     { onPrimary(p) },
                     if (playFocus != null) Modifier.focusRequester(playFocus) else Modifier,
                     compact = true, selected = true,
@@ -1396,8 +1419,7 @@ private fun <T> TvBrowse(
     var haHold by remember { mutableStateOf<com.titanejstudios.tuner.LikePick?>(null) }
     LaunchedEffect(Unit) { vm.refreshHaWatchlist() }
     LaunchedEffect(Unit) { vm.loadTrending() }
-    // (Not on kids' profiles, even if a grown-up's was open before.)
-    val rowsMap = if (vm.activeProfile.kids) emptyMap() else if (info.isSeries) vm.streamRowsSeries else vm.streamRowsFilms
+    val rowsMap = rememberStreamRows(vm, info.isSeries)
     val hero = remember(rowsMap) { heroPicks(rowsMap) }
     LaunchedEffect(all) {
         if (all.isEmpty()) return@LaunchedEffect
@@ -1481,7 +1503,8 @@ private fun <T> TvBrowse(
         Spacer(Modifier.height(12.dp))
         if (query.isNotBlank()) {
             val plexExtra = plexOnly(plexFound.orEmpty(), found.map(nameOf))
-            if (found.isEmpty() && plexExtra.isEmpty()) {
+            val siloExtra = remember(vm.media.titles, query, found, plexExtra) { siloOnly(vm, query, info.isSeries, found.map(nameOf) + plexExtra.map { it.title }) }
+            if (found.isEmpty() && plexExtra.isEmpty() && siloExtra.isEmpty()) {
                 CenterMessage(if (plexFound == null || loading != null) "Searching…" else "Nothing found for \"$query\"")
             } else LazyVerticalGrid(
                 columns = GridCells.Adaptive(112.dp),
@@ -1493,6 +1516,10 @@ private fun <T> TvBrowse(
                 if (plexExtra.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) { Text("On your Plex", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
                     items(plexExtra.size) { i -> PlexResultTile(vm, plexExtra[i], Modifier) }
+                }
+                if (siloExtra.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { Text("On your Silo", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
+                    items(siloExtra.size) { i -> SiloTile(vm, siloExtra[i], Modifier) }
                 }
                 if (plexFound == null) item(span = { GridItemSpan(maxLineSpan) }) { Text("Looking on your Plex…", color = TunerColors.TextSecondary, fontSize = 14.sp) }
             }
@@ -1510,7 +1537,8 @@ private fun <T> TvBrowse(
         LazyColumn(Modifier.fillMaxSize().focusRequester(rowsFocus), state = listState, verticalArrangement = Arrangement.spacedBy(ROW_GAP), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
             // Carry on watching: your provider's and your Plex's, part-watched.
             val plexGoing = vm.myPlexItems.filter { (it.subtitle?.let { s -> Regex("^S\\d+ E\\d+").containsMatchIn(s) } == true) == info.isSeries }
-            if (continueEntries.isNotEmpty() || plexGoing.isNotEmpty()) {
+            val siloGoing = siloCarryOn(vm, info.isSeries)
+            if (continueEntries.isNotEmpty() || plexGoing.isNotEmpty() || siloGoing.isNotEmpty()) {
                 item(key = "h-cont") { RowHeading("Carry on watching", 20.sp) }
                 item(key = "r-cont") {
                     PosterRow(12.dp) {
@@ -1525,6 +1553,7 @@ private fun <T> TvBrowse(
                                 heroNote = it.subtitle?.substringBefore("  ")?.takeIf { info.isSeries }, yours = true,
                             )
                         }
+                        items(siloGoing.size) { si -> SiloGoingTile(vm, siloGoing[si], Modifier.width(tileWidth)) }
                         items(continueEntries.size) { ci ->
                             val e = continueEntries[ci]
                             PosterCard(
@@ -1566,7 +1595,16 @@ private fun <T> TvBrowse(
                 }
             }
             smartRows.filter { it.section == com.titanejstudios.tuner.data.SmartCategories.SEC_TOP }.forEach { cellRow(it.id, it.label) }
-            row("Recently added", recent)
+            val newest = recentCells(recent, index)
+            if (newest.isNotEmpty()) {
+                val n = rowNo++
+                item(key = "h$n") { RowHeading("Recently added", 20.sp) }
+                item(key = "r$n") {
+                    PosterRow(12.dp) {
+                        items(newest.size) { i -> CellTile(newest[i], vm, tile, Modifier.width(tileWidth)) }
+                    }
+                }
+            }
             row("Top rated", top)
             smartRows.filter { it.section != com.titanejstudios.tuner.data.SmartCategories.SEC_TOP }.forEach { cellRow(it.id, it.label) }
         }
@@ -1614,6 +1652,39 @@ internal fun rememberPlexMatches(vm: TunerViewModel, query: String, series: Bool
     return found
 }
 
+/** Silo's for [query] that aren't among [haveNames]. */
+internal fun siloOnly(vm: TunerViewModel, query: String, series: Boolean, haveNames: List<String>): List<com.titanejstudios.tuner.integrations.MediaServer.Item> {
+    if (vm.activeProfile.kids) return emptyList()
+    val have = haveNames.map(::searchKey).toSet()
+    return vm.media.titles.search(query, series).filter { searchKey(it.name) !in have }.distinctBy { searchKey(it.name) + "|" + it.year }
+}
+
+/** Part-watched on your Silo (and the next episode of its shows), for Carry on watching. */
+internal fun siloCarryOn(vm: TunerViewModel, series: Boolean): List<com.titanejstudios.tuner.integrations.MediaServer.Item> {
+    if (vm.activeProfile.kids) return emptyList()
+    val silos = vm.media.servers.filter { it.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND }.map { it.id }
+    return if (silos.isEmpty()) emptyList() else vm.media.resume.filter { it.serverId in silos && (it.type == "Episode") == series && (series || it.type == "Movie") }
+}
+
+@Composable
+internal fun SiloGoingTile(vm: TunerViewModel, i: com.titanejstudios.tuner.integrations.MediaServer.Item, modifier: Modifier) {
+    val where = if (i.type == "Episode" && i.season != null && i.episode != null) "S${i.season} E${i.episode}" else null
+    PosterCard(
+        title = i.seriesName?.takeIf { i.type == "Episode" } ?: i.name, image = i.image,
+        caption = listOfNotNull(where, "Silo").joinToString(" · "),
+        progress = if (i.durationMs > 0 && i.positionMs > 0) i.positionMs.toFloat() / i.durationMs else null,
+        onClick = { vm.openSiloGoing(i) }, modifier = modifier, heroNote = where, yours = true,
+    )
+}
+
+/** The Top 10 and Popular on… rows, with your Silo copies marked. Not on kids' profiles, even if a grown-up's was open before. */
+@Composable
+internal fun rememberStreamRows(vm: TunerViewModel, series: Boolean): Map<com.titanejstudios.tuner.integrations.Tmdb.Service, com.titanejstudios.tuner.StreamRow> {
+    val rows = if (series) vm.streamRowsSeries else vm.streamRowsFilms
+    val kids = vm.activeProfile.kids
+    return remember(rows, vm.media.titles, kids) { if (kids) emptyMap() else rows.mapValues { vm.withSilo(it.value) } }
+}
+
 /** Plex results that aren't already among your provider's ([haveNames]). */
 internal fun plexOnly(plex: List<com.titanejstudios.tuner.integrations.Plex.Entry>, haveNames: List<String>): List<com.titanejstudios.tuner.integrations.Plex.Entry> {
     val have = haveNames.map(::searchKey).toSet()
@@ -1639,7 +1710,7 @@ internal fun trendingPicks(vm: TunerViewModel, series: Boolean): List<com.titane
         val tr = t.trend
         com.titanejstudios.tuner.LikePick(
             part = com.titanejstudios.tuner.integrations.Tmdb.Part(tr.title, tr.year, tr.poster, tr.backdrop, tr.overview, tr.rating),
-            series = series, film = t.film, show = t.series, onTv = null, plex = t.plex,
+            series = series, film = t.film, show = t.series, onTv = null, plex = t.plex, silo = t.silo ?: vm.siloCopy(tr.title, tr.year, series),
         )
     }
 
