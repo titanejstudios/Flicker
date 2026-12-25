@@ -513,9 +513,16 @@ private fun TunerApp(vm: TunerViewModel) {
                 kotlinx.coroutines.delay(1_900)
                 intro.value = false
             }
+            // Ready: the bar fills to 100% before Home takes over.
+            val splashGone = remember { androidx.compose.runtime.mutableStateOf(vm.readyForUse) }
+            LaunchedEffect(vm.readyForUse) {
+                if (!vm.readyForUse || splashGone.value) return@LaunchedEffect
+                if (!intro.value) kotlinx.coroutines.delay(com.titanejstudios.tuner.ui.SPLASH_FINISH_MS)
+                splashGone.value = true
+            }
             if (intro.value && vm.sources.isNotEmpty()) {
                 com.titanejstudios.tuner.ui.FlickerSplash(vm, greet = false)
-            } else if (vm.screen == Screen.Home && !vm.readyForUse && vm.sources.isNotEmpty()) {
+            } else if (vm.screen == Screen.Home && !splashGone.value && vm.sources.isNotEmpty()) {
                 com.titanejstudios.tuner.ui.FlickerSplash(vm)
             }
             if (vm.saverOn) com.titanejstudios.tuner.ui.ArtScreensaver(vm)

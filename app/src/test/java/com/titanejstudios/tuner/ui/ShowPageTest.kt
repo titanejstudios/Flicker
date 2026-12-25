@@ -127,6 +127,14 @@ class ShowPageTest {
     }
 
     @Test
+    fun startUpBarOnlyGoesForwardAndEndsFull() {
+        val steps = (0..4).flatMap { listOf(splashTarget(it, 0f), splashTarget(it, 1f)) }
+        assertEquals(steps.sorted(), steps)
+        assertEquals(1f, steps.last(), 0f)
+        assertTrue(splashTarget(3, 1f) < 1f)
+    }
+
+    @Test
     fun timesAndDatesInWords() {
         assertEquals("27 min", minutesText(27 * 60_000L))
         assertEquals("1 hr", minutesText(60 * 60_000L))
