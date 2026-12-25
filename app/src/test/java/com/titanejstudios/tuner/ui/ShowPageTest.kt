@@ -1,13 +1,14 @@
 package com.titanejstudios.tuner.ui
 
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.titanejstudios.tuner.data.EpMark
 import com.titanejstudios.tuner.data.ShowCopies
@@ -46,21 +47,30 @@ class ShowPageTest {
         null, null, done, progress, "msep|$n", {}, null,
     )
 
-    private fun page(started: Boolean, seasons: List<Int> = listOf(1)) = compose.setContent {
-        val main = remember { FocusRequester() }
+    private val main = FocusRequester()
+
+    private fun page(started: Boolean, seasons: List<Int> = listOf(1), rows: List<ShowRow>? = null, upTo: Int = if (started) 2 else 1) {
+        compose.setContent { Page(started, seasons, rows, upTo) }
+        compose.waitForIdle()
+        // (As the app does: once the page has been drawn.)
+        compose.runOnIdle { main.requestFocus() }
+        compose.waitForIdle()
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun Page(started: Boolean, seasons: List<Int>, rows: List<ShowRow>?, upTo: Int) {
         ShowPageLayout(
             facts = ShowFacts("A Great Big Show", "15", "2026  ·  IMDb 7.4  ·  Comedy, Travel", "Two friends set off round the world with a very long list. ".repeat(5)),
             loading = false, status = if (started) "1 of 4 watched  ·  from Silo" else "4 episodes  ·  from Silo", progress = if (started) 0.25f else null,
             mainLabel = if (started) "▶ Resume S1 E2 · 14 min left" else "▶ Play S1 E1", onMain = {}, onFromStart = if (started) ({}) else null,
             inMyList = false, onMyList = {}, onWatched = {}, onTrailer = {}, seasons = seasons, season = 1, onSeason = {},
-            rows = listOf(
+            rows = rows ?: listOf(
                 row(1, "The first one", "27 min  ·  3 Nov 2026", done = started),
                 row(2, "The second one", "33 min  ·  10 Nov 2026", progress = if (started) 0.6f else null),
                 row(3, "The third one", "29 min"), row(4, "The fourth one", "37 min"),
             ),
-            upTo = ShowCopies.key(1, if (started) 2 else 1), list = rememberLazyListState(), mainFocus = main, restorer = rememberFocusRestorer(),
+            upTo = ShowCopies.key(1, upTo), list = rememberLazyListState(), mainFocus = main, restorer = rememberFocusRestorer(),
         )
-        androidx.compose.runtime.LaunchedEffect(Unit) { main.requestFocus() }
     }
 
     @Test
@@ -88,6 +98,21 @@ class ShowPageTest {
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/show_page_phone.png")
         for (t in listOf("A Great Big Show", "14 min left", "From the very start", "Trailer", "1. The first one")) onScreen(t)
+    }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test
+    fun downGoesToTheEpisodeYoureUpTo() {
+        page(started = true, rows = (1..20).map { row(it, "Number $it", "30 min") }, upTo = 16)
+        compose.onNodeWithText("16. Number 16").assertDoesNotExist()
+        compose.onNode(androidx.compose.ui.test.isFocused()).performKeyInput { pressKey(androidx.compose.ui.input.key.Key.DirectionDown) }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/show_page_up_to.png")
+        onScreen("16. Number 16")
+        val row = compose.onNode(androidx.compose.ui.test.isFocused()).fetchSemanticsNode().boundsInRoot
+        val name = compose.onNodeWithText("16. Number 16", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("the highlight is at $row, episode 16 at $name", name.top >= row.top && name.bottom <= row.bottom)
     }
 
     @Test
