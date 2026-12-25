@@ -68,6 +68,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -204,6 +205,13 @@ object TunerColors {
         AccentSoft = androidx.compose.ui.graphics.lerp(Panel, a, 0.42f)
     }
     val TextPrimary = Color(0xFFFFFFFF)
+
+    /** White or near-black, whichever reads better on [background] (white washes out on a pale highlight). */
+    fun wordsOn(background: Color): Color {
+        val l = background.luminance() + 0.05f
+        return if (1.05f / l >= l / (DarkWords.luminance() + 0.05f)) Color.White else DarkWords
+    }
+    private val DarkWords = Color(0xFF050608)
     val Gold = Color(0xFFFFC94A)
     val Error = Color(0xFFFF6B6B)
     val NowLine = Color(0xFFFF3B5C)
@@ -460,6 +468,8 @@ fun PillButton(
     selected: Boolean = false,
     compact: Boolean = false,
     onLongClick: (() -> Unit)? = null,
+    /** Dark words when the highlight's a pale colour (the show page). */
+    readable: Boolean = false,
 ) {
     FocusSurface(
         onClick = onClick,
@@ -474,7 +484,12 @@ fun PillButton(
         GlyphLabel(
             text,
             modifier = Modifier.padding(horizontal = if (compact) 15.dp else 22.dp),
-            color = if (focused || selected) Color.White else TunerColors.TextSecondary,
+            color = when {
+                readable && focused -> TunerColors.wordsOn(TunerColors.Accent)
+                readable && selected -> TunerColors.wordsOn(TunerColors.AccentSoft)
+                focused || selected -> Color.White
+                else -> TunerColors.TextSecondary
+            },
             fontSize = if (compact) 15.sp else 16.sp,
             fontWeight = FontWeight.SemiBold,
         )

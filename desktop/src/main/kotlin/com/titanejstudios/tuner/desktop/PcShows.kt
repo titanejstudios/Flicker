@@ -252,7 +252,10 @@ fun ShowMainButton(app: AppState, page: ShowPage) {
     val watched = real.count { page.marks[it]?.done == true }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Pill(next.label, selected = true) { app.shows.play(next.key, fromStart = next.positionMs == 0L) }
-        Pill("⏮ From the very start") { real.firstOrNull()?.let { app.shows.play(it, fromStart = true) } }
+        // (Not when the main button does exactly that.)
+        real.firstOrNull()?.takeUnless { it == next.key && next.positionMs == 0L }?.let { first ->
+            Pill("⏮ From the very start") { app.shows.play(first, fromStart = true) }
+        }
         Text(
             (if (watched >= real.size) "✓ All ${real.size} episodes watched" else if (watched == 0) "${real.size} episodes" else "$watched of ${real.size} watched") +
                 (app.shows.placeOf(c, next.key)?.let { "  ·  from $it" } ?: ""),

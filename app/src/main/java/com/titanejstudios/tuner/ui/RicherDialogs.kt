@@ -244,7 +244,8 @@ fun SeriesProgress(
     /** The main button: "▶ Resume S7 E16", "▶ Play next: S7 E17"… and where from ("Silo"). */
     mainLabel: String?,
     onMain: (() -> Unit)?,
-    onFromStart: () -> Unit,
+    /** Null: nothing's been watched, so the main button does that already. */
+    onFromStart: (() -> Unit)?,
     modifier: Modifier = Modifier,
     from: String? = null,
     /** Highlighted when the page opens. */
@@ -256,7 +257,7 @@ fun SeriesProgress(
             if (onMain != null && mainLabel != null) PillButton(
                 mainLabel, onMain, if (mainFocus != null) Modifier.focusRequester(mainFocus) else Modifier, selected = true,
             )
-            PillButton("⏮ From the very start", onFromStart, compact = true)
+            if (onFromStart != null) PillButton("⏮ From the very start", onFromStart, compact = true)
             Spacer(Modifier.width(6.dp))
             val pct = (watched * 100f / total).toInt()
             Text(
@@ -268,7 +269,10 @@ fun SeriesProgress(
                 color = TunerColors.TextSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.height(8.dp))
-        ProgressBar(watched.toFloat() / total, Modifier.fillMaxWidth(0.6f))
+        // (An empty bar looked like a part-filled one.)
+        if (watched > 0) {
+            Spacer(Modifier.height(8.dp))
+            ProgressBar(watched.toFloat() / total, Modifier.fillMaxWidth(0.6f))
+        }
     }
 }

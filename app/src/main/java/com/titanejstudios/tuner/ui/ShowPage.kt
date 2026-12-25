@@ -24,7 +24,14 @@ import com.titanejstudios.tuner.playShowEpisode
 import com.titanejstudios.tuner.showMarks
 
 /** What the show pages (your provider's, Plex's, Silo's) have in common: every copy, your place, and what's next. */
-internal class ShowPage(val copies: ShowCopies?, val marks: Map<Int, EpMark>, val next: ShowCopies.Next?)
+internal class ShowPage(val copies: ShowCopies?, val marks: Map<Int, EpMark>, val next: ShowCopies.Next?) {
+    /** The first episode, for ⏮ From the very start: null when the main button plays exactly that. */
+    fun veryFirst(): Int? {
+        val keys = copies?.keys.orEmpty()
+        val first = keys.firstOrNull { ShowCopies.seasonOf(it) > 0 } ?: keys.firstOrNull()
+        return first.takeUnless { next != null && next.key == it && next.positionMs == 0L }
+    }
+}
 
 /** [own]: this page's own episodes, until everywhere's are in ([isMine] says they're for this show; [reload] gets them again). */
 @Composable
@@ -51,7 +58,7 @@ internal fun ShowProgressBar(vm: TunerViewModel, page: ShowPage, mainFocus: Focu
     SeriesProgress(
         watched = real.count { page.marks[it]?.done == true }, total = real.size,
         mainLabel = next?.label, onMain = next?.let { n -> { vm.playShowEpisode(n.key, fromStart = n.positionMs == 0L) } },
-        onFromStart = { real.firstOrNull()?.let { vm.playShowEpisode(it, fromStart = true) } },
+        onFromStart = page.veryFirst()?.let { k -> { vm.playShowEpisode(k, fromStart = true) } },
         from = next?.let { vm.episodePlace(c, it.key) }, mainFocus = mainFocus,
     )
 }
@@ -74,7 +81,7 @@ internal fun ShowEpisodeRow(vm: TunerViewModel, page: ShowPage, key: Int, here: 
                 color = if (focused) Color.White else TunerColors.TextPrimary, fontSize = 17.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (where != null) Text("on $where", color = TunerColors.Accent, fontSize = 14.sp, modifier = Modifier.padding(start = 10.dp))
-            else c.servers.firstNotNullOfOrNull { c.onServer(it.serverId, key) }?.durationMs?.takeIf { it > 0 }?.let { Text(clock(it), color = TunerColors.TextSecondary, fontSize = 15.sp) }
+            else c.servers.firstNotNullOfOrNull { c.onServer(it.serverId, key) }?.durationMs?.takeIf { it > 0 }?.let { Text(minutesText(it), color = TunerColors.TextSecondary, fontSize = 15.sp) }
         }
     }
 }
