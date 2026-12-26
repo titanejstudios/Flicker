@@ -226,6 +226,7 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
                     positionMs = if (!s.own) 0L else ((ud?.optDouble("position_seconds", 0.0) ?: 0.0) * 1000).toLong(),
                     durationMs = e.optLong("runtime") * 60_000L,
                     played = s.own && ud?.optBoolean("played") == true, lastPlayedMs = 0L, rating = null,
+                    aired = e.optString("air_date").take(10).takeIf { it.length == 10 },
                 )
             }
 

@@ -57,6 +57,33 @@ object Tmdb {
         o.optString("name") to o.optString("overview").takeIf { it.isNotBlank() }
     }.getOrNull()
 
+    /** An episode's date ("2026-11-03"), plot and picture. */
+    class EpisodeFacts(val aired: String?, val overview: String?, val still: String?)
+
+    private val seasonFacts = object : LinkedHashMap<String, Map<Int, EpisodeFacts>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Map<Int, EpisodeFacts>>?) = size > 12
+    }
+
+    /** A whole season in one go, by episode number (the last dozen seasons are kept). Blocking. */
+    fun seasonEpisodes(apiKey: String, tvId: Long, season: Int): Map<Int, EpisodeFacts> {
+        val k = "$tvId/$season"
+        synchronized(seasonFacts) { seasonFacts[k]?.let { return it } }
+        val facts = parseSeason(get(apiKey, "$API/tv/$tvId/season/$season?language=en-GB"))
+        synchronized(seasonFacts) { seasonFacts[k] = facts }
+        return facts
+    }
+
+    internal fun parseSeason(o: JSONObject): Map<Int, EpisodeFacts> {
+        val a = o.optJSONArray("episodes") ?: return emptyMap()
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.associate { e ->
+            e.optInt("episode_number") to EpisodeFacts(
+                e.optString("air_date").takeIf { it.length == 10 },
+                e.optString("overview").takeIf { it.isNotBlank() },
+                e.optString("still_path").takeIf { it.startsWith("/") }?.let { IMAGES + "w300" + it },
+            )
+        }
+    }
+
     /** How many episodes a season has (to find the last one of the season before). Blocking. */
     fun seasonLength(apiKey: String, tvId: Long, season: Int): Int = runCatching {
         get(apiKey, "$API/tv/$tvId/season/$season?language=en-GB").optJSONArray("episodes")?.length() ?: 0

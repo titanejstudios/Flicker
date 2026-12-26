@@ -83,10 +83,11 @@ private fun motionOff(): Boolean {
     return remember { runCatching { android.provider.Settings.Global.getFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false) }
 }
 
-/** Where start-up has got to: 0 channels, 1 TV guide, 2 Home, 3 channel logos. */
+/** Where start-up has got to: 0 channels, 1 TV guide, 2 Home, 3 channel logos, 4 all ready. */
 private fun stageOf(vm: TunerViewModel): Int {
     val step = vm.startupStep.orEmpty()
     return when {
+        vm.readyForUse -> 4
         !vm.initialLoadDone -> 0
         step.startsWith("Loading the TV guide") -> 1
         step.startsWith("Getting Home") -> 2
@@ -94,11 +95,21 @@ private fun stageOf(vm: TunerViewModel): Int {
     }
 }
 
-/** A bar that keeps creeping through each stage (never stuck, never past it), eased. */
+/** How long the full bar shows before Home (it used to vanish part-way, at about 71%). */
+internal const val SPLASH_FINISH_MS = 650L
+
+/** How full the bar is, [creep] (0 to 1) of the way through [stage]. */
+internal fun splashTarget(stage: Int, creep: Float): Float = when (stage) {
+    0 -> 0.04f + 0.32f * creep
+    1 -> 0.38f + 0.34f * creep
+    2 -> 0.74f + 0.12f * creep
+    3 -> 0.88f + 0.1f * creep
+    else -> 1f
+}
+
+/** A bar that keeps creeping through each stage (never stuck, never past it), eased; full once everything's ready. */
 @Composable
 private fun rememberProgress(stage: Int, still: Boolean): Float {
-    val from = floatArrayOf(0.04f, 0.38f, 0.74f, 0.88f)
-    val span = floatArrayOf(0.32f, 0.34f, 0.12f, 0.1f)
     var creep by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(stage) {
         creep = 0f
@@ -107,8 +118,7 @@ private fun rememberProgress(stage: Int, still: Boolean): Float {
             creep += (1f - creep) * 0.035f
         }
     }
-    val target = from[stage] + span[stage] * creep
-    val shown by animateFloatAsState(target, tween(if (still) 0 else 450), label = "progress")
+    val shown by animateFloatAsState(splashTarget(stage, creep), tween(if (still) 0 else if (stage == 4) 350 else 450), label = "progress")
     return shown
 }
 
@@ -131,7 +141,7 @@ fun FlickerSplash(vm: TunerViewModel, greet: Boolean = true) {
     val still = motionOff()
     val stage = stageOf(vm)
     val progress = rememberProgress(stage, still)
-    val detail = rememberDetail(vm)
+    val detail = rememberDetail(vm).takeIf { stage < 4 }
     // A profile was picked to get here: greet them.
     val who = if (greet && vm.profiles.size > 1) vm.activeProfile else null
     val glowPulse = rememberInfiniteTransition(label = "glow")
@@ -209,6 +219,7 @@ private fun StartUp(progress: Float, stage: Int, detail: String?, glow: Float, s
                     0 -> "Getting your channels…"
                     1 -> "Getting the TV guide…"
                     2 -> "Getting Home ready…"
+                    4 -> "Ready"
                     else -> "Nearly there…"
                 },
                 color = Soft, fontSize = if (narrow) 14.sp else 15.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 320.dp),
@@ -252,7 +263,8 @@ private fun ProfileLoading(vm: TunerViewModel, p: com.titanejstudios.tuner.data.
         Column(Modifier.width(barWidth), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("TV guide", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text(detail ?: "${(progress * 100).toInt()}%", color = Soft, fontSize = 15.sp)
+                // (The percentage is under the bar; on a phone there's only room for it here.)
+                Text(detail ?: if (narrow) "${(progress * 100).toInt()}%" else "", color = Soft, fontSize = 15.sp)
             }
             Bar(progress, barWidth, 12.dp, still)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

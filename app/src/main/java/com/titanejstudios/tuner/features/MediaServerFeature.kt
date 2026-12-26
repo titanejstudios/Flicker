@@ -596,6 +596,20 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         }
     }
 
+    /** A season or a whole show at once: one look at the servers when they're all done, then [done]. */
+    fun markAllWatched(items: List<MediaServer.Item>, watched: Boolean, done: () -> Unit) {
+        val now = System.currentTimeMillis()
+        val byServer = items.mapNotNull { i -> server(i.serverId)?.let { it to i } }
+        val kept = byServer.filter { (s, _) -> !s.own }.map { it.second }
+        if (kept.isNotEmpty()) keepPlace(profile.id) { places -> kept.fold(places) { all, i -> MediaWho.watched(all, i, watched, now) } }
+        scope.launch {
+            withContext(Dispatchers.IO) { for ((s, i) in byServer) if (watched) client.markWatched(s, i.id) else client.markUnwatched(s, i.id) }
+            if (watched) resume = resume.filter { r -> items.none { it.serverId == r.serverId && it.id == r.id } }
+            done()
+            refresh(force = true)
+        }
+    }
+
     var quality by mutableStateOf(store.mediaServerQuality); private set
 
     fun toggleQuality() {

@@ -72,6 +72,8 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
         /** Whose score it is ("IMDb" or "TMDB"). */
         val scoreFrom: String? = null,
         val addedMs: Long = 0L,
+        /** An episode: when it was first shown ("2026-11-03"), if the server says. */
+        val aired: String? = null,
     ) {
         val isSeries: Boolean get() = type == "Series"
         val playable: Boolean get() = type == "Movie" || type == "Episode" || type == "Video" || type == "MusicVideo"
@@ -368,6 +370,7 @@ class MediaServer(private val deviceId: String, private val deviceName: String, 
             genres = o.optJSONArray("Genres")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty(),
             score = o.optDouble("CommunityRating", 0.0).takeIf { it > 0 },
             addedMs = o.optString("DateCreated").takeIf { it.isNotEmpty() }?.let { parseDate(it) } ?: 0L,
+            aired = if (type == "Episode") o.optString("PremiereDate").take(10).takeIf { it.length == 10 } else null,
         )
     }
 
