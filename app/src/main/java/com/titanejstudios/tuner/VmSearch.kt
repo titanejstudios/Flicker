@@ -165,8 +165,13 @@ internal fun TunerViewModel.updateSearch(query: String) {
         // Emby and Jellyfin, alongside (on the network: a moment later, like Plex).
         searchMediaJob?.cancel()
         searchMedia = emptyList()
-        if (media.linked && !activeProfile.kids) {
+        if (serversShown.isNotEmpty()) {
             searchMediaJob = viewModelScope.launch {
+                // Kids: only what's in the Silo libraries ticked for them.
+                if (activeProfile.kids) {
+                    searchMedia = media.kidsSearch(q).take(40)
+                    return@launch
+                }
                 searchMedia = withContext(Dispatchers.IO) { media.searchNow(q) }.take(40)
             }
         }

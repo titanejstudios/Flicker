@@ -125,6 +125,8 @@ fun ProfileEditScreen(vm: TunerViewModel) {
     var choreCap by remember { mutableIntStateOf(existing?.choreCapMinutes ?: 60) }
     // Ticked here but not saved yet (null = not touched). One choice for all the kids' profiles.
     var plexLibraries by remember { mutableStateOf<Set<String>?>(null) }
+    // This child's own (unlike Plex's).
+    var siloLibraries by remember { mutableStateOf(existing?.siloLibraries ?: emptySet()) }
     var addingChore by remember { mutableStateOf<String?>(null) }
     var namingChore by remember { mutableStateOf(false) }
     var pickingChannels by remember { mutableStateOf(false) }
@@ -154,6 +156,7 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                 plexReports = vm.profiles.firstOrNull { it.id == existing?.id }?.plexReports ?: -1,
                 chores = if (kids) chores else emptyList(),
                 choreCapMinutes = choreCap,
+                siloLibraries = if (kids) siloLibraries else emptySet(),
             )
         )
     }
@@ -334,6 +337,14 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                         onRetry = { vm.plexFeature.loadSections(force = true) },
                     )
                 }
+                if (vm.media.hasSilo) item {
+                    LaunchedEffect(Unit) { vm.media.loadKidsChoices() }
+                    KidsSiloLibraries(
+                        name.trim(), vm.media.kidsChoices, siloLibraries, vm.media.kidsChoicesStatus,
+                        onToggle = { k -> siloLibraries = if (k in siloLibraries) siloLibraries - k else siloLibraries + k },
+                        onRetry = { vm.media.loadKidsChoices() },
+                    )
+                }
                 if (existing != null && vm.plexLinked) {
                     item { PlexUserPicker(vm, existing.id) }
                     item { PlexHistoryChoice(vm, existing.id) }
@@ -488,6 +499,35 @@ private fun PlexUserPicker(vm: TunerViewModel, profileId: String) {
                     vm.setProfilePlexUser(profileId, u, pin) { ok -> if (ok) { current = u.title; asking = null } }
                 }, compact = true)
             }
+        }
+    }
+}
+
+/** Which Silo libraries this child can see ([chosen], by key): OK ticks one or takes the tick off. Each child has their own. */
+@Composable
+internal fun KidsSiloLibraries(
+    child: String,
+    libraries: List<com.titanejstudios.tuner.features.MediaServerFeature.KidsChoice>,
+    chosen: Set<String>,
+    status: String?,
+    onToggle: (String) -> Unit,
+    onRetry: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "Silo libraries for ${child.ifEmpty { "this profile" }} – just for this profile" + if (chosen.isEmpty()) ". None are ticked, so they can't see Silo." else "",
+            color = TunerColors.TextSecondary, fontSize = 16.sp,
+        )
+        if (libraries.isEmpty()) {
+            Text(status ?: "Looking for your Silo libraries…", color = TunerColors.TextSecondary, fontSize = 15.sp)
+            if (status != null) PillButton("Try again", onRetry, compact = true)
+        }
+        libraries.forEach { l ->
+            SettingRow(
+                (if (l.shows) "📺 " else "🎬 ") + l.name,
+                detail = if (l.key in chosen) "✓ Allowed" else null,
+                onClick = { onToggle(l.key) },
+            )
         }
     }
 }

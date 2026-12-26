@@ -839,7 +839,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     /** As [checkAgeRating], with the rating already known (Plex's). */
-    private fun checkAgeRatingKnown(title: String, cert: String, then: () -> Unit) {
+    internal fun checkAgeRatingKnown(title: String, cert: String, then: () -> Unit) {
         val p = activeProfile
         val limit = p.maxCertificate
         if (!p.kids || limit.isBlank() || ageApprovedNow(title) || certOrder.indexOf(cert) <= certOrder.indexOf(limit)) {
@@ -2122,7 +2122,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         profiles = store.profiles
         activeProfile = profiles.firstOrNull { it.id == store.activeProfileId } ?: profiles.first()
         // (A backup restored: perhaps another profile.)
-        if (media.profileId != activeProfile.id) media.useProfile(activeProfile)
+        if (media.profileId != activeProfile.id) media.useProfile(activeProfile) else media.profileEdited(activeProfile)
         favourites = store.favourites(activeProfile.id)
         favouriteSet = favourites.toSet()
         plexPrivate = com.titanejstudios.tuner.data.PlexPrivate.parse(store.plexPrivate(activeProfile.id))
@@ -3734,6 +3734,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             loadLanguages()
             plexFeature.useUser(store.plexUserOf(p.id)?.third)
             media.useProfile(p)
+            kidsAgreed = null
+            // (Nor anything the last person searched for.)
+            searchMediaJob?.cancel()
+            searchPlexJob?.cancel()
+            updateSearch("")
+            searchMedia = emptyList()
+            searchPlex = emptyList()
             favourites = store.favourites(p.id)
             favouriteSet = favourites.toSet()
             taste = Taste.fromJson(store.taste(p.id))
@@ -5648,13 +5655,21 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     // ---------------- Emby and Jellyfin ----------------
 
+    /** On a kids' profile: the Silo show or film last let through, and what played (so its next episode doesn't ask again). */
+    internal var kidsAgreed: Pair<String, String>? = null
+
     /** Episodes still to play after this one (from a series' page), in order. */
     private var mediaEpisodeQueue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList()
 
     /** Plays a film or episode from Emby/Jellyfin (a series opens its episodes instead). */
-    fun playMediaItem(item: com.titanejstudios.tuner.integrations.MediaServer.Item, fromStart: Boolean = false, queue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList(), onFail: (() -> Unit)? = null) {
+    fun playMediaItem(item: com.titanejstudios.tuner.integrations.MediaServer.Item, fromStart: Boolean = false, queue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList(), onFail: (() -> Unit)? = null, kidsChecked: Boolean = false) {
         if (item.isSeries) {
             openMediaShow(item)
+            return
+        }
+        // Kids: from a library that's ticked for them, and within their age limit.
+        if (activeProfile.kids && !kidsChecked) {
+            checkForKids(item) { playMediaItem(item, fromStart, queue, onFail, kidsChecked = true) }
             return
         }
         val s = media.server(item.serverId) ?: return
@@ -5720,7 +5735,11 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         navigate(Screen.MediaLibrary)
     }
 
-    fun openMediaShow(item: com.titanejstudios.tuner.integrations.MediaServer.Item) {
+    fun openMediaShow(item: com.titanejstudios.tuner.integrations.MediaServer.Item, kidsChecked: Boolean = false) {
+        if (activeProfile.kids && !kidsChecked) {
+            checkForKids(item) { openMediaShow(item, kidsChecked = true) }
+            return
+        }
         media.openShow(item)
         media.show?.let { loadShow(it.name, it.year?.takeIf { _ -> item.isSeries }?.toString(), server = it) }
         navigate(Screen.MediaShow)
@@ -8312,6 +8331,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 now == null -> switchProfile(profiles.firstOrNull { !it.kids } ?: profiles.first())
                 now != activeProfile -> {
                     activeProfile = now
+                    media.profileEdited(now)
                     // ("Everyone" renamed on another device: just its own from now on.)
                     resume = store.resume
                     recomputeVisible()

@@ -58,12 +58,14 @@ fun MediaPage(app: AppState) {
     var adding by remember { mutableStateOf(app.mediaServers.isEmpty()) }
 
     // (Another profile, or another person on the server: from the top.)
-    LaunchedEffect(server?.id, server?.userName, server?.own, app.profileId) {
+    LaunchedEffect(server?.id, server?.userName, server?.own, app.profileId, app.siloLibraries) {
         library = null
         items = null
         if (app.openMediaShow == null) show = null
         val s = server ?: return@LaunchedEffect
         libraries = withContext(Dispatchers.IO) { runCatching { app.media.libraries(s) }.getOrDefault(emptyList()) }
+            // Kids only see the ones ticked for them.
+            .let { all -> if (app.kids) com.titanejstudios.tuner.integrations.KidsSilo.on(s, app.siloLibraries).let { theirs -> all.filter { it.id in theirs } } else all }
     }
     fun openLibrary(l: MediaServer.Library) {
         val s = server ?: return
@@ -116,7 +118,12 @@ fun MediaPage(app: AppState) {
     Column(Modifier.fillMaxSize().padding(24.dp)) {
         Text("Emby, Jellyfin & Silo", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
         Spacer(Modifier.height(10.dp))
-        if (adding || app.mediaServers.isEmpty()) {
+        if (app.kids && server == null) {
+            app.mediaServers.firstOrNull()?.let { s -> LaunchedEffect(s.id) { serverId = s.id; adding = false } }
+            Text("Nothing's been picked for ${app.profile?.name ?: "this profile"} yet – a grown-up can tick Silo libraries for them on the TV, in Settings › their profile.", color = Soft, fontSize = 15.sp)
+            return@Column
+        }
+        if (!app.kids && (adding || app.mediaServers.isEmpty())) {
             SignInForm(app, canCancel = app.mediaServers.isNotEmpty(), onDone = {
                 adding = false
                 serverId = app.mediaServers.lastOrNull()?.id
@@ -148,8 +155,8 @@ fun MediaPage(app: AppState) {
                     else Pill("👤 Watch as $person") { app.useMediaSignIn(s.id) }
                 }
             }
-            item { Pill("＋ Add a server") { adding = true } }
-            server?.let { s -> item { Pill("Sign out of ${s.name}") { app.signOutMedia(s); serverId = app.mediaServers.firstOrNull()?.id } } }
+            if (!app.kids) item { Pill("＋ Add a server") { adding = true } }
+            if (!app.kids) server?.let { s -> item { Pill("Sign out of ${s.name}") { app.signOutMedia(s); serverId = app.mediaServers.firstOrNull()?.id } } }
         }
         Spacer(Modifier.height(14.dp))
         val sh = show

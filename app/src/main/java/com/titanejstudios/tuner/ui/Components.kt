@@ -93,6 +93,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.titanejstudios.tuner.PinPrompt
 import com.titanejstudios.tuner.Screen
+import com.titanejstudios.tuner.serversShown
 import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.data.Channel
 import com.titanejstudios.tuner.data.Programme
@@ -1064,6 +1065,8 @@ fun TopNav(vm: TunerViewModel, current: Screen, modifier: Modifier = Modifier) {
         if (vm.hasVod) add("Films & TV" to Screen.Movies)
         else if (vm.plexLinked && (!vm.activeProfile.kids || vm.kidsHavePlex)) add("Plex" to Screen.PlexLibrary)
         else if (vm.media.linked && !vm.activeProfile.kids) add(vm.media.label to Screen.MediaLibrary)
+        // Kids: Silo too, once a library's ticked for them.
+        if (vm.activeProfile.kids && vm.serversShown.isNotEmpty()) add("Silo" to Screen.MediaLibrary)
         add("What's On" to Screen.WhatsOn)
         if (vm.hasCatchupChannels) add("Catch-up" to Screen.Catchup)
         add("Sports" to Screen.Sports)
@@ -1087,7 +1090,7 @@ fun TopNav(vm: TunerViewModel, current: Screen, modifier: Modifier = Modifier) {
                         selected -> Unit
                         target == Screen.WhatsOn -> vm.openWhatsOn(vm.whatsOnGenre)
                         target == Screen.PlexLibrary -> vm.openPlexLibrary()
-                        target == Screen.MediaLibrary -> vm.openMediaLibrary(vm.media.servers.first())
+                        target == Screen.MediaLibrary -> vm.serversShown.firstOrNull()?.let { vm.openMediaLibrary(it) }
                         else -> vm.navigate(target)
                     }
                 },

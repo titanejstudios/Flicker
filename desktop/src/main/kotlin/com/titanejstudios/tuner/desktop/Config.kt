@@ -16,6 +16,8 @@ class PcProfile(
     val colour: Int = -1, val icon: String = "",
     /** Plex history: 1 your Plex account, 0 kept in Flicker, -1 automatic (set on the TV). */
     val plexReports: Int = -1,
+    /** Kids: the Silo libraries this child may see (ticked on the TV; see KidsSilo). */
+    val siloLibraries: Set<String> = emptySet(),
 )
 
 /** A film or episode saved to the PC to watch without the internet. */
@@ -577,6 +579,7 @@ class Config {
             id, o.optString("name"), o.optBoolean("kids"), groups?.let { g -> (0 until g.length()).map { g.getString(it) }.toSet() } ?: emptySet(),
             o.optInt("limit"), o.optInt("bedtime", -1), o.optInt("colour", -1), o.optString("icon"),
             o.optInt("plex_rep", -1),
+            o.optJSONArray("silo_libs")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet(),
         )
     }
 

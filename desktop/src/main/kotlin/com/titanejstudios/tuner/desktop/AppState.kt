@@ -16,6 +16,8 @@ import com.titanejstudios.tuner.data.Watchlist
 import com.titanejstudios.tuner.integrations.Tmdb
 import com.titanejstudios.tuner.data.XtreamClient
 import com.titanejstudios.tuner.integrations.GoogleDrive
+import com.titanejstudios.tuner.integrations.KidsSilo
+import com.titanejstudios.tuner.integrations.MediaServer
 import com.titanejstudios.tuner.integrations.Plex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -3157,6 +3159,46 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     /** The servers, as the profile watching. */
     val mediaServers: List<com.titanejstudios.tuner.integrations.MediaServer.Server>
         get() = mediaAccounts.map { com.titanejstudios.tuner.integrations.MediaWho.asProfile(it, if (kids) null else mediaWho[com.titanejstudios.tuner.integrations.MediaWho.key(mediaKey, it.id)]) }
+            // Kids: only Silo, and only once a library's ticked for them on the TV.
+            .let { if (kids) KidsSilo.shown(it, siloLibraries) else it }
+
+    /** The Silo libraries this child may see. */
+    val siloLibraries: Set<String> get() = profile?.siloLibraries.orEmpty()
+
+    /** What's in them, with which were ticked and when it was read. */
+    private var kidsRead: Triple<Set<String>, Long, KidsSilo.Read>? = null
+
+    private suspend fun kidsTitles(): KidsSilo.Titles {
+        val chosen = siloLibraries
+        if (!kids || chosen.isEmpty()) return KidsSilo.NONE
+        kidsRead?.let { (which, at, read) -> if (which == chosen && System.currentTimeMillis() - at < if (read.complete) 3_600_000L else 60_000L) return read.titles }
+        val from = mediaServers
+        val read = withContext(Dispatchers.IO) { KidsSilo.read(media, from, chosen) }
+        kidsRead = Triple(chosen, System.currentTimeMillis(), read)
+        return read.titles
+    }
+
+    /** A child playing [item]: [then] runs if it's in their libraries and within their age limit (or a grown-up gives the PIN). */
+    private fun checkForKids(item: MediaServer.Item, then: () -> Unit) {
+        val child = profile ?: return
+        val title = if (item.type == "Episode") item.seriesName ?: item.title else item.title
+        scope.launch {
+            val titles = kidsTitles()
+            if (profile?.id != child.id) return@launch
+            if (!titles.has(item)) return@launch say("Couldn't find $title in the Silo libraries picked for ${child.name}")
+            val limit = certOf(child.id)
+            var cert = Tmdb.ukCertificate(titles.ratingOf(item))
+            if (cert == null && limit.isNotBlank() && Keys.TMDB_KEY.isNotBlank()) cert = withContext(Dispatchers.IO) {
+                runCatching { Tmdb.lookup(Keys.TMDB_KEY, title + (item.year?.takeIf { item.type != "Episode" }?.let { " ($it)" } ?: ""), item.type == "Episode")?.certificate }.getOrNull()
+            }
+            if (profile?.id != child.id) return@launch
+            when {
+                grownUp || !KidsSilo.tooOld(cert, limit) -> then()
+                config.pin == null -> say("$title is rated $cert – ${child.name}'s profile is for $limit and under")
+                else -> askPin("$title is rated $cert – a grown-up's PIN is needed", then)
+            }
+        }
+    }
 
     private fun saveMediaWho(map: Map<String, com.titanejstudios.tuner.integrations.MediaWho.Who>) {
         mediaWho = map
@@ -3366,6 +3408,14 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         val key = mediaKey
         val kept = config.mediaPlaces(key)
         scope.launch {
+            // Kids: just their own Carry on watching, from libraries still ticked.
+            if (kids) {
+                val titles = kidsTitles()
+                if (key != mediaKey) return@launch
+                mediaResume = list.flatMap { com.titanejstudios.tuner.integrations.MediaWho.going(config.mediaPlaces(key), it.id) }.filter { titles.has(it) }.sortedByDescending { it.lastPlayedMs }
+                mediaLatest = emptyList()
+                return@launch
+            }
             val (r, l) = withContext(Dispatchers.IO) {
                 val r = ArrayList<com.titanejstudios.tuner.integrations.MediaServer.Item>()
                 val l = ArrayList<com.titanejstudios.tuner.integrations.MediaServer.Item>()
@@ -3389,8 +3439,9 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     }
 
     /** Plays a film or episode from Emby/Jellyfin; [queue] plays after it (the rest of a series). */
-    fun playMedia(item: com.titanejstudios.tuner.integrations.MediaServer.Item, fromStart: Boolean = false, queue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList(), onFail: (() -> Unit)? = null, then: (() -> Unit)? = null) {
+    fun playMedia(item: com.titanejstudios.tuner.integrations.MediaServer.Item, fromStart: Boolean = false, queue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList(), onFail: (() -> Unit)? = null, then: (() -> Unit)? = null, kidsChecked: Boolean = false) {
         val s = mediaServer(item.serverId) ?: return
+        if (kids && !kidsChecked) return checkForKids(item) { playMedia(item, fromStart, queue, onFail, then, kidsChecked = true) }
         stopWatching(save = true)
         playingChannel = null
         if (s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND) {

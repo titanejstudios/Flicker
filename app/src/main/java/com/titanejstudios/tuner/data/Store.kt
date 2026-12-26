@@ -1635,6 +1635,7 @@ class Store(context: Context) {
                         .put("yt_only", it.ytApprovedOnly).put("yt_ch", JSONArray(it.ytChannels)).put("cert", it.maxCertificate)
                         .put("plex_rep", it.plexReports)
                         .put("chores", JSONArray(it.chores)).put("chore_cap", it.choreCapMinutes)
+                        .put("silo_libs", JSONArray(it.siloLibraries.toList()))
                 )
             }
             return arr
@@ -1659,6 +1660,7 @@ class Store(context: Context) {
                 plexReports = o.optInt("plex_rep", -1),
                 chores = o.optJSONArray("chores")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
                 choreCapMinutes = o.optInt("chore_cap", 60),
+                siloLibraries = o.optJSONArray("silo_libs")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet(),
             )
         }
         const val DEFAULT_UPDATE_REPO = "titanejstudios/Flicker"
