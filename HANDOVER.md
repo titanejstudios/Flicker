@@ -107,7 +107,7 @@ Home, Channels (the Sky-style "TV Guide" list with category tabs), Guide (grid E
 - **Kids profiles** get a separate big-tile home with a "minutes of TV left today" count.
 
 ### Watching live TV
-- **Channel switching:** up/down, number entry, previous channel, a channel list overlay, a mini guide, and hold ▼ for a favourites strip.
+- **Channel switching:** up/down, number entry, previous channel, a channel list overlay, a mini guide, hold ▼ for a favourites strip, and hold ▶ for recent channels. `data/ChannelTrail` decides what counts as the previous channel (on for 10 seconds, kept per profile).
 - **Info bar:** Sky-style, with NOW/NEXT and the channel number.
 - **Pause and rewind:** live pause (timeshift recorded to disk, up to 90 minutes), seeking, and catch-up playback where the provider supports it.
 - **Fast switching:** an optional muted standby player has the next channel ready.

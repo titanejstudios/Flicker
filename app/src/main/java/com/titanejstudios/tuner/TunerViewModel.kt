@@ -73,6 +73,7 @@ import com.titanejstudios.tuner.playback.StreamCushion
 import com.titanejstudios.tuner.playback.VolumeLevels
 import com.titanejstudios.tuner.data.SportFollow
 import com.titanejstudios.tuner.data.ChannelMerge
+import com.titanejstudios.tuner.data.ChannelTrail
 import com.titanejstudios.tuner.data.Sports
 import com.titanejstudios.tuner.integrations.NasBackup
 import com.titanejstudios.tuner.integrations.OpenSubtitles
@@ -452,7 +453,15 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     // ---------------- Playback state ----------------
 
     var mode by mutableStateOf<PlayMode?>(null); internal set
-    var previousChannel by mutableStateOf<Channel?>(null); private set
+    /** Channels this profile settled on, newest first – kept through a restart. */
+    private var channelTrail by mutableStateOf<List<String>>(emptyList())
+    private var settleJob: Job? = null
+    /** What ▶ goes back to: the last channel you settled on, not one you passed while surfing. */
+    val previousChannel: Channel?
+        get() = ChannelTrail.previous(channelTrail, recents, ::canFlipTo)?.let { byId[it] }
+    /** Hold ▶: the last few channels you settled on, without the one that's on. */
+    val recentlySettled: List<Channel>
+        get() = ChannelTrail.shown(channelTrail, ::canFlipTo).mapNotNull { byId[it] }
     /** The channel to put focus back on when returning to a list. */
     var focusChannelId by mutableStateOf<String?>(null); private set
     var inPip by mutableStateOf(false)
@@ -1327,6 +1336,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             zapList = list.ifEmpty { listOf(c) }
             addRecent(c.id)
             store.setLastChannel(activeProfile.id, c.id)
+            settleOn(c)
             navigate(Screen.Player)
         } else play(c, list)
     }
@@ -2127,6 +2137,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         favouriteSet = favourites.toSet()
         plexPrivate = com.titanejstudios.tuner.data.PlexPrivate.parse(store.plexPrivate(activeProfile.id))
         recents = store.recents(activeProfile.id)
+        channelTrail = store.channelTrail(activeProfile.id)
         hiddenGroups = store.hiddenGroups
         hiddenChannels = store.hiddenChannels
         lockedGroups = store.lockedGroups
@@ -3053,7 +3064,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         qualityBack = null
         startOver = null
         startOverChoosing = false
-        if (current is PlayMode.Live && current.channel.id != channel.id) previousChannel = current.channel
+        settleJob?.cancel()
         if (!preview) noteDodgeSwitch(channel)
         if (current is PlayMode.Vod) saveResume(syncHome = true)
         mode = PlayMode.Live(channel)
@@ -3069,6 +3080,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         if (!preview) {
             addRecent(channel.id)
             store.setLastChannel(activeProfile.id, channel.id)
+            settleOn(channel)
         }
         scheduleStandby(channel)
         val p = nowNext(channel.id, System.currentTimeMillis()).first
@@ -3147,9 +3159,33 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     }
 
     fun playPrevious() {
-        val prev = previousChannel ?: return
-        if (!zapList.any { it.id == prev.id }) zapList = channelsFor(ALL)
-        startLive(prev)
+        previousChannel?.let { flipTo(it) }
+    }
+
+    /** Back to a channel from earlier, keeping ▲▼ on the list you were using if it's in there. */
+    fun flipTo(channel: Channel) {
+        if (!isAllowed(channel)) return
+        if (!zapList.any { it.id == channel.id }) zapList = channelsFor(ALL)
+        startLive(channel)
+    }
+
+    /** Still in the playlist, allowed for this profile, and not what's on now (or another copy of it). */
+    private fun canFlipTo(id: String): Boolean {
+        val channel = byId[id] ?: return false
+        val on = (mode as? PlayMode.Live)?.channel?.id ?: return isAllowed(channel)
+        if (id == on || versionsOf[id]?.any { it.id == on } == true || versionsOf[on]?.any { it.id == id } == true) return false
+        return isAllowed(channel)
+    }
+
+    /** Once a channel's been on for a few seconds it counts as watched, so ▶ can come back to it. */
+    private fun settleOn(channel: Channel) {
+        settleJob?.cancel()
+        settleJob = viewModelScope.launch {
+            delay(ChannelTrail.SETTLED_MS)
+            if ((mode as? PlayMode.Live)?.channel?.id != channel.id) return@launch
+            channelTrail = ChannelTrail.add(channelTrail, channel.id)
+            store.setChannelTrail(activeProfile.id, channelTrail)
+        }
     }
 
     val zapChannels: List<Channel> get() = zapList
@@ -3186,7 +3222,6 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             showNotice("Catch-up isn't available for ${channel.name}")
             return
         }
-        if (mode is PlayMode.Live) previousChannel = playing
         zapList = list.ifEmpty { listOf(channel) }
         mode = PlayMode.CatchupPlay(channel, p)
         focusChannelId = channel.id
@@ -3746,6 +3781,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             becauseFilms = emptyList()
             becauseFilmOf = null
             recents = store.recents(p.id)
+            settleJob?.cancel()
+            channelTrail = store.channelTrail(p.id)
             watchedAt = emptyMap()
             selectedGroupState = store.lastGroup(p.id) ?: ALL
             loadTheme()
@@ -5588,6 +5625,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             zapList = list.ifEmpty { listOf(c) }
             addRecent(c.id)
             store.setLastChannel(activeProfile.id, c.id)
+            settleOn(c)
             navigate(Screen.Player)
         } else play(c, list)
     }
