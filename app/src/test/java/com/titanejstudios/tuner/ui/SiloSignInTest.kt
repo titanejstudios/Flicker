@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -51,6 +52,10 @@ class SiloSignInTest {
         path.startsWith("/api/v2/catalog?type=movie") -> 200 to """{"items":[{"content_id":"m1","type":"movie","title":"Heat","year":1995,"genres":["Crime"],"added_at":"2026-01-02T03:04:05.000Z"}],"page":{"has_more":false}}"""
         path.startsWith("/api/v2/catalog?type=series") -> 200 to """{"items":[{"content_id":"s1","type":"series","title":"Dark","year":2017,"genres":[]}],"page":{"has_more":false}}"""
         path.startsWith("/api/v2/home/sections") -> 200 to """{"sections":[{"section_type":"continue_watching","items":[{"content_id":"going-$profile","type":"movie","title":"Going for $profile","item_source":"in_progress","position_seconds":600,"duration_seconds":6000}]}]}"""
+        path == "/api/v2/user/libraries" -> 200 to """{"items":[{"id":"1","name":"Films","type":"movies"},{"id":"7","name":"Kids Films","type":"movies"},{"id":"8","name":"Kids TV","type":"series"}]}"""
+        path.startsWith("/api/v2/catalog?library_id=7") -> 200 to """{"items":[{"content_id":"k1","type":"movie","title":"The Paper Boat","year":2012,"content_rating":"PG"}],"page":{"has_more":false}}"""
+        path.startsWith("/api/v2/catalog?library_id=8") -> 200 to """{"items":[{"content_id":"k2","type":"series","title":"Tiny Trains","year":2018,"content_rating":"TV-Y"}],"page":{"has_more":false}}"""
+        path.startsWith("/api/v2/catalog?library_id=1") -> 200 to """{"items":[{"content_id":"m1","type":"movie","title":"Heat","year":1995,"content_rating":"18"}],"page":{"has_more":false}}"""
         else -> 404 to "{}"
     }
 
@@ -199,5 +204,78 @@ class SiloSignInTest {
         assertEquals("Heat", media.titles.films.single().name)
         assertEquals("/api/v2/catalog?type=movie&sort=-added_at&limit=200", SiloApi.withoutOptions("/api/v2/catalog?type=movie&sort=-added_at&limit=200&poster_width=300&skip_total=true"))
         assertEquals("/api/v2/catalog/items/1", SiloApi.withoutOptions("/api/v2/catalog/items/1?poster_width=300"))
+    }
+
+    @Test
+    fun childrenSeeOnlyTheirOwnLibraries() {
+        val mark = Profile("m", "Mark")
+        val one = Profile("a", "One", kids = true, siloLibraries = setOf("srv/7"))
+        val two = Profile("b", "Two", kids = true, siloLibraries = setOf("srv/8"))
+        val none = Profile("c", "Three", kids = true)
+        store.profiles = listOf(mark, one, two, none)
+        store.activeProfileId = "m"
+        val media = signIn()
+        compose.onNodeWithText("Second").performClick()
+        waitForTitles(media)
+        media.loadKidsChoices()
+        until("the libraries to tick") { media.kidsChoices.size == 3 }
+        assertEquals(listOf("srv/1", "srv/7", "srv/8"), media.kidsChoices.map { it.key })
+
+        fun find(q: String): List<String> {
+            var found: List<String>? = null
+            scope.launch { found = media.kidsSearch(q).map { it.name } }
+            until("search for $q") { found != null }
+            return found!!
+        }
+        val heat = media.titles.films.single()
+        val dark = media.titles.shows.single()
+
+        media.useProfile(one)
+        assertTrue(media.resume.isEmpty())
+        assertEquals(listOf("The Paper Boat"), find("the paper"))
+        assertEquals(emptyList<String>(), find("heat"))
+        assertEquals(emptyList<String>(), find("trains"))
+        assertTrue(!media.kidsMay(heat) && !media.kidsMay(dark))
+        media.openServer(media.servers.single())
+        until("their library") { media.libraryItems.isNotEmpty() }
+        assertEquals(listOf("Kids Films"), media.libraries.map { it.name })
+        val boat = media.libraryItems.single()
+        assertTrue(media.kidsMay(boat))
+        assertEquals("PG", media.kidsRating(boat))
+        // One that isn't theirs can't be opened, whoever asks.
+        media.openLibrary(com.titanejstudios.tuner.integrations.MediaServer.Library("1", "Films", "movies"))
+        assertEquals("Kids Films", media.library?.name)
+
+        // Their place is kept in Flicker, and is theirs alone.
+        media.startedPlaying(media.servers.single(), boat, "session", 0L)
+        media.report(600_000, 6_000_000, paused = false, stopped = true)
+        media.refresh(force = true)
+        until("their place") { media.resume.singleOrNull()?.name == "The Paper Boat" }
+
+        media.useProfile(two)
+        assertEquals(listOf("Tiny Trains"), find("trains"))
+        assertTrue(!media.kidsMay(boat))
+        // An episode goes by its show.
+        val ep = heat.copy(id = "e1", type = "Episode", name = "Pilot", seriesId = "k2", rating = null)
+        assertTrue(media.kidsMay(ep))
+        assertEquals("TV-Y", media.kidsRating(ep))
+        media.refresh(force = true)
+        assertTrue(media.resume.isEmpty())
+
+        media.useProfile(none)
+        assertEquals(emptyList<String>(), find("trains"))
+        assertTrue(!media.kidsMay(ep))
+
+        // Unticked while they're watching: gone from Carry on watching too.
+        media.useProfile(one)
+        media.refresh(force = true)
+        until("back again") { media.resume.isNotEmpty() }
+        media.profileEdited(one.copy(siloLibraries = setOf("srv/8")))
+        assertTrue(!media.kidsMay(boat))
+        assertEquals(listOf("Tiny Trains"), find("trains"))
+        until("read again") { asked.any { "library_id=8" in it } }
+        assertTrue(media.resume.toString(), media.resume.isEmpty())
+        // Nothing they did was told to Silo.
+        assertTrue(asked.toString(), asked.none { "/playback" in it || "/watched" in it })
     }
 }

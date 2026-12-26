@@ -203,6 +203,17 @@ class ChoresTest {
     }
 
     @Test
+    fun eachChildsSiloLibrariesTravelWithTheirProfile() {
+        fun there(p: com.titanejstudios.tuner.data.Profile) = com.titanejstudios.tuner.data.Store.profilesFromJson(com.titanejstudios.tuner.data.Store.profilesToJson(listOf(p))).single()
+        val p = com.titanejstudios.tuner.data.Profile("k", "Sam", kids = true, siloLibraries = setOf("srv/7"))
+        assertEquals(setOf("srv/7"), there(p).siloLibraries)
+        assertEquals(emptySet<String>(), there(p.copy(siloLibraries = emptySet())).siloLibraries)
+        val over = com.titanejstudios.tuner.integrations.KidsSilo::tooOld
+        assertTrue(over("15", "PG"))
+        assertTrue(!over("PG", "PG") && !over("18", "") && !over(null, "U"))
+    }
+
+    @Test
     fun choresTravelWithTheProfile() {
         val p = com.titanejstudios.tuner.data.Profile("k", "Sam", kids = true, chores = listOf("Tidy\t10"), choreCapMinutes = 90)
         val back = com.titanejstudios.tuner.data.Store.profilesFromJson(com.titanejstudios.tuner.data.Store.profilesToJson(listOf(p))).single()

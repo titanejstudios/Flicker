@@ -1754,12 +1754,13 @@ private fun KidsHome(vm: TunerViewModel) {
     val channels = remember(vm.channels, vm.unlocked, vm.activeProfile) { vm.channelsFor(ALL) }
     // Carry on watching: only what this child started themselves, on channels they're allowed.
     val minute = vm.now / 60_000
-    val carryOn = remember(minute, channels, vm.started, vm.resume, vm.plexItems, vm.unfinished, vm.recents, vm.activeProfile.id, vm.youtube.history) {
+    val carryOn = remember(minute, channels, vm.started, vm.resume, vm.plexItems, vm.media.resume, vm.unfinished, vm.recents, vm.activeProfile.id, vm.youtube.history) {
         val allowed = channels.map { it.id }.toSet()
         val recent = vm.channelsFor(RECENT).filter { it.id in allowed }.take(8)
         buildList {
             vm.finishable.filter { it.channelId in allowed }.take(4).forEach { add(unfinishedCard(vm, it)) }
             vm.myPlexItems.take(8).forEach { item -> add(plexItemCard(vm, item) {}) }
+            vm.media.resume.take(8).forEach { item -> add(mediaCard(vm, item, "SILO") {}) }
             if (vm.hasVod) vm.providerGoing().take(8).forEach { add(resumeCard(vm, it)) }
             if (vm.youTubeAllowed) vm.youtube.history.filter { it.unfinished }.take(4).forEach { add(youTubeResumeCard(vm, it)) }
             recent.forEach { add(channelCard(vm, it, recent, vm.now, emptySet())) }

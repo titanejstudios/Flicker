@@ -309,6 +309,20 @@ class TvLayoutTest {
     }
 
     @Test
+    fun aChildsSiloLibrariesCanBeTicked() {
+        fun lib(key: String, name: String, shows: Boolean = false) = com.titanejstudios.tuner.features.MediaServerFeature.KidsChoice(key, name, shows)
+        val pressed = ArrayList<String>()
+        compose.setContent { KidsSiloLibraries("Sam", listOf(lib("s/1", "Kids Films"), lib("s/2", "Kids TV", true)), setOf("s/1"), null, onToggle = { pressed += it }, onRetry = {}) }
+        compose.waitForIdle()
+        shot("kids_silo_libraries")
+        fullyOnScreen("Silo libraries for Sam")
+        fullyOnScreen("Kids Films")
+        fullyOnScreen("Allowed") // only the one that's ticked
+        compose.onNodeWithText("Kids TV", substring = true).performClick()
+        assertEquals(listOf("s/2"), pressed)
+    }
+
+    @Test
     fun kidsPlexLibrariesCanBeTicked() {
         fun server(n: String) = com.titanejstudios.tuner.integrations.Plex.Server(n, "id-$n", "", "")
         fun lib(key: String, title: String, type: String, on: String = "Attic") = com.titanejstudios.tuner.integrations.Plex.Section(key, title, type, server(on))

@@ -480,6 +480,8 @@ private fun NavRail(app: AppState) {
         val kids = app.kids
         for (p in Page.entries) {
             if (kids && (p == Page.Films || p == Page.Series || p == Page.YouTube || p == Page.Recordings || p == Page.Multi)) continue
+            // Emby / Jellyfin / Silo: only once a Silo library's been ticked for them.
+            if (kids && p == Page.Media && app.mediaServers.isEmpty()) continue
             val sel = app.page == p && (app.watching == null || app.mini)
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (sel) Sky.copy(alpha = 0.35f) else Color.Transparent)

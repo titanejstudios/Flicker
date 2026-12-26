@@ -21,6 +21,17 @@ class DesktopTest {
     }
 
     @Test
+    fun childrenSeeOnlyTheirSiloLibraries() {
+        fun server(id: String, kind: String) = com.titanejstudios.tuner.integrations.MediaServer.Server(id, kind, "Home", "http://x", "1", "me", "t")
+        val silo = server("srv", com.titanejstudios.tuner.integrations.SiloApi.KIND)
+        val both = listOf(silo, server("jf", "jellyfin"))
+        val kids = com.titanejstudios.tuner.integrations.KidsSilo
+        assertEquals(emptyList(), kids.shown(both, emptySet()))
+        assertEquals(listOf(silo), kids.shown(both, setOf("srv/7", "jf/1")))
+        assertEquals(listOf("7"), kids.on(silo, setOf("srv/7", "other/8", "srv/silo:films")))
+    }
+
+    @Test
     fun searchForgivesSmallTypos() {
         assertTrue(Fuzzy.matches("strictley", "Strictly Come Dancing"))
         assertTrue(Fuzzy.matches("eastenders", "EastEnders"))

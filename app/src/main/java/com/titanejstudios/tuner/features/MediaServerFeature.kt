@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import com.titanejstudios.tuner.data.AppLog
 import com.titanejstudios.tuner.data.Store
 import com.titanejstudios.tuner.integrations.MediaServer
+import com.titanejstudios.tuner.integrations.KidsSilo
 import com.titanejstudios.tuner.integrations.MediaWho
 import com.titanejstudios.tuner.integrations.SiloApi
 import kotlinx.coroutines.CoroutineScope
@@ -13,6 +14,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -69,14 +72,33 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         places = MediaWho.placesFrom(store.mediaPlaces(p.id))
         servers = mineOf()
         refreshedAt = 0L
+        libraries = emptyList()
+        kidsSeen = KidsSilo.NONE
     }
 
     val profileId: String get() = profile.id
 
     /** The profile watching was renamed, or made a child's. */
     fun profileEdited(p: com.titanejstudios.tuner.data.Profile) {
+        val before = profile
         profile = p
         servers = mineOf()
+        if (before.id != p.id || (before.kids == p.kids && before.siloLibraries == p.siloLibraries)) return
+        // What a child may see has changed: nothing from a library that's been unticked stays.
+        kidsSeen = KidsSilo.NONE
+        browseJob?.cancel()
+        library = null
+        libraryItems = emptyList()
+        libraries = emptyList()
+        libraryStatus = null
+        latest = emptyList()
+        changedWho()
+        val open = browsing ?: return
+        if (p.kids && KidsSilo.on(open, p.siloLibraries).isEmpty()) {
+            browsing = null
+            return
+        }
+        servers.firstOrNull { it.id == open.id }?.let { openServer(it) }
     }
 
     /** A deleted profile's sign-ins and places go with it. */
@@ -319,6 +341,11 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
     /** Re-reads Carry on watching and what's new (at most every 2 minutes unless [force]). */
     fun refresh(force: Boolean = false) {
         if (servers.isEmpty() || refreshJob?.isActive == true) return
+        if (profile.kids) {
+            refreshKids()
+            loadTitles()
+            return
+        }
         if (!force && System.currentTimeMillis() - refreshedAt < 120_000) return
         refreshedAt = System.currentTimeMillis()
         loading = true
@@ -346,6 +373,81 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
             loading = false
         }
         loadTitles()
+    }
+
+    // ---------------- Silo on a child's profile: only the libraries ticked for them ----------------
+
+    /** The last read of a child's libraries: which were ticked, when, and what's in them. */
+    private class KidsRead(val chosen: Set<String>, val at: Long, val read: KidsSilo.Read)
+
+    private var kidsRead: KidsRead? = null
+    /** Films and shows of theirs already on screen (a library opened before they'd all been read). */
+    private var kidsSeen = KidsSilo.NONE
+    private val kidsReading = Mutex()
+
+    /** Everything in the libraries ticked for the child watching (kept for an hour; tried again after a minute if some couldn't be read). */
+    suspend fun readKidsTitles(): KidsSilo.Titles = kidsReading.withLock {
+        val chosen = profile.siloLibraries
+        if (!profile.kids || chosen.isEmpty()) return@withLock KidsSilo.NONE
+        val last = kidsRead?.takeIf { it.chosen == chosen }
+        val now = System.currentTimeMillis()
+        if (last != null && now - last.at < if (last.read.complete) 3_600_000L else 60_000L) return@withLock last.read.titles
+        val from = servers
+        val fresh = withContext(Dispatchers.IO) { KidsSilo.read(client, from, chosen) }
+        // (Silo's picture links run out: kept by name.)
+        val named = KidsSilo.Titles(fresh.titles.items.map { com.titanejstudios.tuner.integrations.SiloPosters.named(it) })
+        // Some of it couldn't be read just now: what was there before is still theirs.
+        val titles = if (fresh.complete || last == null) named else named + last.read.titles.items
+        kidsRead = KidsRead(chosen, System.currentTimeMillis(), KidsSilo.Read(titles, fresh.complete))
+        titles
+    }
+
+    private fun kidsKnown(): List<KidsSilo.Titles> = listOfNotNull(kidsRead?.takeIf { it.chosen == profile.siloLibraries }?.read?.titles, kidsSeen)
+
+    /** [item] is in a library ticked for the child watching (as far as is known: see [readKidsTitles]). */
+    fun kidsMay(item: MediaServer.Item): Boolean = !profile.kids || kidsKnown().any { it.has(item) }
+
+    /** [item]'s age rating (an episode: its show's), as the server says it. */
+    fun kidsRating(item: MediaServer.Item): String? = kidsKnown().firstOrNull { it.has(item) }?.ratingOf(item) ?: item.rating
+
+    /** A child's search: only what's in their libraries. */
+    suspend fun kidsSearch(q: String): List<MediaServer.Item> = readKidsTitles().search(q).map { mine(it) }
+
+    /** A child's Carry on watching: kept in Flicker, and only from libraries still ticked. */
+    private fun refreshKids() {
+        val child = profile.id
+        refreshJob = scope.launch {
+            val titles = readKidsTitles()
+            if (profile.id != child) return@launch
+            resume = servers.flatMap { MediaWho.going(places, it.id) }.filter { titles.has(it) }.sortedByDescending { it.lastPlayedMs }
+        }
+    }
+
+    /** A Silo library that can be ticked for a child. */
+    data class KidsChoice(val key: String, val name: String, val shows: Boolean)
+
+    /** This device is signed in to a Silo. */
+    val hasSilo: Boolean get() = servers.any { KidsSilo.isSilo(it) }
+
+    /** Every Silo library, for ticking in a child's profile. */
+    var kidsChoices by mutableStateOf<List<KidsChoice>>(emptyList()); private set
+    /** Why there's nothing to tick, if there isn't. */
+    var kidsChoicesStatus by mutableStateOf<String?>(null); private set
+
+    fun loadKidsChoices() {
+        kidsChoicesStatus = null
+        // (As the device's own sign-in, which is what children's profiles watch through.)
+        val silos = accounts.filter { KidsSilo.isSilo(it) }
+        scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                silos.flatMap { s ->
+                    KidsSilo.choices(runCatching { client.libraries(s) }.getOrDefault(emptyList()))
+                        .map { KidsChoice(KidsSilo.key(s.id, it.id), it.name + if (silos.size > 1) " (${s.name})" else "", it.kind == "series" || it.kind == "tvshows") }
+                }
+            }
+            if (found.isNotEmpty()) kidsChoices = found
+            kidsChoicesStatus = if (found.isEmpty()) "Couldn't read Silo's libraries" else null
+        }
     }
 
     // ---------------- Silo: all its films and shows, for Films & TV ----------------
@@ -456,9 +558,11 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         browseJob?.cancel()
         browseJob = scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { client.libraries(s) } }
-            r.onSuccess { libs ->
+            r.onSuccess { all ->
+                val theirs = KidsSilo.on(s, profile.siloLibraries)
+                val libs = if (profile.kids) all.filter { it.id in theirs } else all
                 libraries = libs
-                libraryStatus = if (libs.isEmpty()) "No film or TV libraries on ${s.name}" else null
+                libraryStatus = if (libs.isEmpty()) (if (profile.kids) "None of ${s.name}'s libraries could be opened for ${profile.name}" else "No film or TV libraries on ${s.name}") else null
                 libs.firstOrNull()?.let { openLibrary(it) }
             }.onFailure { libraryStatus = "Couldn't reach ${s.name}: ${MediaServer.reason(it)}" }
         }
@@ -466,6 +570,8 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
 
     fun openLibrary(l: MediaServer.Library) {
         val s = browsing ?: return
+        val child = profile.kids
+        if (child && l.id !in KidsSilo.on(s, profile.siloLibraries)) return
         library = l
         libraryItems = emptyList()
         libraryStatus = "Loading ${l.name}…"
@@ -479,6 +585,7 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
                     libraryStatus = "Couldn't load ${l.name}: ${MediaServer.reason(it)}"
                     return@launch
                 }
+                if (child) kidsSeen += page
                 libraryItems = libraryItems + page.map { mine(it) }
                 libraryStatus = if (libraryItems.isEmpty()) "${l.name} is empty" else null
                 start += page.size

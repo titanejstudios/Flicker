@@ -224,6 +224,8 @@ data class Profile(
     val chores: List<String> = emptyList(),
     /** Kids: most minutes chores can earn in a day (0 = no cap). */
     val choreCapMinutes: Int = 60,
+    /** Kids: the Silo libraries this child may see, as "server/library" (empty = no Silo). See KidsSilo. */
+    val siloLibraries: Set<String> = emptySet(),
 ) {
     val ytChannelIds: List<String> get() = ytChannels.map { it.substringBefore('\t') }
 }

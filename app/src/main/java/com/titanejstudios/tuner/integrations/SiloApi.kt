@@ -565,6 +565,9 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         private const val ALL_FILMS = "silo:films"
         private const val ALL_SERIES = "silo:series"
 
+        /** Not one library but the whole server (what's shown when Silo doesn't list its libraries). */
+        internal fun isEverything(libraryId: String): Boolean = libraryId == ALL_FILMS || libraryId == ALL_SERIES
+
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
         /** Options that only save data or time: left out for servers that don't know them. */

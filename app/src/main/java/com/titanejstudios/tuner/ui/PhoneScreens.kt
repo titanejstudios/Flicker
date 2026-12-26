@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.titanejstudios.tuner.serversShown
 import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.data.Channel
 
@@ -236,8 +237,8 @@ fun PhoneMoreScreen(vm: TunerViewModel) {
         if (vm.plexLinked && vm.hasVod && (!vm.activeProfile.kids || vm.kidsHavePlex)) item {
             SettingRow("Plex", subtitle = "Your Plex libraries", onClick = { vm.openPlexLibrary() })
         }
-        if (!vm.activeProfile.kids) vm.media.servers.forEach { s ->
-            item(key = "ms" + s.id) { SettingRow(s.label, subtitle = "Your ${s.name} libraries", onClick = { vm.openMediaLibrary(s) }) }
+        vm.serversShown.forEach { s ->
+            item(key = "ms" + s.id) { SettingRow(s.label, subtitle = if (vm.activeProfile.kids) "Your films and shows" else "Your ${s.name} libraries", onClick = { vm.openMediaLibrary(s) }) }
         }
         val kids = vm.profiles.filter { it.kids }
         if (!vm.activeProfile.kids && kids.isNotEmpty()) {
