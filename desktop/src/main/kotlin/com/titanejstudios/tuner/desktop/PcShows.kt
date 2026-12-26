@@ -219,7 +219,11 @@ class PcShows(private val app: AppState, private val scope: CoroutineScope) {
 
     /** Carry on with one of your provider's: from the first place that has it, at the same place. */
     fun carryOn(r: Resume, fromStart: Boolean = false) {
-        val here = { app.watch(Watching(r.id, r.title, r.sub, r.poster, r.url, r.series, resumable = true), fromStart) }
+        val here = {
+            val w = Watching(r.id, r.title, r.sub, r.poster, r.url, r.series, resumable = true)
+            app.watch(w, fromStart)
+            app.nextUp.atProvider(w)
+        }
         if (app.kids) return here()
         if (r.series == null) return app.playBest(app.movies?.firstOrNull { it.id == r.id } ?: VodItem(r.id, r.title, r.poster, r.sub.orEmpty(), r.url, null), fromStart)
         val key = ShowCopies.keyIn(r.sub) ?: return here()

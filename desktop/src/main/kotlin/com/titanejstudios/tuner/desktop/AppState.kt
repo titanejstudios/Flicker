@@ -44,9 +44,11 @@ class Watching(
     val seriesId: String?,
     /** Saved for Continue watching (not catch-up). */
     val resumable: Boolean,
-    /** What to play when it ends (the next episode). */
-    val next: (() -> Unit)? = null,
-)
+    next: (() -> Unit)? = null,
+) {
+    /** What to play when it ends (the next episode; for one started by itself, once it's been looked up). */
+    var next by mutableStateOf(next)
+}
 
 /** Everything the screens show, in one place. Runs on the UI thread; work happens on IO. */
 class AppState(val config: Config, val player: Player, private val scope: CoroutineScope) {
@@ -650,6 +652,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
 
     /** Films and shows wherever you have them (see PcShows). */
     val shows = PcShows(this, scope)
+    val nextUp = PcNextUp(this, scope)
 
     /** What to do if the one that's starting won't play ([id]: what it's for). */
     private var ifFails: Pair<String, () -> Unit>? = null
@@ -824,6 +827,8 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         if (next != null) {
             say("Playing the next episode")
             next()
+        } else if (upNextCancelled != w.id && nextUp.finish(w)) {
+            // (Finding out what's next.)
         } else if (w.seriesId == null && !w.id.startsWith("plex:") && !w.id.startsWith("rec:") && !w.id.startsWith("ms:")) offerNextInSeries(w)
     }
 
@@ -1601,7 +1606,11 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     }
 
     fun playDownload(d: PcDownload) {
-        watch(Watching(d.id, d.title, d.sub, d.poster, d.url, null, resumable = true))
+        // (Downloads don't say which series they're from: by name.)
+        val s = com.titanejstudios.tuner.data.ShowCopies.keyIn(d.sub)?.let { series?.firstOrNull { it.name == d.title && it.sourceId == d.id.substringBeforeLast("/e") } }
+        val w = Watching(d.id, d.title, d.sub, d.poster, d.url, s?.id, resumable = true)
+        watch(w)
+        nextUp.atProvider(w)
     }
 
     private fun saveDownloads() {
@@ -2656,6 +2665,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         playingChannel = null
         watching = Watching(b.contentId, b.title, b.subtitle, b.poster, b.url, b.seriesId, resumable = !b.contentId.startsWith("plex:") && !b.contentId.startsWith("rec:"))
         player.play(b.url, b.posMs)
+        watching?.let { nextUp.atProvider(it) }
         player.setVolume(config.volume)
     }
 
@@ -2916,6 +2926,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
                 playingChannel = null
                 watching = w
                 player.play(url, j.optLong("pos"))
+                nextUp.atProvider(w)
                 player.setVolume(config.volume)
             }
             "youtube" -> {
@@ -3457,6 +3468,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
                     onFail?.let { ifItFails("ms:${s.id}:${item.id}", it) }
                     com.titanejstudios.tuner.data.AppLog.info("Silo: playing ${item.title} (${p.note})")
                     player.play(p.url, p.startMs)
+                    watching?.let { nextUp.atServer(it, s, item) }
                     player.setVolume(config.volume)
                 }.onFailure {
                     com.titanejstudios.tuner.data.AppLog.warn("Silo: couldn't play ${item.title}", it)
@@ -3477,6 +3489,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         com.titanejstudios.tuner.data.AppLog.info("${s.label}: playing ${item.title}" + if (url == direct) " (original file)" else " (converted to fit, away from home)")
         player.play(url, start)
         player.setVolume(config.volume)
+        watching?.let { nextUp.atServer(it, s, item) }
         scope.launch(Dispatchers.IO) { media.started(s, item.id, start, session) }
     }
 

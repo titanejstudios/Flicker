@@ -79,7 +79,7 @@ internal fun TunerViewModel.loadShow(title: String, year: String?, provider: Ser
 }
 
 /** The provider's episodes (the open page's, if it's reading them already: it's a big answer). */
-private suspend fun TunerViewModel.providerEpisodes(s: SeriesItem): List<Episode> {
+internal suspend fun TunerViewModel.providerEpisodes(s: SeriesItem): List<Episode> {
     if (screen == Screen.SeriesDetail && openSeries?.id == s.id) {
         while (openSeries?.id == s.id && episodes == null) delay(100)
         if (openSeries?.id == s.id) episodes?.takeIf { it.isNotEmpty() }?.let { return it }
