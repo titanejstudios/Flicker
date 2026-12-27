@@ -7,6 +7,11 @@ name: Test on a virtual TV
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'Just this test, e.g. com.titanejstudios.tuner.StressTest#session1_twoHundredChannelChanges (blank: all)'
+        required: false
+        default: ''
 
 jobs:
   smoke:
@@ -55,7 +60,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
             adb logcat -c || true
-            gradle --no-daemon :app:connectedDebugAndroidTest || (adb logcat -d -s FlickerSmoke:* FlickerStress:* Flicker:* ExoPlayerImplInternal:E AndroidRuntime:E > smoke-logcat.txt; exit 1)
+            gradle --no-daemon :app:connectedDebugAndroidTest ${{ inputs.only && format('-Pandroid.testInstrumentationRunnerArguments.class={0}', inputs.only) || '' }} || (adb logcat -d -s FlickerSmoke:* FlickerStress:* Flicker:* ExoPlayerImplInternal:E AndroidRuntime:E > smoke-logcat.txt; exit 1)
             adb logcat -d -s FlickerSmoke:* FlickerStress:* > smoke-logcat.txt || true
 
       - name: Show what happened

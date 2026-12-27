@@ -60,7 +60,7 @@ class StressTest {
         store.bookmarksJson = "[]"
         store.profiles = listOf(mark, child)
         store.activeProfileId = "m"
-        store.sources = listOf(Source.M3u("stress", "Stress", "${silo.url}/list.m3u", null))
+        store.sources = listOf(Source.M3u("stress${System.nanoTime()}", "Stress", "${silo.url}/list.m3u", null))
         val token = SiloApi.Auth("a", "r", "p1", null).encode()
         store.mediaServersJson = MediaServer.serversToJson(listOf(MediaServer.Server("srv", SiloApi.KIND, "Home", silo.url, "1", "me", token)), withTokens = false)
         store.setMediaServerToken("srv", token)
@@ -80,11 +80,6 @@ class StressTest {
         waitFor("the channels", 90) { vm.allChannels.size == 200 }
         // Home settling, and anything it does at the start.
         Thread.sleep(6_000)
-    }
-
-    private fun shell(command: String) {
-        val out = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
-        android.os.ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes() }
     }
 
     private fun <T> on(what: (TunerViewModel) -> T): T {
@@ -219,11 +214,12 @@ class StressTest {
         startFilm()
         val at = pos
         // Home button, then back: Flicker ends the session as it leaves.
-        shell("input keyevent KEYCODE_HOME")
-        waitFor("Flicker to be left", 20) { vm.playback.isPaused }
+        // (Told directly: the Home button would shrink the film into a corner of the virtual TV.)
+        on { it.onAppStopped() }
+        waitFor("the film to pause", 10) { vm.playback.isPaused }
         Thread.sleep(8_000)
-        shell("am start -n com.titanejstudios.tuner/com.titanejstudios.tuner.MainActivity")
-        Thread.sleep(4_000)
+        on { it.onAppStarted() }
+        Thread.sleep(2_000)
         if (on { it.playback.isPaused }) on { it.playback.togglePause() }
         carriesOn(at, 90, "left Flicker and came back")
         silo.asked.clear()
@@ -239,7 +235,7 @@ class StressTest {
         silo.otherFilms = 20_000
         open()
         var worst = 0L
-        var watching = true // (Read by the thread below.)
+        var watching = true
         thread(isDaemon = true) {
             while (watching) {
                 val t = SystemClock.uptimeMillis()
