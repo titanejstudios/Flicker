@@ -55,12 +55,12 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
             adb logcat -c || true
-            gradle --no-daemon :app:connectedDebugAndroidTest || (adb logcat -d -s FlickerSmoke:* FlickerStress:* Flicker:* AndroidRuntime:E > smoke-logcat.txt; exit 1)
+            gradle --no-daemon :app:connectedDebugAndroidTest || (adb logcat -d -s FlickerSmoke:* FlickerStress:* Flicker:* ExoPlayerImplInternal:E AndroidRuntime:E > smoke-logcat.txt; exit 1)
             adb logcat -d -s FlickerSmoke:* FlickerStress:* > smoke-logcat.txt || true
 
       - name: Show what happened
         if: always()
-        run: cat smoke-logcat.txt 2>/dev/null | grep -E 'FlickerS(moke|tress)|FATAL|Exception' | tail -160 || true
+        run: cat smoke-logcat.txt 2>/dev/null | cut -c1-300 | tail -400 || true
 
       - name: Keep the reports
         if: always()

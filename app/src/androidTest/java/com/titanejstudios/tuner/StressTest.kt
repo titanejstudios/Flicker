@@ -82,6 +82,11 @@ class StressTest {
         Thread.sleep(6_000)
     }
 
+    private fun shell(command: String) {
+        val out = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes() }
+    }
+
     private fun <T> on(what: (TunerViewModel) -> T): T {
         var out: Result<T>? = null
         val done = CountDownLatch(1)
@@ -214,10 +219,11 @@ class StressTest {
         startFilm()
         val at = pos
         // Home button, then back: Flicker ends the session as it leaves.
-        scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        shell("input keyevent KEYCODE_HOME")
+        waitFor("Flicker to be left", 20) { vm.playback.isPaused }
         Thread.sleep(8_000)
-        scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
-        Thread.sleep(2_000)
+        shell("am start -n com.titanejstudios.tuner/com.titanejstudios.tuner.MainActivity")
+        Thread.sleep(4_000)
         if (on { it.playback.isPaused }) on { it.playback.togglePause() }
         carriesOn(at, 90, "left Flicker and came back")
         silo.asked.clear()
@@ -233,7 +239,7 @@ class StressTest {
         silo.otherFilms = 20_000
         open()
         var worst = 0L
-        var watching = true
+        var watching = true // (Read by the thread below.)
         thread(isDaemon = true) {
             while (watching) {
                 val t = SystemClock.uptimeMillis()
@@ -252,12 +258,15 @@ class StressTest {
             Thread.sleep(300)
         }
         waitFor("Zog, the last of 24,900", 240) { vm.searchMedia.any { i -> i.id == "last" } }
+        say("  pages read: ${silo.asked.count { "library_id=7" in it }} of the kids' library, ${silo.asked.count { "type=movie" in it }} of everything")
         say("  first search of 24,900 films, before they'd been read: ${(SystemClock.elapsedRealtime() - began) / 1000} s")
         val firstWorst = worst
         worst = 0
-        for (q in listOf("pirate gran", "zog", "zogg", "hedgehog hotel 12", "aardvrak")) {
-            on { it.updateSearch(""); it.updateSearch(q) }
-            val took = waitFor("\"$q\"", 30) { vm.searchMedia.isNotEmpty() }
+        for ((q, name) in listOf("pirate gran" to "Pirate Gran", "zogg" to "Zog", "hedgehog hotel 12" to "Hedgehog Hotel 12", "aardvrak" to "Aardvark", "the upside down" to "Upside Down House")) {
+            on { it.updateSearch("") }
+            waitFor("the last search to go", 10) { vm.searchMedia.isEmpty() }
+            on { it.updateSearch(q) }
+            val took = waitFor("\"$q\"", 30) { vm.searchMedia.firstOrNull()?.name?.contains(name) == true }
             say("  \"$q\": $took ms, ${on { it.searchMedia.size }} found")
             assertTrue("\"$q\" took $took ms", took < 5_000)
         }
@@ -285,6 +294,8 @@ class StressTest {
     @Test
     fun session1_twoHundredChannelChanges() {
         open()
+        on { it.play(it.allChannels[0], it.allChannels) }
+        waitFor("a channel to play at all", 30) { vm.playback.isPlaying }
         fun hop(times: Int) = repeat(times) { i ->
             on { v -> v.play(v.allChannels[(i * 37) % 200], v.allChannels) }
             Thread.sleep(700)
