@@ -43,15 +43,21 @@ object KidsSilo {
         /** Its age rating as the server says it (an episode: its show's). */
         fun ratingOf(item: MediaServer.Item): String? = find(item)?.rating ?: item.rating
 
+        /** Without accents: "Pokémon" → "Pokemon". */
+        private fun plain(s: String): String =
+            if (s.all { it.code < 128 }) s
+            else java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
+
         fun search(query: String): List<MediaServer.Item> {
-            val words = query.lowercase().split(Regex("\\s+")).map { SmartCategories.norm(it) }.filter { it.isNotEmpty() && it != "the" }
+            val asked = plain(query)
+            val words = asked.lowercase().split(Regex("\\s+")).map { SmartCategories.norm(it) }.filter { it.isNotEmpty() && it != "the" }
             if (words.isEmpty()) return emptyList()
-            val whole = SmartCategories.norm(query)
-            val (hits, rest) = items.partition { i -> SmartCategories.norm(i.name).let { n -> words.all { it in n } } }
+            val whole = SmartCategories.norm(asked)
+            val (hits, rest) = items.partition { i -> SmartCategories.norm(plain(i.name)).let { n -> words.all { it in n } } }
             // What starts with it first, then small slips and accents ("pokemon", "incredables"), as a grown-up's search does.
-            val near = if (hits.size >= NEAR) emptyList() else rest.asSequence().map { it to com.titanejstudios.tuner.data.Fuzzy.score(query, it.name) }
+            val near = if (hits.size >= NEAR) emptyList() else rest.asSequence().map { it to com.titanejstudios.tuner.data.Fuzzy.score(asked, plain(it.name)) }
                 .filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }.take(NEAR - hits.size).toList()
-            return hits.sortedByDescending { SmartCategories.norm(it.name).startsWith(whole) } + near
+            return hits.sortedByDescending { SmartCategories.norm(plain(it.name)).startsWith(whole) } + near
         }
 
         operator fun plus(more: List<MediaServer.Item>): Titles = Titles((items + more).distinctBy { it.serverId + "|" + it.id })
