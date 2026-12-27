@@ -1,6 +1,7 @@
 # Flicker on a virtual Android TV with a 10,000-channel playlist (app/src/androidTest/…/SmokeTest.kt):
 # goes through the main screens, switches profile and deletes the playlist, and fails if the
-# screen stops responding or anything crashes. Runs on pull requests (about 15 minutes).
+# screen stops responding or anything crashes. Then StressTest.kt gives it a hard time: bad
+# connections, a huge library, long sessions and children trying to get round the locks. Runs on pull requests (about 40 minutes).
 name: Test on a virtual TV
 
 on:
@@ -10,7 +11,7 @@ on:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
 
@@ -50,15 +51,16 @@ jobs:
           target: google_apis
           ram-size: 3072M
           disable-animations: true
+          emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
             adb logcat -c || true
-            gradle --no-daemon :app:connectedDebugAndroidTest || (adb logcat -d -s FlickerSmoke:* Flicker:* AndroidRuntime:E > smoke-logcat.txt; exit 1)
-            adb logcat -d -s FlickerSmoke:* > smoke-logcat.txt || true
+            gradle --no-daemon :app:connectedDebugAndroidTest || (adb logcat -d -s FlickerSmoke:* FlickerStress:* Flicker:* AndroidRuntime:E > smoke-logcat.txt; exit 1)
+            adb logcat -d -s FlickerSmoke:* FlickerStress:* > smoke-logcat.txt || true
 
       - name: Show what happened
         if: always()
-        run: cat smoke-logcat.txt 2>/dev/null | tail -80 || true
+        run: cat smoke-logcat.txt 2>/dev/null | grep -E 'FlickerS(moke|tress)|FATAL|Exception' | tail -160 || true
 
       - name: Keep the reports
         if: always()
