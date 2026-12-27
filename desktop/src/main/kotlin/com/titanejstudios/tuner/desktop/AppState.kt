@@ -681,7 +681,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     /** VLC couldn't open or read it: somewhere else, or say why. */
     fun wontPlay() {
         val w = watching ?: return
-        if (player.hasPlayed) return
+        if (renewSilo(w) || player.hasPlayed) return
         val next = ifFails?.takeIf { it.first == w.id }?.second
         ifFails = null
         if (next != null) next() else sayWhy("your provider".takeIf { !w.id.startsWith("plex:") && !w.id.startsWith("ms:") } ?: "there")
@@ -810,6 +810,8 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         val w = watching ?: return
         // "Finished" without a moment of it: it never played (an empty or broken stream).
         if (!player.hasPlayed) return wontPlay()
+        // Stopped well short of the end: Silo's link ran out, rather than the film.
+        if (renewSilo(w)) return
         noteWatching(w, ended = true)
         if (w.id.startsWith("ms:")) {
             // The server saves your place; got to the end, so it's watched.
@@ -3465,6 +3467,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
                     watching = Watching("ms:${s.id}:${item.id}", if (item.type == "Episode") item.seriesName ?: item.title else item.title, item.subtitle, item.image, p.url, null, resumable = false, next = next)
                     mediaPlaying = Triple(s, item, p.session)
                     mediaPlayingFor = mediaKey
+                    siloLength = 0L
                     onFail?.let { ifItFails("ms:${s.id}:${item.id}", it) }
                     com.titanejstudios.tuner.data.AppLog.info("Silo: playing ${item.title} (${p.note})")
                     player.play(p.url, p.startMs)
@@ -3493,11 +3496,60 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         scope.launch(Dispatchers.IO) { media.started(s, item.id, start, session) }
     }
 
+    /** The length of the Silo film on, for [renewSilo] (VLC forgets it once it stops). */
+    private var siloLength = 0L
+
+    /**
+     * Silo ended the film's session (a long pause, say) and its link with it: a new one, from where
+     * you were – what going back and pressing Resume does. False: it isn't that.
+     */
+    private fun renewSilo(w: Watching): Boolean {
+        val (s, item, old) = mediaPlaying ?: return false
+        if (s.kind != com.titanejstudios.tuner.integrations.SiloApi.KIND || w.id != "ms:${s.id}:${item.id}" || !player.hasPlayed) return false
+        val at = player.lastTimeMs
+        if (!com.titanejstudios.tuner.integrations.SiloApi.stoppedShort(at, siloLength)) return false
+        val offset = media.silo.offsetMs(old)
+        com.titanejstudios.tuner.data.AppLog.info("Silo: ${item.title} stopped part-way – asking for a new link")
+        say("Reconnecting to ${s.name}…")
+        siloLength = 0L // (Not twice for the same link.)
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                media.stopped(s, item.id, at, old)
+                runCatching { media.siloStart(s, item.id, at + offset) }
+            }
+            if (watching !== w) {
+                r.getOrNull()?.let { p -> withContext(Dispatchers.IO) { media.stopped(s, item.id, p.startMs, p.session) } }
+                return@launch
+            }
+            r.onSuccess { p ->
+                mediaPlaying = Triple(s, item, p.session)
+                mediaPlayingFor = mediaKey
+                player.play(p.url, p.startMs)
+                player.setVolume(config.volume)
+            }.onFailure {
+                com.titanejstudios.tuner.data.AppLog.warn("Silo: no new link for ${item.title}", it)
+                say("Lost connection to ${s.name}: ${it.message}")
+            }
+        }
+        return true
+    }
+
+    /** A child's search of Silo: only what's in their libraries. */
+    internal suspend fun kidsSiloSearch(q: String): List<MediaServer.Item> {
+        val titles = kidsTitles()
+        val from = mediaServers
+        return withContext(Dispatchers.IO) {
+            (titles.search(q) + from.flatMap { s -> runCatching { media.search(s, q, 100) }.getOrDefault(emptyList()) }
+                .filter { (it.type == "Movie" || it.isSeries) && titles.has(it) }).distinctBy { it.serverId + "|" + it.id }.take(100)
+        }.map { mineOnServer(it) }
+    }
+
     /** Tells the server where you've got to ([stopped]: you've finished or left it). */
     private fun reportMedia(stopped: Boolean, positionMs: Long? = null) {
         val (s, item, session) = mediaPlaying ?: return
         val pos = positionMs ?: player.positionMs
         val dur = player.durationMs
+        if (!stopped && dur > 0) siloLength = dur
         if (!s.own) {
             val at = pos + if (s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND) media.silo.offsetMs(session) else 0L
             config.setMediaPlaces(mediaPlayingFor, com.titanejstudios.tuner.integrations.MediaWho.mark(config.mediaPlaces(mediaPlayingFor), item, at, dur, System.currentTimeMillis()))

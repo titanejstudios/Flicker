@@ -41,6 +41,9 @@ class SiloSignInTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     /** An older Silo turns down options it doesn't know. */
     @Volatile private var old = false
+    /** A film put on Silo part-way through. */
+    @Volatile private var added = ""
+    @Volatile private var starts = 0
 
     private fun answer(method: String, path: String, profile: String): Pair<Int, String> = when {
         old && ("poster_width" in path || "skip_total" in path || "item_limit" in path) -> 422 to """{"title":"Validation failed","detail":"unknown query parameter"}"""
@@ -53,6 +56,13 @@ class SiloSignInTest {
         path.startsWith("/api/v2/catalog?type=series") -> 200 to """{"items":[{"content_id":"s1","type":"series","title":"Dark","year":2017,"genres":[]}],"page":{"has_more":false}}"""
         path.startsWith("/api/v2/home/sections") -> 200 to """{"sections":[{"section_type":"continue_watching","items":[{"content_id":"going-$profile","type":"movie","title":"Going for $profile","item_source":"in_progress","position_seconds":600,"duration_seconds":6000}]}]}"""
         path == "/api/v2/user/libraries" -> 200 to """{"items":[{"id":"1","name":"Films","type":"movies"},{"id":"7","name":"Kids Films","type":"movies"},{"id":"8","name":"Kids TV","type":"series"}]}"""
+        // Silo's own search: other names too, and from every library.
+        path.startsWith("/api/v2/catalog?q=") -> 200 to """{"items":[{"content_id":"k1","type":"movie","title":"The Paper Boat"},{"content_id":"m1","type":"movie","title":"Heat"}$added]}"""
+        path == "/api/v2/playback/capabilities" -> 200 to """{"installation_id":"inst"}"""
+        path.endsWith("/versions") -> 200 to """{"items":[{"file_id":"f1"}]}"""
+        path == "/api/v2/playback/start" -> (++starts).let { 200 to """{"outcome":"playable","session_id":"ses$it","playback_plan":{"delivery":"original_http","stream":{"url":"/stream/$it"},"timeline":{"timeline_offset_seconds":0,"player_start_seconds":600}}}""" }
+        path.startsWith("/api/v2/playback/") -> 200 to "{}"
+        path.startsWith("/api/v2/catalog?library_id=7") && added.isNotEmpty() -> 200 to """{"items":[{"content_id":"k1","type":"movie","title":"The Paper Boat","year":2012}$added],"page":{"has_more":false}}"""
         path.startsWith("/api/v2/catalog?library_id=7") -> 200 to """{"items":[{"content_id":"k1","type":"movie","title":"The Paper Boat","year":2012,"content_rating":"PG"}],"page":{"has_more":false}}"""
         path.startsWith("/api/v2/catalog?library_id=8") -> 200 to """{"items":[{"content_id":"k2","type":"series","title":"Tiny Trains","year":2018,"content_rating":"TV-Y"}],"page":{"has_more":false}}"""
         path.startsWith("/api/v2/catalog?library_id=1") -> 200 to """{"items":[{"content_id":"m1","type":"movie","title":"Heat","year":1995,"content_rating":"18"}],"page":{"has_more":false}}"""
@@ -277,5 +287,54 @@ class SiloSignInTest {
         assertTrue(media.resume.toString(), media.resume.isEmpty())
         // Nothing they did was told to Silo.
         assertTrue(asked.toString(), asked.none { "/playback" in it || "/watched" in it })
+    }
+
+    @Test
+    fun aChildsSearchAsksSiloTooButOnlyShowsWhatsTheirs() {
+        val one = Profile("a", "One", kids = true, siloLibraries = setOf("srv/7"))
+        store.profiles = listOf(Profile("m", "Mark"), one)
+        store.activeProfileId = "m"
+        val media = signIn()
+        compose.onNodeWithText("Second").performClick()
+        waitForTitles(media)
+        media.useProfile(one)
+        fun find(q: String): List<String> {
+            var found: List<String>? = null
+            scope.launch { found = media.kidsSearchAtServer(q).map { it.name } }
+            until("search for $q") { found != null }
+            return found!!
+        }
+        // Heat isn't in their library, whatever Silo finds.
+        assertEquals(listOf("The Paper Boat"), find("bateau"))
+        // Put on Silo since their library was read: read again, and there it is.
+        added = """,{"content_id":"k9","type":"movie","title":"Brand New","added_at":"2099-01-02T03:04:05.000Z"}"""
+        assertEquals(listOf("The Paper Boat", "Brand New"), find("new"))
+    }
+
+    @Test
+    fun aPausedFilmIsKeptAndALostOneStartedAgain() {
+        store.profiles = listOf(Profile("m", "Mark"))
+        store.activeProfileId = "m"
+        val media = signIn()
+        compose.onNodeWithText("Second").performClick()
+        waitForTitles(media)
+        val s = media.servers.single()
+        val film = media.titles.films.single()
+        val first = media.client.let { c ->
+            var p: SiloApi.Play? = null
+            thread { p = c.siloStart(s, film.id, 600_000) }.join()
+            p!!
+        }
+        media.startedPlaying(s, film, first.session, first.startMs)
+        media.stillPaused(610_000)
+        until("told it's paused") { asked.any { it.startsWith("POST /api/v2/playback/ses1/progress") } }
+
+        var again: SiloApi.Play? = null
+        scope.launch { again = media.renewSilo(s, film, first.session, 610_000).getOrNull() }
+        until("a new link") { again != null }
+        assertEquals("ses2", again!!.session)
+        assertTrue(again!!.url, again!!.url.endsWith("/stream/2"))
+        // The old one's ended first, so it isn't counted as playing.
+        assertTrue(asked.toString(), asked.indexOfFirst { it.startsWith("DELETE /api/v2/playback/ses1") } in 0 until asked.indexOfLast { it.startsWith("POST /api/v2/playback/start") })
     }
 }

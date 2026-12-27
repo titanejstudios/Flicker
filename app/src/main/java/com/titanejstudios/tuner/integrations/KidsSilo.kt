@@ -8,8 +8,11 @@ import com.titanejstudios.tuner.data.SmartCategories
  * them. Shared with the Windows app.
  */
 object KidsSilo {
-    /** Most titles read from one library (as when it's browsed). */
-    private const val MOST = 5_000
+    /** Most titles read from one library. (They come A to Z: too few, and the end of the alphabet can't be found or played.) */
+    private const val MOST = 25_000
+
+    /** Near misses are added to a search up to this many results. */
+    private const val NEAR = 40
 
     fun isSilo(s: MediaServer.Server): Boolean = s.label == "Silo"
 
@@ -43,7 +46,12 @@ object KidsSilo {
         fun search(query: String): List<MediaServer.Item> {
             val words = query.lowercase().split(Regex("\\s+")).map { SmartCategories.norm(it) }.filter { it.isNotEmpty() && it != "the" }
             if (words.isEmpty()) return emptyList()
-            return items.filter { i -> SmartCategories.norm(i.name).let { n -> words.all { it in n } } }
+            val whole = SmartCategories.norm(query)
+            val (hits, rest) = items.partition { i -> SmartCategories.norm(i.name).let { n -> words.all { it in n } } }
+            // What starts with it first, then small slips and accents ("pokemon", "incredables"), as a grown-up's search does.
+            val near = if (hits.size >= NEAR) emptyList() else rest.asSequence().map { it to com.titanejstudios.tuner.data.Fuzzy.score(query, it.name) }
+                .filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }.take(NEAR - hits.size).toList()
+            return hits.sortedByDescending { SmartCategories.norm(it.name).startsWith(whole) } + near
         }
 
         operator fun plus(more: List<MediaServer.Item>): Titles = Titles((items + more).distinctBy { it.serverId + "|" + it.id })

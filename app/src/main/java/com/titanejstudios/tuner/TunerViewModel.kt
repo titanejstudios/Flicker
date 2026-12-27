@@ -2071,6 +2071,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 step("stream health") { trackCleanPlay() }
                 step("still watching") { checkStillWatching() }
                 if (ticks % 2 == 0 && mode is PlayMode.Vod && playback.isPlaying) step("saving where you are") { saveResume(syncHome = false) }
+                if (ticks % 2 == 0) step("still paused") { keepSiloWhilePaused() }
                 if (ticks % 4 == 3) {
                     // Home's rows aren't needed while you watch full screen: done when you're back.
                     if (screen != Screen.Player || mode == null) step("Home picks") {
@@ -5693,6 +5694,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     AppLog.info("Silo: playing ${item.title} (${p.note})")
                     playback.play(p.url, live = false, startPositionMs = p.startMs, metadata = meta)
                     media.startedPlaying(s, item, p.session, p.startMs)
+                    renewWhenLost(s, item, p)
                     queueRestAtServer(s, item)
                     onFail?.let { ifNeverStarts("ms:${s.id}:${item.id}", it) }
                     com.titanejstudios.tuner.data.SafeMode.doing = "Watching ${item.title} on Silo"

@@ -223,7 +223,7 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
     private var searchJob: Job? = null
 
     /** Searches all your Plex libraries at once ("" clears the search). */
-    fun changeQuery(text: String) {
+    fun changeQuery(text: String, kids: Boolean = false) {
         query = text.trim()
         searchJob?.cancel()
         searchResults = null
@@ -233,7 +233,7 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     if (servers.isEmpty()) activeToken()?.let { servers = client().servers(it) }
-                    client().search(servers, q)
+                    client().search(servers, q, only = kidsOnly(kids))
                 }
             }
             searchResults = result.getOrElse {
@@ -247,7 +247,7 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
     suspend fun searchTitles(q: String, shows: Boolean, kidsOnly: Boolean): List<Plex.Entry> = withContext(Dispatchers.IO) {
         runCatching {
             if (servers.isEmpty()) activeToken()?.let { servers = client().servers(it) }
-            client().search(servers, q).filter { it.type == (if (shows) "show" else "movie") && (!kidsOnly || isKidsEntry(it)) }
+            client().search(servers, q, only = kidsOnly(kidsOnly)).filter { it.type == (if (shows) "show" else "movie") }
         }.getOrElse {
             AppLog.warn("Plex search failed", it)
             emptyList()
@@ -351,7 +351,7 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
         runCatching {
             if (servers.isEmpty()) activeToken()?.let { servers = client().servers(it) }
             val want = n(title)
-            val hits = client().search(servers, title).filter { (if (shows) it.isShow else it.type == "movie") && n(it.title) == want }
+            val hits = client().search(servers, title, only = kidsOnly(kidsOnly)).filter { (if (shows) it.isShow else it.type == "movie") && n(it.title) == want }
                 .filter { !kidsOnly || isKidsEntry(it) }
             hits.firstOrNull { it.year == year } ?: hits.firstOrNull()
         }.getOrNull()
@@ -408,6 +408,9 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
 
     /** For search results and recently added: is this from a kids' library? */
     fun isKidsEntry(e: Plex.Entry): Boolean = e.sectionKey != null && (e.server.machineId + "/" + e.sectionKey) in kidsSections
+
+    /** What a search may find: anything, or for a child only what's in the kids' libraries. */
+    fun kidsOnly(kids: Boolean): (Plex.Entry) -> Boolean = if (kids) ({ isKidsEntry(it) }) else ({ true })
 
     private fun cacheKey(section: Plex.Section) = "${section.id}|$sort|${genreFor[section.id]?.first ?: ""}"
 

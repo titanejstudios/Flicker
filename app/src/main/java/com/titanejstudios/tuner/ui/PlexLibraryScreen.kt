@@ -290,7 +290,7 @@ fun PlexLibraryScreen(vm: TunerViewModel) {
             onDismiss = { searching = false },
             onDone = { text ->
                 searching = false
-                plex.changeQuery(text)
+                plex.changeQuery(text, kids = vm.activeProfile.kids)
                 plex.libraryCategory = if (text.isBlank()) null else PLEX_RESULTS
             },
         )

@@ -73,6 +73,8 @@ class Player {
 
     /** What was asked for last has moved at all. */
     @Volatile var hasPlayed = false; private set
+    /** Where the picture last was (VLC forgets once it stops). */
+    @Volatile var lastTimeMs = 0L; private set
     private var doubleClickCb: (() -> Unit)? = null
 
     private fun attach(c: EmbeddedMediaPlayerComponent) {
@@ -97,7 +99,10 @@ class Player {
             // The video's moving (after pressing play): the paused picture can go.
             override fun timeChanged(mediaPlayer: uk.co.caprica.vlcj.player.base.MediaPlayer?, newTime: Long) {
                 lastPictureAt = System.currentTimeMillis()
-                if (newTime > 0) hasPlayed = true
+                if (newTime > 0) {
+                    hasPlayed = true
+                    lastTimeMs = newTime
+                }
                 if (resuming) javax.swing.SwingUtilities.invokeLater { pictureArrived() }
             }
         })
@@ -137,6 +142,7 @@ class Player {
         if (keepFrame && frozenFrame != null) holdFrameUntilPlaying() else unfreeze()
         lastUrl = url
         hasPlayed = false
+        lastTimeMs = 0L
         // Still warming up: start it as soon as the player's ready (rather than freezing the window).
         // …or the picture isn't on screen yet (you clicked a channel on another page and Live TV is
         // still opening): VLC can't draw into a window that isn't there, so wait for it.

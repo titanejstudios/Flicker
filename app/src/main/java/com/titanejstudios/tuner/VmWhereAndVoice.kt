@@ -148,7 +148,7 @@ internal fun TunerViewModel.whereToWatch(query: String) {
             }
         }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
         val plex = if (plexLinked && (!activeProfile.kids || kidsHavePlex)) withContext(Dispatchers.IO) {
-            runCatching { Plex(store.plexClientId).search(plexFeature.servers, q) }.getOrDefault(emptyList())
+            runCatching { Plex(store.plexClientId).search(plexFeature.servers, q, only = plexFeature.kidsOnly(activeProfile.kids)) }.getOrDefault(emptyList())
         }.filter { (it.type == "movie" || it.type == "show") && whereKey(it.title) == key }
             .let { l -> if (activeProfile.kids) l.filter { plexFeature.isKidsEntry(it) } else l }
         else emptyList()

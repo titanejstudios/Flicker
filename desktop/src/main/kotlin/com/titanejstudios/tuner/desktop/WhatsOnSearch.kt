@@ -260,6 +260,7 @@ fun SearchPage(app: AppState) {
         youtube = emptyList()
         if (q.length < 3) return@LaunchedEffect
         delay(600)
+        if (app.kids && app.mediaServers.isNotEmpty()) onServer = app.kidsSiloSearch(q)
         if (!app.kids && app.mediaServers.isNotEmpty()) onServer = withContext(Dispatchers.IO) {
             app.mediaServers.flatMap { s -> runCatching { app.media.search(s, q) }.getOrDefault(emptyList()) }.take(40).map { app.mineOnServer(it) }
         }

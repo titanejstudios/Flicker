@@ -351,6 +351,7 @@ class PlaybackController(private val context: Context) {
                     error = null
                     reconnecting = false
                     retries = 0
+                    unreadableLink = false
                 }
             }
 
@@ -425,6 +426,9 @@ class PlaybackController(private val context: Context) {
         this.live = live
         this.metadata = metadata
         this.chase = chase
+        onLinkLost = null
+        lostWhilePaused = false
+        unreadableLink = false
         useHls = false
         triedHls = false
         triedAgain = false
@@ -447,6 +451,8 @@ class PlaybackController(private val context: Context) {
         stopTimeshift()
         releaseStandby()
         url = null
+        onLinkLost = null
+        lostWhilePaused = false
         reconnecting = false
         error = null
         videoFrameRate = 0f
@@ -454,7 +460,7 @@ class PlaybackController(private val context: Context) {
         player.clearMediaItems()
     }
 
-    private fun load(startPositionMs: Long) {
+    private fun load(startPositionMs: Long, start: Boolean = true) {
         val u = url ?: return
         val b = MediaItem.Builder().setUri(u)
         if (useHls || u.contains(".m3u8", ignoreCase = true)) b.setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -475,7 +481,7 @@ class PlaybackController(private val context: Context) {
         } else {
             endPriming()
             player.prepare()
-            player.play()
+            if (start) player.play()
         }
     }
 
@@ -588,10 +594,21 @@ class PlaybackController(private val context: Context) {
             goLive()
             return
         }
+        // Paused, and its server closed the link: leave it paused, and get a new one on play.
+        if (!live && onLinkLost != null && started && !player.playWhenReady) {
+            AppLog.info("The link stopped answering while paused (${e.errorCodeName})")
+            lostWhilePaused = true
+            return
+        }
         when {
             code == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> {
                 player.seekToDefaultPosition()
                 player.prepare()
+            }
+            // It was playing, and now its link sends something else: a new link first.
+            !live && onLinkLost != null && started && !unreadableLink && code in 3000..3999 -> {
+                unreadableLink = true
+                scheduleReconnect(refused = true)
             }
             // A film or episode that can't be read: ask what was really sent (a message, nothing at all, a playlist…).
             !live && u.startsWith("http") && code >= 3000 -> wontPlay(e, u)
@@ -608,7 +625,7 @@ class PlaybackController(private val context: Context) {
             code in 1000..2999 -> {
                 // Films: say why in the problem log (live TV logs its own way).
                 if (!live) AppLog.info("Film connection problem (${e.errorCodeName}${e.cause?.message?.let { ": " + it.take(80) } ?: ""}) – try ${retries + 1}")
-                scheduleReconnect()
+                scheduleReconnect(refused = code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || code == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
             }
             else -> {
                 AppLog.warn("Can't play ${short(u)}: ${e.errorCodeName}")
@@ -708,6 +725,49 @@ class PlaybackController(private val context: Context) {
      */
     var onGivingUp: ((positionMs: Long) -> Boolean)? = null
 
+    /**
+     * A film whose link belongs to a session on its server (Silo), which can close it – while it's
+     * paused, say: asked for a new link when this one stops answering. It answers with [renewed] or
+     * [notRenewed]. Set after [play], for that film only.
+     */
+    var onLinkLost: ((positionMs: Long) -> Unit)? = null
+    /** The link stopped answering while the film was paused: a new one's asked for on play. */
+    private var lostWhilePaused = false
+    /** A new link's been asked for since it last played, because this one sent something unreadable. */
+    private var unreadableLink = false
+
+    /** The film carries on from [positionMs] at its new address (still paused, if it is by now). */
+    fun renewed(newUrl: String, positionMs: Long) {
+        if (url == null) return
+        handler.removeCallbacksAndMessages(null)
+        url = newUrl
+        useHls = false
+        triedHls = false
+        lostWhilePaused = false
+        error = null
+        load(positionMs, start = player.playWhenReady)
+        if (!player.playWhenReady) reconnecting = false
+    }
+
+    /** No new link to be had just now: tries again in a while, like any lost connection. */
+    fun notRenewed() {
+        if (url == null) return
+        if (!player.playWhenReady) {
+            reconnecting = false
+            lostWhilePaused = true
+        } else scheduleReconnect()
+    }
+
+    private fun askForNewLink(): Boolean {
+        val ask = onLinkLost ?: return false
+        if (live) return false
+        lostWhilePaused = false
+        reconnecting = true
+        AppLog.info("Asking the server for a new link")
+        ask(player.currentPosition)
+        return true
+    }
+
     /** The film asked for last has played at all. */
     var started = false; private set
     fun expectStart() { started = false }
@@ -716,7 +776,8 @@ class PlaybackController(private val context: Context) {
     var onNeverStarted: (() -> Boolean)? = null
     private fun neverStarts(): Boolean = !live && !started && altIndex >= alternates.size && onNeverStarted?.invoke() == true
 
-    private fun scheduleReconnect() {
+    /** [refused]: the server answered, but wouldn't give the stream (so the same link won't work again). */
+    private fun scheduleReconnect(refused: Boolean = false) {
         // Live: about a minute. Films keep trying for about 3 minutes.
         val delays = if (live) longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000)
         else longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000, 30_000, 30_000)
@@ -736,11 +797,14 @@ class PlaybackController(private val context: Context) {
         if (live) reportTrouble()
         reconnecting = true
         val delay = delays[retries]
+        // The same link once (it may only be the Wi-Fi), then a new one if its server gives them.
+        val newLink = !live && onLinkLost != null && (refused || retries > 0)
+        val wait = if (refused && newLink && retries == 0) 0L else delay
         retries++
         handler.removeCallbacksAndMessages(null)
         handler.postDelayed({
-            if (url != null) load(if (live) 0L else player.currentPosition)
-        }, delay)
+            if (url != null && !(newLink && askForNewLink())) load(if (live) 0L else player.currentPosition)
+        }, wait)
     }
 
     companion object {
@@ -865,6 +929,11 @@ class PlaybackController(private val context: Context) {
                 lastPosition = -1L
             }
             player.playWhenReady = true
+            if (lostWhilePaused) {
+                retries = 0
+                error = null
+                if (askForNewLink()) return
+            }
             load(if (live) 0L else player.currentPosition)
         } else {
             player.play()

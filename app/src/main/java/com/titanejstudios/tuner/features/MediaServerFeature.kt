@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -386,12 +387,22 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
     private val kidsReading = Mutex()
 
     /** Everything in the libraries ticked for the child watching (kept for an hour; tried again after a minute if some couldn't be read). */
-    suspend fun readKidsTitles(): KidsSilo.Titles = kidsReading.withLock {
+    suspend fun readKidsTitles(again: Boolean = false): KidsSilo.Titles =
+        // (In a job of its own: typing another letter gives up on that search, not on a big library half read.)
+        scope.async {
+            kidsBusy = true
+            try { readKidsNow(again) } finally { kidsBusy = false }
+        }.await()
+
+    /** Their libraries are being read, so a search may not have everything yet. */
+    var kidsBusy by mutableStateOf(false); private set
+
+    private suspend fun readKidsNow(again: Boolean): KidsSilo.Titles = kidsReading.withLock {
         val chosen = profile.siloLibraries
         if (!profile.kids || chosen.isEmpty()) return@withLock KidsSilo.NONE
         val last = kidsRead?.takeIf { it.chosen == chosen }
         val now = System.currentTimeMillis()
-        if (last != null && now - last.at < if (last.read.complete) 3_600_000L else 60_000L) return@withLock last.read.titles
+        if (!again && last != null && now - last.at < if (last.read.complete) 3_600_000L else 60_000L) return@withLock last.read.titles
         val from = servers
         val fresh = withContext(Dispatchers.IO) { KidsSilo.read(client, from, chosen) }
         // (Silo's picture links run out: kept by name.)
@@ -411,7 +422,23 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
     fun kidsRating(item: MediaServer.Item): String? = kidsKnown().firstOrNull { it.has(item) }?.ratingOf(item) ?: item.rating
 
     /** A child's search: only what's in their libraries. */
-    suspend fun kidsSearch(q: String): List<MediaServer.Item> = readKidsTitles().search(q).map { mine(it) }
+    suspend fun kidsSearch(q: String): List<MediaServer.Item> {
+        val titles = readKidsTitles()
+        return withContext(Dispatchers.Default) { titles.search(q) }.map { mine(it) }
+    }
+
+    /** What Silo's own search finds besides (other spellings and names) – still only what's in their libraries. */
+    suspend fun kidsSearchAtServer(q: String): List<MediaServer.Item> {
+        val from = servers
+        val found = withContext(Dispatchers.IO) {
+            from.flatMap { s -> runCatching { client.search(s, q, 100) }.onFailure { AppLog.warn("${s.label}: search failed on ${s.name}", it) }.getOrDefault(emptyList()) }
+        }.filter { it.type == "Movie" || it.isSeries }
+        var titles = readKidsTitles()
+        // Added to Silo since their libraries were read: read them again.
+        val readAt = kidsRead?.at ?: 0L
+        if (found.any { it.addedMs > readAt && !titles.has(it) }) titles = readKidsTitles(again = true)
+        return found.filter { titles.has(it) }.map { mine(it) }
+    }
 
     /** A child's Carry on watching: kept in Flicker, and only from libraries still ticked. */
     private fun refreshKids() {
@@ -665,6 +692,22 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         playing = Triple(s, item, session)
         playingFor = profile.id
         scope.launch(Dispatchers.IO) { client.started(s, item.id, positionMs, session) }
+    }
+
+    /** Paused: Silo closes a session it hears nothing from, and its link with it, so it's told you're still there. */
+    fun stillPaused(positionMs: Long) {
+        val (s, item, session) = playing?.takeIf { it.first.kind == SiloApi.KIND } ?: return
+        scope.launch(Dispatchers.IO) { client.progress(s, item.id, positionMs, true, session) }
+    }
+
+    /**
+     * A new session (and link) for [item], carrying on from [positionMs] in the title; [old] is ended
+     * first, in case it's still counted as playing.
+     */
+    suspend fun renewSilo(s: MediaServer.Server, item: MediaServer.Item, old: String, positionMs: Long): Result<SiloApi.Play> = withContext(Dispatchers.IO) {
+        val offset = client.silo.offsetMs(old)
+        client.stopped(s, item.id, (positionMs - offset).coerceAtLeast(0L), old)
+        runCatching { client.siloStart(s, item.id, positionMs) }
     }
 
     /** Where you've got to; [stopped] when you've finished or left it. */

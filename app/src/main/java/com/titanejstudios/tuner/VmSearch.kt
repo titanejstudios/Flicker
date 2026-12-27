@@ -169,7 +169,9 @@ internal fun TunerViewModel.updateSearch(query: String) {
             searchMediaJob = viewModelScope.launch {
                 // Kids: only what's in the Silo libraries ticked for them.
                 if (activeProfile.kids) {
-                    searchMedia = media.kidsSearch(q).take(40)
+                    val theirs = media.kidsSearch(q)
+                    searchMedia = theirs.take(100)
+                    searchMedia = (theirs + media.kidsSearchAtServer(q)).distinctBy { it.serverId + "|" + it.id }.take(100)
                     return@launch
                 }
                 searchMedia = withContext(Dispatchers.IO) { media.searchNow(q) }.take(40)
@@ -181,9 +183,9 @@ internal fun TunerViewModel.updateSearch(query: String) {
         if (plexLinked && (!activeProfile.kids || kidsHavePlex)) {
             searchPlexJob = viewModelScope.launch {
                 val found = withContext(Dispatchers.IO) {
-                    runCatching { Plex(store.plexClientId).search(plexFeature.servers, q) }.getOrDefault(emptyList())
+                    runCatching { Plex(store.plexClientId).search(plexFeature.servers, q, only = plexFeature.kidsOnly(activeProfile.kids)) }.getOrDefault(emptyList())
                 }
-                searchPlex = if (activeProfile.kids) found.filter { plexFeature.isKidsEntry(it) } else found.take(40)
+                searchPlex = if (activeProfile.kids) found else found.take(40)
             }
         }
         // Your IPTV films and series: loaded from what's saved on the device if Films & TV hasn't

@@ -217,7 +217,7 @@ fun SearchScreen(vm: TunerViewModel) {
         if (vm.searchQuery.trim().length >= 2 && results.channels.isEmpty() && results.programmes.isEmpty() &&
             results.films.isEmpty() && results.seriesFound.isEmpty() && plexFound.isEmpty() && vm.searchMedia.isEmpty()
         ) {
-            Text(if (vm.searchYouTube.isEmpty()) "Nothing found" else "Only on YouTube", color = TunerColors.TextSecondary, fontSize = 18.sp)
+            Text(if (vm.activeProfile.kids && vm.media.kidsBusy) "Still looking through your films and shows…" else if (vm.searchYouTube.isEmpty()) "Nothing found" else "Only on YouTube", color = TunerColors.TextSecondary, fontSize = 18.sp)
         }
 
         LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.onFocusChanged { inList = it.hasFocus }) {
