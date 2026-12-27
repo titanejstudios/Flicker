@@ -457,7 +457,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var focusChannelId by mutableStateOf<String?>(null); private set
     var inPip by mutableStateOf(false)
     private var zapList: List<Channel> = emptyList()
-    private var episodeQueue: List<Episode> = emptyList()
+    internal var episodeQueue by mutableStateOf<List<Episode>>(emptyList())
+    /** What follows an episode started by itself, while it's being looked for (see VmNextUp). */
+    internal var nextUp: NextUpLookup? = null
     private var lastAnnouncedProgramme: Long = 0L
 
     val playing: Channel?
@@ -4806,6 +4808,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     internal fun playResumeHere(entry: ResumeEntry) {
         episodeQueue = emptyList()
         startVod(PlayMode.Vod(entry.contentId, entry.title, entry.subtitle, entry.poster, entry.url, entry.seriesId), false)
+        queueRestAtProvider()
     }
 
     private fun startVod(m: PlayMode.Vod, fromStart: Boolean, startAt: Long? = null) {
@@ -4879,7 +4882,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             val dur = playback.durationMs
             media.report(dur, dur, paused = false, stopped = true)
             if (playNextInShow()) showNotice("Playing next episode")
-            else if (mediaEpisodeQueue.isNotEmpty()) playNextMediaEpisode() else if (screen == Screen.Player) back()
+            else if (!playQueued(it) && !finishWithNext(it) && screen == Screen.Player) back()
             return
         }
         when (val m = mode) {
@@ -4892,9 +4895,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             cloud.syncSoon()
                 if (playNextInShow()) {
                     showNotice("Playing next episode")
-                } else if (episodeQueue.isNotEmpty()) {
-                    showNotice("Playing next episode")
-                    startNextEpisode(m)
+                } else if (playQueued(m) || finishWithNext(m)) {
+                    // (On to the next, or finding out what it is.)
                 } else if (m.contentId.startsWith("plex:") && plexEpisodeQueue.isNotEmpty()) {
                     val next = plexEpisodeQueue.first()
                     val rest = plexEpisodeQueue.drop(1)
@@ -5659,7 +5661,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     internal var kidsAgreed: Pair<String, String>? = null
 
     /** Episodes still to play after this one (from a series' page), in order. */
-    private var mediaEpisodeQueue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList()
+    internal var mediaEpisodeQueue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList()
 
     /** Plays a film or episode from Emby/Jellyfin (a series opens its episodes instead). */
     fun playMediaItem(item: com.titanejstudios.tuner.integrations.MediaServer.Item, fromStart: Boolean = false, queue: List<com.titanejstudios.tuner.integrations.MediaServer.Item> = emptyList(), onFail: (() -> Unit)? = null, kidsChecked: Boolean = false) {
@@ -5691,6 +5693,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                     AppLog.info("Silo: playing ${item.title} (${p.note})")
                     playback.play(p.url, live = false, startPositionMs = p.startMs, metadata = meta)
                     media.startedPlaying(s, item, p.session, p.startMs)
+                    queueRestAtServer(s, item)
                     onFail?.let { ifNeverStarts("ms:${s.id}:${item.id}", it) }
                     com.titanejstudios.tuner.data.SafeMode.doing = "Watching ${item.title} on Silo"
                     navigate(Screen.Player)
@@ -5713,6 +5716,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         AppLog.info("${s.label}: playing ${item.title}" + (if (alternates.isEmpty()) " (original file)" else " (converted to fit, away from home)"))
         playback.play(url, live = false, startPositionMs = startMs, metadata = meta, alternates = alternates)
         media.startedPlaying(s, item, session, startMs)
+        queueRestAtServer(s, item)
         onFail?.let { ifNeverStarts("ms:${s.id}:${item.id}", it) }
         com.titanejstudios.tuner.data.SafeMode.doing = "Watching ${item.title} on ${s.label}"
         navigate(Screen.Player)
@@ -6290,6 +6294,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         if (b.contentId.startsWith("plex:")) return showNotice("Bookmarks of Plex films play from Plex itself")
         episodeQueue = emptyList()
         startVod(PlayMode.Vod(b.contentId, b.title, b.subtitle, b.poster, b.url, b.seriesId), fromStart = false, startAt = b.posMs)
+        queueRestAtProvider()
     }
 
     fun deleteBookmark(id: String) {
@@ -7776,6 +7781,19 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** The episode that plays next (null for films, or the last episode). */
     val nextEpisode: Episode? get() = if (mode is PlayMode.Vod) episodeQueue.firstOrNull() else null
 
+    /** [m] ended: the episode queued after it, if there is one. */
+    internal fun playQueued(m: PlayMode.Vod): Boolean {
+        if (m.contentId.startsWith("ms:")) {
+            if (mediaEpisodeQueue.isEmpty()) return false
+            playNextMediaEpisode()
+            return true
+        }
+        if (episodeQueue.isEmpty()) return false
+        showNotice("Playing next episode")
+        startNextEpisode(m)
+        return true
+    }
+
     private fun startNextEpisode(m: PlayMode.Vod) {
         if (playNextInShow()) return
         val next = episodeQueue.firstOrNull() ?: return
@@ -7804,6 +7822,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     fun cancelAutoNext() {
         episodeQueue = emptyList()
+        nextUp?.job?.cancel()
+        nextUp = null
         showPlaying = null
         showNotice("Won't play the next episode")
     }
@@ -8180,6 +8200,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 episodeQueue = emptyList()
                 resetTo(Screen.Home)
                 startVod(PlayMode.Vod(id, j.optString("title"), str("sub"), str("poster"), url, str("series")), fromStart = false, startAt = j.optLong("pos"))
+                queueRestAtProvider()
                 true
             }
             else -> false
@@ -8936,6 +8957,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
         episodeQueue = emptyList()
         startVod(PlayMode.Vod(d.contentId, d.title, d.subtitle, d.poster, Uri.fromFile(java.io.File(d.file)).toString(), d.seriesId), fromStart = false)
+        queueRestAtProvider()
     }
 
     fun removeDownload(contentId: String) {
