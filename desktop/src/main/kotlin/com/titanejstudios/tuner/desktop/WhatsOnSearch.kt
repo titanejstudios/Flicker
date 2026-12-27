@@ -264,7 +264,7 @@ fun SearchPage(app: AppState) {
         if (!app.kids && app.mediaServers.isNotEmpty()) onServer = withContext(Dispatchers.IO) {
             app.mediaServers.flatMap { s -> runCatching { app.media.search(s, q) }.getOrDefault(emptyList()) }.take(40).map { app.mineOnServer(it) }
         }
-        if (app.plexServers.isNotEmpty()) plex = withContext(Dispatchers.IO) { runCatching { app.plex.search(app.plexServers, q) }.getOrDefault(emptyList()) }
+        if (app.plexServers.isNotEmpty()) plex = withContext(Dispatchers.IO) { runCatching { app.plex.search(app.plexServers, q, only = { !app.kids || (it.server.machineId + "/" + it.sectionKey) in app.config.plexKidsSections }) }.getOrDefault(emptyList()) }
         if (!app.kids && Keys.YOUTUBE_KEY.isNotBlank()) {
             youtube = withContext(Dispatchers.IO) { runCatching { YouTube.search(q, Keys.YOUTUBE_KEY, null).take(12) }.getOrDefault(emptyList()) }
         }
