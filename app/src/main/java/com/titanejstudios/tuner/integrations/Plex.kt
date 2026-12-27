@@ -485,7 +485,7 @@ class Plex(private val clientId: String) {
      * missing words, typos and "the", and finds films by actor or director too.
      * Films and shows only; the same title in two libraries (Films and Films 4K) appears once.
      */
-    fun search(servers: List<Server>, query: String, dedupe: Boolean = true): List<Entry> {
+    fun search(servers: List<Server>, query: String, dedupe: Boolean = true, only: (Entry) -> Boolean = { true }): List<Entry> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
         val found = ArrayList<Entry>()
@@ -517,7 +517,9 @@ class Plex(private val clientId: String) {
                 else -> 4
             }
         }
+        // ([only] before copies are dropped: the one kept could be in a library a child can't see.)
         return found
+            .filter(only)
             .withIndex()
             .sortedWith(compareBy({ score(it.value) }, { it.index }))
             .map { it.value }

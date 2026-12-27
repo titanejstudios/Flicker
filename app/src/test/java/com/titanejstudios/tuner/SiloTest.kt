@@ -101,4 +101,32 @@ class SiloTest {
         assertEquals("In library", SiloApi.requestLabel("available", null))
         assertEquals("already requested", SiloApi.reason(java.io.IOException("HTTP 409 from media.example.com: already requested")))
     }
+
+    private fun film(id: String, name: String) = MediaServer.Item(
+        id = id, serverId = "srv", type = "Movie", name = name, seriesName = null, seriesId = null, season = null, episode = null,
+        year = null, overview = null, image = null, backdrop = null, positionMs = 0, durationMs = 0, played = false, lastPlayedMs = 0, rating = null,
+    )
+
+    @Test
+    fun childrensSearchForgivesSlipsAndAccents() {
+        val t = com.titanejstudios.tuner.integrations.KidsSilo.Titles(
+            listOf(film("1", "The Lost Pok\u00e9mon"), film("2", "Spider-Man"), film("3", "The Incredibles"), film("4", "A Man Called Spider"), film("5", "Heat")),
+        )
+        fun find(q: String) = t.search(q).map { it.name }
+        assertEquals(listOf("The Lost Pok\u00e9mon"), find("pokemon"))
+        assertEquals("Spider-Man", find("spiderman").first())
+        assertEquals("Spider-Man", find("spider man").first())
+        assertEquals(listOf("The Incredibles"), find("incredables"))
+        assertEquals(emptyList<String>(), find("zzzz"))
+    }
+
+    @Test
+    fun aFilmThatStopsShortIsntFinished() {
+        val two = 2 * 3_600_000L
+        assertTrue(SiloApi.stoppedShort(two / 2, two))
+        assertTrue(!SiloApi.stoppedShort(two - 60_000, two))
+        assertTrue(!SiloApi.stoppedShort(two, two))
+        assertTrue(!SiloApi.stoppedShort(0, two))
+        assertTrue(!SiloApi.stoppedShort(1_000, 0))
+    }
 }

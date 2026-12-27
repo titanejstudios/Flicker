@@ -566,6 +566,9 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         private const val ALL_SERIES = "silo:series"
 
         /** Not one library but the whole server (what's shown when Silo doesn't list its libraries). */
+        /** A film that stopped at [atMs] of [lengthMs]: too soon to be its end (not known: no). */
+        fun stoppedShort(atMs: Long, lengthMs: Long): Boolean = lengthMs > 0 && atMs in 1 until lengthMs - maxOf(60_000L, lengthMs / 20)
+
         internal fun isEverything(libraryId: String): Boolean = libraryId == ALL_FILMS || libraryId == ALL_SERIES
 
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
