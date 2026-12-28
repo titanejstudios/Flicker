@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("io.sentry.android.gradle")
 }
 
 // Version: set here for builds on your PC. GitHub builds of a tag such as v5.4.1 use that instead
@@ -35,6 +36,10 @@ val traktId: String = builtInKey("TUNER_TRAKT_ID", "trakt_id")
 val traktSecret: String = builtInKey("TUNER_TRAKT_SECRET", "trakt_secret")
 // Crash reports (sentry.io) – the SENTRY_DSN secret, or sentry_dsn=… in keys.properties. Blank = off.
 val sentryDsn: String = builtInKey("TUNER_SENTRY_DSN", "sentry_dsn")
+// Readable crash reports: the release build shortens most code names (R8). With a Sentry auth
+// token (the SENTRY_AUTH_TOKEN secret – GitHub release builds only – or sentry_auth_token=… in
+// keys.properties) the build sends Sentry the key to turn them back. No token: nothing is sent.
+val sentryAuthToken: String = builtInKey("SENTRY_AUTH_TOKEN", "sentry_auth_token")
 
 fun versionCodeFor(v: String): Int {
     val p = v.split('.', '-').mapNotNull { it.toIntOrNull() } + listOf(0, 0, 0)
@@ -183,4 +188,22 @@ dependencies {
 // Show the full reason when a unit test fails, right in the build log.
 tasks.withType<Test>().configureEach {
     testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}
+
+// Sentry's build plugin – only used to send the name key (mapping) above. It adds nothing to the
+// app: Flicker's own Sentry set-up (CrashReports.kt and the libraries listed above) stays as it is.
+sentry {
+    org.set("titan-ej-studios-wh")
+    projectName.set("flicker")
+    authToken.set(sentryAuthToken)
+    includeProguardMapping.set(true)
+    autoUploadProguardMapping.set(sentryAuthToken.isNotBlank())
+    uploadNativeSymbols.set(false)
+    includeNativeSources.set(false)
+    includeSourceContext.set(false)
+    includeDependenciesReport.set(false)
+    ignoredBuildTypes.set(setOf("debug"))
+    telemetry.set(false)
+    autoInstallation { enabled.set(false) }
+    tracingInstrumentation { enabled.set(false) }
 }
