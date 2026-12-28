@@ -250,6 +250,33 @@ class Config {
     var profilesRaw: String = "[]"
     /** When profiles were last changed on this PC (0 = never: the TV's are used). */
     var profilesAt = 0L
+    /** When each profile was last changed (by id), and the deleted ones (name → when): see SyncMerge. */
+    var profileAts: Map<String, Long> = emptyMap()
+    var profilesGone: Map<String, Long> = emptyMap()
+    /** Films and series taken off My list (id → when). */
+    var watchlistGone: Map<String, Long> = emptyMap()
+    var myList: com.titanejstudios.tuner.data.SyncMerge.MyList
+        get() = com.titanejstudios.tuner.data.SyncMerge.MyList(com.titanejstudios.tuner.data.Watchlist.decode(watchlistJson), watchlistGone)
+        set(v) {
+            watchlistJson = com.titanejstudios.tuner.data.Watchlist.encode(v.items)
+            watchlistGone = v.gone
+        }
+
+    /** The profiles, changed on this PC. */
+    fun changeProfiles(arr: JSONArray) {
+        val before = runCatching { JSONArray(profilesRaw) }.getOrDefault(JSONArray())
+        val now = System.currentTimeMillis()
+        val ats = com.titanejstudios.tuner.data.SyncMerge.stamped(before, arr, profileAts, profilesGone, profilesAt, now)
+        for (i in 0 until before.length()) {
+            val o = before.optJSONObject(i) ?: continue
+            val id = o.optString("id")
+            if (id !in ats) profilesGone = profilesGone + (com.titanejstudios.tuner.data.SyncMerge.nameKey(o.optString("name")) to maxOf(now, (profileAts[id] ?: 0L) + 1))
+        }
+        profileAts = ats
+        profilesRaw = arr.toString()
+        profiles = profilesFromJson(arr)
+        profilesAt = maxOf(now, profilesAt + 1)
+    }
 
     /** Newer settings, kept together. */
     private var more = JSONObject()
@@ -562,6 +589,9 @@ class Config {
             intros = o.optJSONObject("intros")?.let { d -> d.keys().asSequence().associateWith { d.optLong(it) } } ?: emptyMap()
             profilesRaw = o.optString("profilesRaw", "[]")
             profilesAt = o.optLong("profilesAt")
+            profileAts = com.titanejstudios.tuner.data.SyncMerge.times(o.optJSONObject("profileAts"))
+            profilesGone = com.titanejstudios.tuner.data.SyncMerge.times(o.optJSONObject("profilesGone"))
+            watchlistGone = com.titanejstudios.tuner.data.SyncMerge.times(o.optJSONObject("watchlistGone"))
             more = o.optJSONObject("more") ?: JSONObject()
             recordings = o.optJSONArray("recordings")?.let { a -> (0 until a.length()).map { PcRecording.fromJson(a.getJSONObject(it)) } } ?: emptyList()
             lastUpdateCheck = o.optLong("updateCheck")
@@ -631,7 +661,8 @@ class Config {
             .put("window", JSONObject().put("x", windowX).put("y", windowY).put("w", windowW).put("h", windowH).put("max", windowMaximised))
             .put("keepRunning", keepRunning).put("startWithWindows", startWithWindows).put("numbers", showNumbers).put("deinterlace", deinterlace)
             .put("normalise", normalise).put("theme", theme).put("textScale", textScale.toDouble()).put("notify", notifications)
-            .put("intros", JSONObject(intros)).put("profilesRaw", profilesRaw).put("profilesAt", profilesAt).put("more", more)
+            .put("intros", JSONObject(intros)).put("profilesRaw", profilesRaw).put("profilesAt", profilesAt)
+            .put("profileAts", JSONObject(profileAts)).put("profilesGone", JSONObject(profilesGone)).put("watchlistGone", JSONObject(watchlistGone)).put("more", more)
             .put("recordings", JSONArray().apply { recordings.forEach { put(it.toJson()) } })
             .put("updateCheck", lastUpdateCheck)
             .put("reminders", JSONArray().apply { reminders.forEach { put(JSONObject().put("c", it.channelId).put("cn", it.channelName).put("t", it.title).put("s", it.start)) } })

@@ -3,20 +3,13 @@ package com.titanejstudios.tuner.data
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import java.io.InputStream
-import java.text.SimpleDateFormat
 import java.util.Locale
-import java.util.TimeZone
 
 /**
  * Streaming XMLTV parser. Guide files can be hundreds of MB, so nothing is held in memory:
  * each matching programme is handed to [onProgramme] as soon as it's read.
  */
 object XmltvParser {
-
-    private val withOffset = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
-    private val noOffset = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).apply {
-        timeZone = TimeZone.getTimeZone("UTC")
-    }
 
     private val countryPrefix = Regex("^[a-z]{2,3}\\s*[:|-]\\s*") // "UK: ", "US | "
     private val nonAlnum = Regex("[^a-z0-9]")
@@ -192,18 +185,43 @@ object XmltvParser {
         ""
     }
 
+    /**
+     * "20261227193000 +0000": also without seconds, with "+01:00" or "+01", or with no offset (UTC).
+     * 0 if it isn't a time. (Worked out by hand: SimpleDateFormat goes wrong if two guides are read at once.)
+     */
     fun parseTime(value: String?): Long {
         val t = value?.trim() ?: return 0
-        if (t.length < 14) return 0
-        return try {
-            val rest = t.substring(14).trim()
-            if (rest.startsWith("+") || rest.startsWith("-")) {
-                withOffset.parse(t.substring(0, 14) + " " + rest)?.time ?: 0
-            } else {
-                noOffset.parse(t.substring(0, 14))?.time ?: 0
-            }
-        } catch (e: Exception) {
-            0
+        var digits = 0
+        while (digits < t.length && t[digits] in '0'..'9') digits++
+        if (digits < 12) return 0
+        fun number(from: Int, to: Int): Int {
+            var n = 0
+            for (i in from until to) n = n * 10 + (t[i] - '0')
+            return n
         }
+        val month = number(4, 6)
+        val day = number(6, 8)
+        if (month !in 1..12 || day !in 1..31) return 0
+        val seconds = number(8, 10) * 3600L + number(10, 12) * 60L + if (digits >= 14) number(12, 14) else 0
+        return (daysSince1970(number(0, 4), month, day) * 86_400L + seconds - offsetSeconds(t, digits)) * 1000L
+    }
+
+    /** "+0100", "+01:00" or "+01" after the digits (0 for anything else). */
+    private fun offsetSeconds(t: String, from: Int): Long {
+        var i = from
+        while (i < t.length && t[i] == ' ') i++
+        if (i >= t.length || (t[i] != '+' && t[i] != '-')) return 0
+        val sign = if (t[i] == '-') -1L else 1L
+        val d = t.substring(i + 1).filter { it in '0'..'9' }.take(4)
+        if (d.length < 2) return 0
+        return sign * (d.take(2).toInt() * 3600L + (d.drop(2).toIntOrNull() ?: 0) * 60L)
+    }
+
+    private fun daysSince1970(year: Int, month: Int, day: Int): Long {
+        val y = if (month <= 2) year - 1L else year.toLong()
+        val era = Math.floorDiv(y, 400L)
+        val ofEra = y - era * 400
+        val ofYear = (153 * (month + (if (month > 2) -3 else 9)) + 2) / 5 + day - 1
+        return era * 146_097 + ofEra * 365 + ofEra / 4 - ofEra / 100 + ofYear - 719_468
     }
 }

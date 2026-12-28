@@ -399,8 +399,33 @@ class Store(context: Context) {
             emptyList()
         }).ifEmpty { listOf(Profile(MAIN_PROFILE, "Everyone")) }
         set(value) {
-            prefs.edit().putString("profiles", profilesToJson(value).toString()).apply()
+            val before = runCatching { JSONArray(prefs.getString("profiles", "[]")) }.getOrDefault(JSONArray())
+            val after = profilesToJson(value)
+            // (Each with when it was last changed, so another device's change to a different one isn't lost.)
+            profileAts = SyncMerge.stamped(before, after, profileAts, profilesGone, syncStamp("profiles"), System.currentTimeMillis())
+            prefs.edit().putString("profiles", after.toString()).apply()
         }
+
+    /** When each profile was last changed, by id. */
+    var profileAts: Map<String, Long>
+        get() = longMap("profile_ats")
+        set(value) = prefs.edit().putString("profile_ats", JSONObject(value).toString()).apply()
+
+    /** The profiles as put together with another device's (each keeps when it was really changed). */
+    fun takeProfiles(list: List<Profile>, ats: Map<String, Long>) {
+        prefs.edit().putString("profiles", profilesToJson(list).toString()).putString("profile_ats", JSONObject(ats).toString()).apply()
+    }
+
+    /** My list with what's been taken off it. */
+    var myList: SyncMerge.MyList
+        get() = SyncMerge.MyList(Watchlist.decode(watchlistJson), longMap("watchlist_gone"))
+        set(value) {
+            watchlistJson = Watchlist.encode(value.items)
+            prefs.edit().putString("watchlist_gone", JSONObject(value.gone).toString()).apply()
+        }
+
+    private fun longMap(key: String): Map<String, Long> =
+        runCatching { SyncMerge.times(JSONObject(prefs.getString(key, "{}") ?: "{}")) }.getOrDefault(emptyMap())
 
     /** Profiles deleted here (lower-case name → when), so other devices delete them too. */
     var profilesGone: Map<String, Long>
@@ -1093,6 +1118,8 @@ class Store(context: Context) {
         get() = prefs.getBoolean("sync_enabled", false)
         set(value) = prefs.edit().putBoolean("sync_enabled", value).apply()
     fun syncStamp(section: String): Long = prefs.getLong("sync_stamp_$section", 0L)
+    /** A stamp for a change made now: later than the last one, even if that came from a device whose clock is fast. */
+    fun nextStamp(section: String): Long = maxOf(System.currentTimeMillis(), syncStamp(section) + 1)
     fun setSyncStamp(section: String, t: Long) = prefs.edit().putLong("sync_stamp_$section", t).apply()
 
     // ---- Settings shared between your devices (LinkSync.PREFS), each with when it last changed ----

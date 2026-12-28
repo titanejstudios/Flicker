@@ -112,9 +112,20 @@ class TvSync(private val store: Store) {
             }
         }
 
-        // My list and followed series are stored as JSON text already.
+        // My list: film by film (see SyncMerge), then written back if the drive's copy is behind.
+        run {
+            val r = sections.optJSONObject(WATCHLIST)
+            if (r != null && LinkSync.applyMyList(store, r)) changed += WATCHLIST
+            val here = store.myList
+            val there = r?.optJSONObject("gone")?.let { com.titanejstudios.tuner.data.SyncMerge.times(it) }
+            if (there != here.gone || com.titanejstudios.tuner.data.Watchlist.decode(r!!.optString("data", "[]")) != here.items) {
+                sections.put(WATCHLIST, JSONObject().put("at", stampOrNow(WATCHLIST)).put("data", store.watchlistJson).put("gone", JSONObject(here.gone)))
+                dirty = true
+            }
+        }
+
+        // Followed series are stored as JSON text already.
         for ((section, read, write) in listOf(
-            Triple(WATCHLIST, { store.watchlistJson }, { v: String -> store.watchlistJson = v }),
             Triple(FOLLOWED, { store.followedSeriesJson }, { v: String -> store.followedSeriesJson = v }),
         )) {
             val r = sections.optJSONObject(section)

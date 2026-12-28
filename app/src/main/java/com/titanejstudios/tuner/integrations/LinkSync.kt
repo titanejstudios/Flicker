@@ -3,14 +3,16 @@ package com.titanejstudios.tuner.integrations
 import com.titanejstudios.tuner.data.OwnPlaces
 import com.titanejstudios.tuner.data.ResumeEntry
 import com.titanejstudios.tuner.data.Store
+import com.titanejstudios.tuner.data.SyncMerge
+import com.titanejstudios.tuner.data.Watchlist
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * Carry on where you left off between linked devices (TV ↔ phone) over the Wi-Fi.
  * The same lists as the network-drive sync: favourites, My list, followed series and resume
- * points, plus where each series' intro ends. Lists: the newest change wins. Resume points and
- * intros: merged item by item. Each device pulls from the others, so nothing is ever pushed.
+ * points, plus where each series' intro ends. My list, profiles, resume points
+ * and intros: merged item by item. The other lists: the newest change wins. Each device pulls from the others, so nothing is ever pushed.
  */
 object LinkSync {
     const val INTROS = "intros"
@@ -223,6 +225,7 @@ object LinkSync {
         sections.put(
             PROFILES,
             JSONObject().put("at", store.syncStamp(PROFILES)).put("list", Store.profilesToJson(store.profiles))
+                .put("ats", JSONObject(store.profileAts))
                 .put("gone", JSONObject(store.profilesGone))
                 // Plex libraries kids may see (the same server gives the same ids on every device).
                 .put("plex_kids", JSONArray(store.plexKidsSections.toList()))
@@ -231,7 +234,7 @@ object LinkSync {
         val favs = JSONObject()
         for (p in store.profiles) favs.put(p.id, JSONArray(store.favourites(p.id)))
         sections.put(TvSync.FAVOURITES, JSONObject().put("at", store.syncStamp(TvSync.FAVOURITES)).put("data", favs))
-        sections.put(TvSync.WATCHLIST, JSONObject().put("at", store.syncStamp(TvSync.WATCHLIST)).put("data", store.watchlistJson))
+        sections.put(TvSync.WATCHLIST, JSONObject().put("at", store.syncStamp(TvSync.WATCHLIST)).put("data", store.watchlistJson).put("gone", JSONObject(store.myList.gone)))
         sections.put(TvSync.FOLLOWED, JSONObject().put("at", store.syncStamp(TvSync.FOLLOWED)).put("data", store.followedSeriesJson))
         sections.put(PICKS, JSONObject().put("at", store.syncStamp(PICKS)).put("data", store.familyPicksJson))
         sections.put(COLLECTIONS, JSONObject().put("at", store.syncStamp(COLLECTIONS)).put("data", store.collectionsJson))
@@ -328,9 +331,9 @@ object LinkSync {
         val now = System.currentTimeMillis()
         val gone = HashMap(store.profilesGone)
         for (p in mine) if (p.id !in used) gone[p.name.trim().lowercase()] = now
-        store.profiles = out
+        store.takeProfiles(out, out.associate { it.id to maxOf(now, (gone[it.name.trim().lowercase()] ?: 0L) + 1) })
         store.profilesGone = gone
-        store.setSyncStamp(PROFILES, now)
+        store.setSyncStamp(PROFILES, store.nextStamp(PROFILES))
         sections.optJSONObject(PROFILES)?.let { p ->
             val a = p.optJSONArray("plex_kids") ?: return@let
             // None ticked only counts if someone chose that (not a device that's never had any).
@@ -416,6 +419,26 @@ object LinkSync {
         return true
     }
 
+    /** Another device's My list ([r]) put together with this one's. True if it changed anything here. */
+    fun applyMyList(store: Store, r: JSONObject): Boolean {
+        val mine = store.myList
+        val theirs = Watchlist.decode(r.optString("data", "[]"))
+        val theirStamp = r.optLong("at")
+        val stamp = store.syncStamp(TvSync.WATCHLIST)
+        val gone = r.optJSONObject("gone")
+        val now = when {
+            gone != null -> SyncMerge.myList(mine, SyncMerge.MyList(theirs, SyncMerge.times(gone)))
+            // An older version, which doesn't say what it took off: the newest list, as it always was.
+            theirs.isNotEmpty() && (theirStamp > stamp || (stamp == 0L && mine.items.isEmpty())) ->
+                SyncMerge.MyList(theirs, mine.gone - theirs.map { it.id }.toSet())
+            else -> return false
+        }
+        if (theirStamp > stamp) store.setSyncStamp(TvSync.WATCHLIST, theirStamp)
+        if (now.items == mine.items && now.gone == mine.gone) return false
+        store.myList = now
+        return now.items != mine.items
+    }
+
     /** Takes whatever is newer from another device's [remote] snapshot. Returns the sections that changed here. */
     fun apply(store: Store, remote: JSONObject): Set<String> {
         val sections = remote.optJSONObject("sections") ?: return emptySet()
@@ -447,32 +470,21 @@ object LinkSync {
             val mine = store.profiles
             // A device that's never changed its profiles (just the starting "Everyone") takes the other's.
             val untouched = mineStamp == 0L && mine.size <= 1
-            if (theirStamp > mineStamp || (untouched && theirProfiles.isNotEmpty())) {
-                val gone = HashMap(store.profilesGone)
-                r.optJSONObject("gone")?.let { o -> for (k in o.keys()) if (o.optLong(k) > (gone[k] ?: 0L)) gone[k] = o.optLong(k) }
-                val out = ArrayList<com.titanejstudios.tuner.data.Profile>()
-                val used = HashSet<String>()
-                for (t in theirProfiles) {
-                    val local = mine.firstOrNull { it.id == t.id } ?: mine.firstOrNull { it.name.trim().equals(t.name.trim(), ignoreCase = true) }
-                    val id = local?.id ?: t.id
-                    if (!used.add(id)) continue
-                    out += t.copy(id = id)
-                }
-                // Profiles only here: kept, unless the other device deleted one of that name since.
-                for (p in mine) {
-                    if (p.id in used) continue
-                    if (out.any { it.name.trim().equals(p.name.trim(), ignoreCase = true) }) continue
-                    val deletedAt = gone[p.name.trim().lowercase()] ?: 0L
-                    if (deletedAt > mineStamp) continue
-                    out += p
-                }
+            if (theirProfiles.isNotEmpty()) {
+                fun times(k: String) = SyncMerge.times(r.optJSONObject(k))
+                val together = SyncMerge.profiles(
+                    SyncMerge.Profiles(Store.profilesToJson(mine), store.profileAts, store.profilesGone, mineStamp),
+                    SyncMerge.Profiles(r.getJSONArray("list"), if (r.optJSONObject("ats") != null) times("ats") else null, times("gone"), theirStamp),
+                    untouched,
+                )
+                val out = together?.list?.let { Store.profilesFromJson(it) }.orEmpty()
                 // Always at least one grown-up profile.
-                if (out.isNotEmpty() && out.any { !it.kids } && out != mine) {
-                    store.profiles = out
-                    changed += PROFILES
+                if (together != null && out.any { !it.kids }) {
+                    store.takeProfiles(out, together.ats.orEmpty())
+                    store.profilesGone = together.gone
+                    store.setSyncStamp(PROFILES, together.at)
+                    if (out != mine) changed += PROFILES
                 }
-                store.profilesGone = gone
-                store.setSyncStamp(PROFILES, maxOf(theirStamp, mineStamp))
             }
         }
 
@@ -507,9 +519,11 @@ object LinkSync {
             }
         }
 
-        // My list and followed series (JSON text).
+        // My list: film by film, so what each device added is kept and what it took off stays off.
+        sections.optJSONObject(TvSync.WATCHLIST)?.let { if (applyMyList(store, it)) changed += TvSync.WATCHLIST }
+
+        // Followed series and the rest (JSON text).
         for ((section, read, write) in listOf(
-            Triple(TvSync.WATCHLIST, { store.watchlistJson }, { v: String -> store.watchlistJson = v }),
             Triple(TvSync.FOLLOWED, { store.followedSeriesJson }, { v: String -> store.followedSeriesJson = v }),
             Triple(PICKS, { store.familyPicksJson }, { v: String -> store.familyPicksJson = v }),
             Triple(COLLECTIONS, { store.collectionsJson }, { v: String -> store.collectionsJson = v }),
