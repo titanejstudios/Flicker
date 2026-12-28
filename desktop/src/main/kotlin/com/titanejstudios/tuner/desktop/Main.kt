@@ -95,10 +95,11 @@ fun main(args: Array<String>) {
 }
 
 /** The Steam Deck's screen (1280×800) is smaller than Flicker's usual window: fill it instead. */
-private fun tooBigForScreen(config: Config): Boolean = PcSystem.isLinux && runCatching {
-    val room = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
-    config.windowW > room.width || config.windowH > room.height
-}.getOrDefault(false)
+private fun tooBigForScreen(config: Config): Boolean = screenRoom()?.let { config.windowW > it.width || config.windowH > it.height } == true
+
+/** The room on screen for a window (Linux only: Windows keeps its windows on screen by itself). */
+private fun screenRoom(): java.awt.Rectangle? = if (!PcSystem.isLinux) null
+else runCatching { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }.getOrNull()
 
 /** A problem that didn't close Flicker (shown at the top, with a button to copy the log). */
 val problemNow = androidx.compose.runtime.mutableStateOf<String?>(null)
@@ -147,8 +148,13 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
         if (PcLite.on(config.lite)) ImageCache.limit = 120
     }
     // The window as you left it (size, place, maximised).
+    val room = remember { screenRoom() }
     val windowState = rememberWindowState(
-        size = DpSize(config.windowW.coerceAtLeast(800).dp, config.windowH.coerceAtLeast(500).dp),
+        // Never bigger than the screen, even for a moment: some Linux desktops keep that height when it's maximised.
+        size = DpSize(
+            config.windowW.coerceAtMost(room?.width ?: Int.MAX_VALUE).coerceAtLeast(800).dp,
+            config.windowH.coerceAtMost(room?.height ?: Int.MAX_VALUE).coerceAtLeast(500).dp,
+        ),
         position = if (config.windowX >= 0 && config.windowY >= 0) androidx.compose.ui.window.WindowPosition(config.windowX.dp, config.windowY.dp)
         else androidx.compose.ui.window.WindowPosition.PlatformDefault,
         placement = if (config.windowMaximised || tooBigForScreen(config)) WindowPlacement.Maximized else WindowPlacement.Floating,

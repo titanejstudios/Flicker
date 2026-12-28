@@ -43,11 +43,13 @@ done
 sleep 12; picture 1-home
 win="$(xdotool search --onlyvisible --name '^Flicker$' | tail -1)"
 xdotool windowactivate --sync "$win" || true
+eval "$(xdotool getwindowgeometry --shell "$win")"; echo "Window: ${WIDTH}x$HEIGHT at $X,$Y"
+[ "$WIDTH" -le 1280 ] && [ "$HEIGHT" -le 800 ] || trouble "The window doesn't fit the Deck's screen"
 xdotool mousemove 700 780 key 1; sleep 7; picture 2-live
 xdotool key F11; sleep 7; picture 3-full-screen
 xdotool mousemove 640 400; sleep 0.3; xdotool mousemove 660 420; sleep 2; picture 4-controls
 sleep 4; xdotool key Escape; sleep 6; picture 5-back
-xdotool mousemove 80 590 click 1; sleep 3; picture 6-lower-page
+xdotool mousemove 80 675 click 1; sleep 3; picture 6-lower-page
 kill -0 $pid 2>/dev/null || trouble "Flicker closed by itself"
 if grep -qE "  CRASH  |Crash:|Problem in the window|Exception in thread" "$log" "$out/output.txt"; then trouble "Something went wrong while it was open"; fi
 tail -30 "$log"
