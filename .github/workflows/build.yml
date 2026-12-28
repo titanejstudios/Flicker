@@ -285,6 +285,8 @@ jobs:
             echo "Build failed (attempt $attempt) – waiting a minute and trying again"
             sleep 60
           done
+          # (appimagetool checks the menu entry with this.)
+          sudo apt-get update -qq && sudo apt-get install -y -qq desktop-file-utils > /dev/null
           desktop/linux/make-appimage.sh
 
       # On Arch Linux, which the Steam Deck's own system is made from.
