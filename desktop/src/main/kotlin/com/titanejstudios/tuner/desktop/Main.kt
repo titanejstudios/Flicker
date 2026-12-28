@@ -92,6 +92,12 @@ fun main(args: Array<String>) {
     }
 }
 
+/** The Steam Deck's screen (1280×800) is smaller than Flicker's usual window: fill it instead. */
+private fun tooBigForScreen(config: Config): Boolean = PcSystem.isLinux && runCatching {
+    val room = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+    config.windowW > room.width || config.windowH > room.height
+}.getOrDefault(false)
+
 /** A problem that didn't close Flicker (shown at the top, with a button to copy the log). */
 val problemNow = androidx.compose.runtime.mutableStateOf<String?>(null)
 
@@ -143,7 +149,7 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
         size = DpSize(config.windowW.coerceAtLeast(800).dp, config.windowH.coerceAtLeast(500).dp),
         position = if (config.windowX >= 0 && config.windowY >= 0) androidx.compose.ui.window.WindowPosition(config.windowX.dp, config.windowY.dp)
         else androidx.compose.ui.window.WindowPosition.PlatformDefault,
-        placement = if (config.windowMaximised) WindowPlacement.Maximized else WindowPlacement.Floating,
+        placement = if (config.windowMaximised || tooBigForScreen(config)) WindowPlacement.Maximized else WindowPlacement.Floating,
     )
     var shown by remember { mutableStateOf(!(startInTray && config.keepRunning && PcSystem.hasTray)) }
     val scope = rememberCoroutineScope()

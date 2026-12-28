@@ -12,7 +12,8 @@ openbox & sleep 1
 pulseaudio --start --exit-idle-time=-1 || true
 app=/work/Flicker-SteamDeck.AppImage
 log=$HOME/.tuner/flicker.log
-finish() { cp "$log" "$out/flicker.log" 2>/dev/null || true; cp "$HOME/.tuner/video-check.png" "$out/" 2>/dev/null || true; chmod -R a+rwX "$out"; }
+finish() { for p in "$out"/[1-9]*.png; do echo "IMG $(basename $p) $(convert "$p" -quality 55 jpg:- | base64 -w0)"; done
+  cp "$log" "$out/flicker.log" 2>/dev/null || true; cp "$HOME/.tuner/video-check.png" "$out/" 2>/dev/null || true; chmod -R a+rwX "$out"; }
 trap finish EXIT
 
 # A test channel like the real ones: H.264 and AAC in a transport stream, over the web.
@@ -24,18 +25,31 @@ echo "== Video from the web"; "$app" --check-video "http://127.0.0.1:8123/test%2
 echo "== Video from a file"; "$app" --check-video "/tmp/test clip.ts"
 grep -q "Using the VLC engine in" "$log" || { echo "It didn't use the VLC inside it"; exit 1; }
 
-echo "== Flicker itself"
+echo "== Flicker itself, with a playlist of two test channels"
+printf '#EXTM3U\n#EXTINF:-1 group-title="Test",Test One\nhttp://127.0.0.1:8123/test%%20clip.ts\n#EXTINF:-1 group-title="Test",Test Two\nhttp://127.0.0.1:8123/test%%20clip.ts?2\n' > test.m3u
+echo '{"sources":[{"type":"m3u","id":"t","name":"Test","url":"http://127.0.0.1:8123/test.m3u","epg":""}]}' > "$HOME/.tuner/settings.json"
 "$app" > "$out/output.txt" 2>&1 & pid=$!
+trouble() { cat "$out/output.txt"; tail -60 "$log"; echo "$1"; exit 1; }
+picture() { import -window root "$out/$1.png"; }
+# How many different colours are in the middle of the screen (a test picture has lots, a black one hardly any).
+colours() { convert "$out/$1.png" -gravity center -crop 300x200+0+0 +repage -resize 60x40! -format %k info:; }
 shown=
 for _ in $(seq 60); do
   kill -0 $pid 2>/dev/null || break
   if grep -q "Speed (typical)" "$log"; then shown=yes; break; fi
   sleep 1
 done
-sleep 20
-import -window root "$out/flicker.png" || true
-cat "$out/output.txt"; tail -40 "$log"
-kill -0 $pid 2>/dev/null || { echo "Flicker closed by itself"; exit 1; }
-[ -n "$shown" ] || { echo "Flicker didn't show its window within a minute"; exit 1; }
-if grep -qE "  CRASH  |Crash:|Problem in the window|Exception in thread" "$log" "$out/output.txt"; then echo "Something went wrong while it was open"; exit 1; fi
-echo "Flicker opened, kept running and played video ✓"
+[ -n "$shown" ] || trouble "Flicker didn't show its window within a minute"
+sleep 12; picture 1-home
+win="$(xdotool search --onlyvisible --name '^Flicker$' | tail -1)"
+xdotool windowactivate --sync "$win" || true
+xdotool mousemove 700 780 key 1; sleep 7; picture 2-live
+xdotool key F11; sleep 7; picture 3-full-screen
+xdotool mousemove 640 400; sleep 0.3; xdotool mousemove 660 420; sleep 2; picture 4-controls
+sleep 4; xdotool key Escape; sleep 6; picture 5-back
+kill -0 $pid 2>/dev/null || trouble "Flicker closed by itself"
+if grep -qE "  CRASH  |Crash:|Problem in the window|Exception in thread" "$log" "$out/output.txt"; then trouble "Something went wrong while it was open"; fi
+tail -30 "$log"
+n="$(colours 3-full-screen)"; echo "Colours in the full-screen picture: $n"
+[ "$n" -gt 20 ] || trouble "Full screen didn't show the channel"
+echo "Flicker opened, played a channel full screen and kept running ✓"
