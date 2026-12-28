@@ -248,6 +248,7 @@ jobs:
   # Flicker for the Steam Deck (and other Linux PCs): one .AppImage file with Java and VLC inside.
   # A separate build, so a problem here never stops the TV or Windows apps.
   steamdeck:
+    needs: build
     runs-on: ubuntu-latest
     env:
       # The same keys as the TV app (sync sign-in, film info, YouTube).
