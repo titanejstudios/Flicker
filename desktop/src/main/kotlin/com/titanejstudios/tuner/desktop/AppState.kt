@@ -2833,6 +2833,8 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
                 updateProgress = null
                 return@launch say("Couldn't put the update in place – try again later")
             }
+            // VLC shut down properly first (left running, it can crash as Flicker closes on Linux).
+            if (PcSystem.isLinux) runCatching { player.release() }
             kotlin.system.exitProcess(0)
         }
     }

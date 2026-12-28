@@ -29,6 +29,9 @@ object PcVideoCheck {
         val info = onSwing { player.streamInfo() }.joinToString(" · ")
         val picture = runCatching { component.mediaPlayer().snapshots().get() }.getOrNull()
         if (picture != null) javax.imageio.ImageIO.write(picture, "png", File(AppLog.file.parentFile, "video-check.png"))
+        // Shut VLC down before closing: left running, it can crash as the program goes.
+        onSwing { player.stop() }
+        onSwing { player.release() }
         return if (!moving) result(1, "nothing played. $info")
         else if (picture == null || !hasDetail(picture)) result(1, "it played, but without a picture. $info")
         else result(0, info)

@@ -12,7 +12,7 @@ openbox & sleep 1
 pulseaudio --start --exit-idle-time=-1 || true
 app=/work/Flicker-SteamDeck.AppImage
 log=$HOME/.tuner/flicker.log
-finish() { for p in "$out"/[1-9]*.png; do echo "IMG $(basename $p) $(magick "$p" -quality 55 jpg:- | base64 -w0)"; done
+finish() { for p in "$out"/[1-9]*.png; do [ -e "$p" ] || continue; echo "IMG $(basename $p) $(magick "$p" -quality 55 jpg:- | base64 -w0)"; done
   cp "$log" "$out/flicker.log" 2>/dev/null || true; cp "$HOME/.tuner/video-check.png" "$out/" 2>/dev/null || true; chmod -R a+rwX "$out"; }
 trap finish EXIT
 
@@ -23,6 +23,12 @@ python -m http.server 8123 > /dev/null 2>&1 & sleep 1
 
 echo "== Video from the web"; "$app" --check-video "http://127.0.0.1:8123/test%20clip.ts"
 echo "== Video from a file"; "$app" --check-video "/tmp/test clip.ts"
+echo "== Again and again, in case it only goes wrong sometimes"
+bad=0
+for i in $(seq 25); do
+  "$app" --check-video "/tmp/test clip.ts" > "$out/again.txt" 2>&1 || { bad=$((bad + 1)); echo "Run $i went wrong:"; tail -15 "$out/again.txt"; }
+done
+echo "$bad of 25 went wrong"; [ "$bad" = 0 ] || exit 1
 grep -q "Using the VLC engine in" "$log" || { echo "It didn't use the VLC inside it"; exit 1; }
 
 echo "== Flicker itself, with a playlist of two test channels"
