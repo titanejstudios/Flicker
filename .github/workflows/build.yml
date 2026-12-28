@@ -291,6 +291,7 @@ jobs:
 
       # On Arch Linux, which the Steam Deck's own system is made from.
       - name: Open it on a pretend Steam Deck screen and play a video
+        timeout-minutes: 12
         run: docker run --rm --shm-size=1g -v "$PWD/desktop/build/appimage:/work" -v "$PWD/desktop/linux:/scripts:ro" archlinux:latest bash /scripts/check-appimage.sh
 
       - name: Keep the pictures and log from that

@@ -4,7 +4,7 @@
 # Run inside archlinux with the .AppImage's folder at /work and this folder at /scripts.
 set -euo pipefail
 pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xauth openbox xdotool imagemagick ffmpeg python mesa libglvnd \
-  fontconfig ttf-dejavu noto-fonts-emoji libx11 libxext libxi libxrender libxtst libxrandr alsa-lib kwin xorg-xwayland xorg-xprop dbus libcap pulseaudio procps-ng > /dev/null
+  fontconfig ttf-dejavu noto-fonts-emoji libx11 libxext libxi libxrender libxtst libxrandr alsa-lib kwin xorg-xwayland xorg-xprop xorg-xwininfo dbus libcap pulseaudio procps-ng > /dev/null
 out=/work/check; mkdir -p "$out"
 export DISPLAY=:9 LIBGL_ALWAYS_SOFTWARE=1 HOME=/root APPIMAGE_EXTRACT_AND_RUN=1
 # (Its RANDR part says the screen is 1280x1024 whatever size it really is, so it is left out.)
@@ -63,7 +63,7 @@ tail -30 "$log"
 n="$(colours 3-full-screen)"; echo "Colours in the full-screen picture: $n"
 [ "$n" -gt 5 ] || trouble "Full screen didn't show the channel"
 echo "Flicker opened, played a channel full screen and kept running ✓"
-kill $pid; wait $pid 2>/dev/null || true
+kill $pid || true; sleep 3
 
 echo "== The same on KDE's own window manager, which the Deck's Desktop Mode uses"
 # (Containers don't allow the extra priority it asks for.)
@@ -78,16 +78,18 @@ export DISPLAY=":${d#X}"; echo "KDE's screen is $DISPLAY"; sleep 2
 echo '{"sources":[{"type":"m3u","id":"t","name":"Test","url":"http://127.0.0.1:8123/test.m3u","epg":""}]}' > "$HOME/.tuner/settings.json"
 "$app" > "$out/output.txt" 2>&1 & pid=$!
 sleep 20
+# Size, place and state of Flicker's windows. (xdotool's search can hang here, so xwininfo looks.)
 windows() {
-  for w in $(xdotool search --onlyvisible --name '^Flicker$' || true); do
-    eval "$(xdotool getwindowgeometry --shell "$w")"
-    echo "${WIDTH}x$HEIGHT at $X,$Y $(xprop -id "$w" _NET_WM_STATE | cut -d= -f2)"
+  timeout 10 xwininfo -root -tree | awk '/"Flicker": \(/{print $1}' | while read -r w; do
+    timeout 5 xwininfo -id "$w" | awk '/Absolute.*X:/{x=$NF} /Absolute.*Y:/{y=$NF} /Width:/{w=$NF} /Height:/{h=$NF} /Map State:/{m=$NF} END{printf "%sx%s at %s,%s %s ", w, h, x, y, m}'
+    timeout 5 xprop -id "$w" _NET_WM_STATE | cut -d= -f2
   done
 }
 echo "Open:"; windows | tee "$out/kde-open.txt"
 [ -s "$out/kde-open.txt" ] || trouble "Flicker didn't open on KDE"
-win="$(xdotool search --onlyvisible --name '^Flicker$' | tail -1)"
-xdotool key --window "$win" 1; sleep 7; xdotool key --window "$win" F11; sleep 6
+win="$(timeout 10 xwininfo -root -tree | awk '/"Flicker": \(/{print $1; exit}')"
+timeout 10 xdotool key --window "$win" 1 || true; sleep 7; timeout 10 xdotool key --window "$win" F11 || true; sleep 6
+timeout 10 xwininfo -root -tree | head -30
 echo "Full screen:"; windows | tee "$out/kde-full.txt"
 kill -0 $pid 2>/dev/null || trouble "Flicker closed by itself on KDE"
 tail -8 "$log"
