@@ -10,7 +10,8 @@ import java.io.File
 
 /**
  * Video, using VLC's engine. The Windows installer carries its own copy (libvlc and its plugins);
- * without it (Mac/Linux, or a build made without it) an installed VLC is used.
+ * the Steam Deck (Linux) version does too;
+ * without it (Mac, or a build made without it) an installed VLC is used.
  */
 class Player {
     /** False when no VLC engine could be found. Loaded in the background at start (see [warmUp]). */
@@ -132,6 +133,7 @@ class Player {
                 return true
             }.onFailure { com.titanejstudios.tuner.data.AppLog.warn("Couldn't load the built-in VLC engine", it) }
         }
+        if (res != null && PcSystem.isLinux && PcSystem.loadBundledVlc(res)) return true
         return runCatching { NativeDiscovery().discover() }.getOrDefault(false)
     }
 
@@ -166,7 +168,7 @@ class Player {
         if (url.startsWith("file:")) opts += ":file-caching=300"
         // Listen only: the picture isn't decoded at all (much less work for a laptop).
         if (audioOnly) opts += ":no-video"
-        runCatching { player()?.media()?.play(url, *opts.toTypedArray()) }
+        runCatching { player()?.media()?.play(PcSystem.mediaAddress(url), *opts.toTypedArray()) }
             .onFailure { com.titanejstudios.tuner.data.AppLog.warn("Couldn't start playing", it) }
         applySoundTweaks()
     }

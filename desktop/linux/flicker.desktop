@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Flicker
+Comment=Live TV, films and series
+Exec=Flicker
+Icon=flicker
+Categories=AudioVideo;Video;Player;TV;
+Terminal=false

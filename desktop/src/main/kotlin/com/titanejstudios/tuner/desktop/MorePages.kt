@@ -125,7 +125,7 @@ fun RecordingsPage(app: AppState) {
                 color = Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Pill("Open the folder") { runCatching { java.awt.Desktop.getDesktop().open(app.recorder.folder) } }
+                Pill("Open the folder") { PcSystem.open(app.recorder.folder.absolutePath) }
                 Pill("📁 Save recordings somewhere else…") { app.chooseRecordFolder() }
                 if (app.config.recordFolder.isNotBlank()) Pill("Back to Videos\\Flicker") { app.resetRecordFolder() }
             }

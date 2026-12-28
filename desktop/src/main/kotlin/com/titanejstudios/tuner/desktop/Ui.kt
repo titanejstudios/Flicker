@@ -102,7 +102,7 @@ fun clock(ms: Long): String {
 
 /** Opens a web page in the PC's browser. */
 fun openInBrowser(url: String) {
-    runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)) }
+    PcSystem.open(url)
 }
 
 @Composable
@@ -206,7 +206,7 @@ fun VideoBox(app: AppState, modifier: Modifier, inMini: Boolean = false) {
         }
         else if (!player.ready) Text("Starting the video player…", color = Soft, fontSize = 15.sp)
         else Text(
-            "Flicker couldn't start its video player.\nInstall VLC (64-bit) from videolan.org, then open Flicker again.",
+            if (PcSystem.isLinux) "Flicker couldn't start its video player.\nCopy the log in Settings to see why." else "Flicker couldn't start its video player.\nInstall VLC (64-bit) from videolan.org, then open Flicker again.",
             color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(24.dp),
         )
     }

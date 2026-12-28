@@ -384,7 +384,7 @@ fun SettingsPage(app: AppState) {
                         app.config.save()
                         app.listsVersion = v + 1
                     }
-                    Pill(if (app.config.startWithWindows) "✓ Start with Windows" else "Start with Windows") { app.setStartWithWindows(!app.config.startWithWindows) }
+                    Pill((if (app.config.startWithWindows) "✓ " else "") + (if (PcSystem.isLinux) "Start when I sign in" else "Start with Windows")) { app.setStartWithWindows(!app.config.startWithWindows) }
                 }
                 Text(
                     "In the tray, closing the window leaves Flicker running, so recordings and reminders carry on (right-click its icon › Quit to close it).",
@@ -413,7 +413,7 @@ fun SettingsPage(app: AppState) {
                         app.config.save()
                         app.listsVersion = v + 1
                     }
-                    Pill(if (app.config.notifications) "✓ Windows notifications" else "Windows notifications") {
+                    Pill((if (app.config.notifications) "✓ " else "") + (if (PcSystem.isLinux) "Notifications" else "Windows notifications")) {
                         app.config.notifications = !app.config.notifications
                         app.config.save()
                         app.listsVersion = v + 1
@@ -607,12 +607,12 @@ fun SettingsPage(app: AppState) {
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Pill("📋 Copy the log", selected = true) {
-                        val text = "Flicker for Windows ${Keys.VERSION} · ${System.getProperty("os.name")}\n\n" +
+                        val text = "Flicker for ${PcSystem.name} ${Keys.VERSION} · ${System.getProperty("os.name")}\n\n" +
                             runCatching { com.titanejstudios.tuner.data.AppLog.file.readText().takeLast(60_000) }.getOrDefault("")
                         runCatching { java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(text), null) }
                         app.say("Problem log copied – paste it wherever you need")
                     }
-                    Pill("Open the log") { runCatching { java.awt.Desktop.getDesktop().open(com.titanejstudios.tuner.data.AppLog.file) } }
+                    Pill("Open the log") { PcSystem.open(com.titanejstudios.tuner.data.AppLog.file.absolutePath) }
                     Pill("↻") { logVersion++ }
                 }
                 if (PcCrashReports.available) {
@@ -634,7 +634,8 @@ fun SettingsPage(app: AppState) {
             Card {
                 Text(
                     if (app.config.linkKey != null) "This PC is one of your linked devices: the phone's remote and \"Watch on…\" can use it, " +
-                        "and 📺 Watch on… (on Live TV and the player) sends what's on here to the TV. Windows may ask once to let Flicker use the network – say yes (private networks)."
+                        "and 📺 Watch on… (on Live TV and the player) sends what's on here to the TV." +
+                        (if (PcSystem.isLinux) "" else " Windows may ask once to let Flicker use the network – say yes (private networks).")
                     else "Comes with the sync: once you've signed in above (and the TV has updated), the phone's remote can find this PC.",
                     color = Soft, fontSize = 13.sp,
                 )
@@ -649,7 +650,7 @@ fun SettingsPage(app: AppState) {
         section("Updates")
         item {
             Card {
-                Text("Flicker for Windows ${Keys.VERSION}", color = Color.White, fontSize = 15.sp)
+                Text("Flicker for ${PcSystem.name} ${Keys.VERSION}", color = Color.White, fontSize = 15.sp)
                 Text("Checks GitHub for a new version once a day and offers to install it.", color = Soft, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
                 Pill("Check now") { app.checkForUpdate(manual = true) }

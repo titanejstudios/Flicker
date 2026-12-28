@@ -38,7 +38,7 @@ class Sync(private val config: Config) {
     )
 
     private fun deviceName(): String =
-        "PC – " + (runCatching { InetAddress.getLocalHost().hostName }.getOrNull() ?: System.getenv("COMPUTERNAME") ?: "Windows")
+        (if (PcSystem.isSteamDeck) "Steam Deck – " else "PC – ") + (runCatching { InetAddress.getLocalHost().hostName }.getOrNull() ?: System.getenv("COMPUTERNAME") ?: PcSystem.name)
 
     /** Ours, for the TV and phone to pull (no playlists or profiles: those come from the TV). */
     fun snapshot(): JSONObject {

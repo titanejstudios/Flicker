@@ -21,6 +21,49 @@ class DesktopTest {
     }
 
     @Test
+    fun knowsTheSteamDeckFromAPc() {
+        assertTrue(PcSystem.isLinux("Linux"))
+        assertFalse(PcSystem.isLinux("Windows 11"))
+        assertTrue(PcSystem.isSteamDeck("Valve\n", "Galileo\n"))
+        assertTrue(PcSystem.isSteamDeck("Valve", "Jupiter"))
+        assertFalse(PcSystem.isSteamDeck("LENOVO", "Jupiter"))
+        assertFalse(PcSystem.isSteamDeck(null, null))
+        assertEquals("Windows", PcSystem.label(linux = false, deck = false))
+        assertEquals("Steam Deck", PcSystem.label(linux = true, deck = true))
+        assertEquals("Linux", PcSystem.label(linux = true, deck = false))
+    }
+
+    @Test
+    fun eachComputerTakesItsOwnUpdate() {
+        assertTrue(Updater.isForThisComputer("Flicker-6.46.0.msi", linux = false))
+        assertFalse(Updater.isForThisComputer("Flicker-SteamDeck.AppImage", linux = false))
+        assertTrue(Updater.isForThisComputer("Flicker-SteamDeck.AppImage", linux = true))
+        assertFalse(Updater.isForThisComputer("Flicker-6.46.0.msi", linux = true))
+        assertFalse(Updater.isForThisComputer("app-release.apk", linux = true))
+    }
+
+    @Test
+    fun anUpdateTakesTheOldFilesPlace() {
+        val dir = java.nio.file.Files.createTempDirectory("flicker update").toFile()
+        val old = java.io.File(dir, "Flicker-SteamDeck.AppImage").apply { writeText("old") }
+        val new = java.io.File(dir, ".Flicker-9.part").apply { writeText("new") }
+        Updater.replaceAppImage(new, old)
+        assertEquals("new", old.readText())
+        assertTrue(old.canExecute())
+        assertFalse(new.exists())
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun filesHaveAFullAddressOnLinux() {
+        assertEquals("file:///home/deck/a%20b.ts", PcSystem.mediaAddress("file:/home/deck/a%20b.ts", linux = true))
+        assertEquals("file:///home/deck/a.ts", PcSystem.mediaAddress("file:///home/deck/a.ts", linux = true))
+        assertEquals("http://x/file:/a", PcSystem.mediaAddress("http://x/file:/a", linux = true))
+        assertEquals("file:/C:/a.ts", PcSystem.mediaAddress("file:/C:/a.ts", linux = false))
+        assertTrue("Exec=\"/home/deck/My Apps/Flicker-SteamDeck.AppImage\" --tray" in PcSystem.autostartText("/home/deck/My Apps/Flicker-SteamDeck.AppImage"))
+    }
+
+    @Test
     fun childrenSeeOnlyTheirSiloLibraries() {
         fun server(id: String, kind: String) = com.titanejstudios.tuner.integrations.MediaServer.Server(id, kind, "Home", "http://x", "1", "me", "t")
         val silo = server("srv", com.titanejstudios.tuner.integrations.SiloApi.KIND)
