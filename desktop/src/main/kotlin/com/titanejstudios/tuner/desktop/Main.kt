@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.ui.draganddrop.awtTransferable
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -481,12 +483,17 @@ private fun Shell(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Un
 
 @Composable
 private fun NavRail(app: AppState) {
+    // A small screen (the Steam Deck's) or window: the pages sit closer together, so Settings isn't
+    // off the bottom – and they scroll if there still isn't room.
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.width(190.dp).fillMaxHeight()) {
+    val rowPadding = if (maxHeight < 860.dp) 6.dp else 10.dp
     Column(
         Modifier.width(190.dp).fillMaxHeight().background(InkBottom.copy(alpha = 0.6f)).padding(vertical = 18.dp, horizontal = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text("Flicker", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 10.dp, bottom = 14.dp))
         val kids = app.kids
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (p in Page.entries) {
             if (kids && (p == Page.Films || p == Page.Series || p == Page.YouTube || p == Page.Recordings || p == Page.Multi)) continue
             // Emby / Jellyfin / Silo: only once a Silo library's been ticked for them.
@@ -501,14 +508,14 @@ private fun NavRail(app: AppState) {
                         if (app.page == Page.Multi && p != Page.Multi) app.leaveMulti()
                         if (p == Page.Multi && app.page != Page.Multi) app.enterMulti()
                         app.page = p
-                    }.padding(horizontal = 12.dp, vertical = 10.dp),
+                    }.padding(horizontal = 12.dp, vertical = rowPadding),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(p.icon, color = if (sel) Color.White else Soft, fontSize = 16.sp, modifier = Modifier.width(28.dp))
                 Text(p.label, color = if (sel) Color.White else Soft, fontSize = 15.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
-        Spacer(Modifier.weight(1f))
+        }
         app.profile?.let { p ->
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { app.askWhoIsWatching = true }.padding(10.dp),
@@ -521,6 +528,7 @@ private fun NavRail(app: AppState) {
         }
         app.status?.let { Text("⟳ $it", color = Soft, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp)) }
         app.syncStatus?.let { Text(it, color = Soft, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp)) }
+    }
     }
 }
 

@@ -1,8 +1,8 @@
-# Flicker – IPTV player for Google TV, Firestick, Android phones and Windows
+# Flicker – IPTV player for Google TV, Firestick, Android phones, Windows and Steam Deck
 
 *Flicker was called Tuner. The app ID (`com.titanejstudios.tuner`) and backups keep the old name so updates install over the top and nothing is lost.*
 
-A TiviMate-style live TV app by Titan EJ Studios. The TV and phone app is Kotlin, Jetpack Compose and Media3 ExoPlayer; the Windows app (`desktop/`) is Compose Desktop with VLC.
+A TiviMate-style live TV app by Titan EJ Studios. The TV and phone app is Kotlin, Jetpack Compose and Media3 ExoPlayer; the Windows and Steam Deck app (`desktop/`) is Compose Desktop with VLC.
 
 ## What it does
 - **Live TV** from M3U playlists and Xtream logins, with a TV guide, catch-up, favourites, multi-view and backup links when a stream drops.
@@ -13,7 +13,7 @@ A TiviMate-style live TV app by Titan EJ Studios. The TV and phone app is Kotlin
 - **Android Auto** for radio and favourite channels on the phone.
 
 ## Get it
-Each release on the [Releases page](https://github.com/titanejstudios/Flicker/releases) has the Android APK and the Windows installer. Installed copies update themselves from there (Settings › Update Flicker).
+Each release on the [Releases page](https://github.com/titanejstudios/Flicker/releases) has the Android APK, the Windows installer and `Flicker-SteamDeck.AppImage` (Steam Deck in Desktop Mode, and other 64-bit Linux PCs). Installed copies update themselves from there (Settings › Update Flicker).
 
 ## More
 | | |

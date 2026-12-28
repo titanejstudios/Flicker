@@ -182,7 +182,7 @@ fun LivePage(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Unit) {
                     val list = guide[c.id].orEmpty()
                     val cur = (app.catchupOf ?: list.firstOrNull { it.start <= now && it.stop > now })?.let { app.safe(it) }
                     val next = list.firstOrNull { it.start >= (cur?.stop ?: now) }?.let { app.safe(it) }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    val about: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
                         NetImage(c.logo, Modifier.size(width = 72.dp, height = 40.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
@@ -191,6 +191,8 @@ fun LivePage(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Unit) {
                             Text(c.name + (cur?.let { "  ·  ${time(it.start)} – ${time(it.stop)}" } ?: "") + (next?.let { "  ·  Next: ${time(it.start)} ${it.title}" } ?: ""),
                                 color = Soft, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                    }
+                    val buttons: @Composable () -> Unit = {
                         if (app.catchupOf != null) Pill("● Back to live") { app.playChannel(c) }
                         if (app.timeshift != null) Pill("● Back to live", selected = true) { app.goLive() }
                         else if (app.catchupOf == null) Pill("⏸ Pause") { app.togglePauseLive() }
@@ -214,6 +216,14 @@ fun LivePage(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Unit) {
                         WatchingMenu(app)
                         Spacer(Modifier.width(8.dp))
                         Pill("⛶ Full screen", onClick = toggleFullScreen)
+                    }
+                    // A small screen (the Steam Deck's) or window: the buttons go underneath, so none are cut off.
+                    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        if (maxWidth >= 900.dp) Row(verticalAlignment = Alignment.CenterVertically) { about(); buttons() }
+                        else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, content = about)
+                            WrapRow { buttons() }
+                        }
                     }
                     if (app.timeshift != null) {
                         val behind = app.behindLiveMs()
@@ -307,6 +317,7 @@ fun PlayerPage(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Unit)
                     colors = SliderDefaults.colors(thumbColor = Sky, activeTrackColor = Sky, inactiveTrackColor = PanelLight),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { WrapRow(8.dp) {
                     Pill("⏯ Pause / play") { app.player.togglePause() }
                     Pill("« 10s") { app.player.skip(-10_000L) }
                     Pill("30s »") { app.player.skip(30_000L) }
@@ -318,7 +329,7 @@ fun PlayerPage(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Unit)
                     WatchingMenu(app)
                     VolumeSlider(app)
                     SendToTv(app)
-                    Spacer(Modifier.weight(1f))
+                    } }
                     Pill("✕ Close") { app.stopWatching(save = true) }
                 }
                 Text("Space pause · ← → skip · F11 or double-click full screen · Esc close", color = Soft.copy(alpha = 0.7f), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))

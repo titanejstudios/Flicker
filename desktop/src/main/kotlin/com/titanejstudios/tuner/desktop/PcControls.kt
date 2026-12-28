@@ -253,7 +253,7 @@ private fun BarContent(app: AppState, fullScreen: () -> Unit, touched: () -> Uni
                 Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 detail?.let { Text(it, color = Soft, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
-            Pill("🔉") { act { app.setVolume(app.config.volume - 10) } }
+            Pill("🔈") { act { app.setVolume(app.config.volume - 10) } }
             Text("${app.config.volume}", color = Soft, fontSize = 12.sp, modifier = Modifier.width(28.dp))
             Pill("🔊") { act { app.setVolume(app.config.volume + 10) } }
             Pill("Audio") { act { cycle(app.player.audioTracks().filter { it.first >= 0 }, app.player.audioTrack) { app.player.setAudioTrack(it) } } }

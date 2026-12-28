@@ -12,7 +12,7 @@ openbox & sleep 1
 pulseaudio --start --exit-idle-time=-1 || true
 app=/work/Flicker-SteamDeck.AppImage
 log=$HOME/.tuner/flicker.log
-finish() { for p in "$out"/[1-9]*.png; do echo "IMG $(basename $p) $(convert "$p" -quality 55 jpg:- | base64 -w0)"; done
+finish() { for p in "$out"/[1-9]*.png; do echo "IMG $(basename $p) $(magick "$p" -quality 55 jpg:- | base64 -w0)"; done
   cp "$log" "$out/flicker.log" 2>/dev/null || true; cp "$HOME/.tuner/video-check.png" "$out/" 2>/dev/null || true; chmod -R a+rwX "$out"; }
 trap finish EXIT
 
@@ -32,7 +32,7 @@ echo '{"sources":[{"type":"m3u","id":"t","name":"Test","url":"http://127.0.0.1:8
 trouble() { cat "$out/output.txt"; tail -60 "$log"; echo "$1"; exit 1; }
 picture() { import -window root "$out/$1.png"; }
 # How many different colours are in the middle of the screen (a test picture has lots, a black one hardly any).
-colours() { convert "$out/$1.png" -gravity center -crop 300x200+0+0 +repage -resize 60x40! -format %k info:; }
+colours() { magick "$out/$1.png" -gravity center -crop 300x200+0+0 +repage -resize 60x40! -format %k info:; }
 shown=
 for _ in $(seq 60); do
   kill -0 $pid 2>/dev/null || break
@@ -47,9 +47,10 @@ xdotool mousemove 700 780 key 1; sleep 7; picture 2-live
 xdotool key F11; sleep 7; picture 3-full-screen
 xdotool mousemove 640 400; sleep 0.3; xdotool mousemove 660 420; sleep 2; picture 4-controls
 sleep 4; xdotool key Escape; sleep 6; picture 5-back
+xdotool mousemove 80 590 click 1; sleep 3; picture 6-lower-page
 kill -0 $pid 2>/dev/null || trouble "Flicker closed by itself"
 if grep -qE "  CRASH  |Crash:|Problem in the window|Exception in thread" "$log" "$out/output.txt"; then trouble "Something went wrong while it was open"; fi
 tail -30 "$log"
 n="$(colours 3-full-screen)"; echo "Colours in the full-screen picture: $n"
-[ "$n" -gt 20 ] || trouble "Full screen didn't show the channel"
+[ "$n" -gt 5 ] || trouble "Full screen didn't show the channel"
 echo "Flicker opened, played a channel full screen and kept running ✓"

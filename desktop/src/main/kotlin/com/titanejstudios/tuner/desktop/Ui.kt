@@ -123,6 +123,16 @@ fun Pill(text: String, selected: Boolean = false, modifier: Modifier = Modifier,
     }
 }
 
+/** A row of buttons that carries on underneath when it runs out of width. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun WrapRow(gap: androidx.compose.ui.unit.Dp = 0.dp, content: @Composable () -> Unit) {
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(gap),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+    ) { content() }
+}
+
 /** Flicker's typeface (Manrope, SIL Open Font Licence – docs/licences). */
 val FlickerFont = androidx.compose.ui.text.font.FontFamily(
     androidx.compose.ui.text.platform.Font("fonts/manrope_400.ttf", FontWeight.Normal),
