@@ -60,7 +60,7 @@ object Watchlist {
 
     fun decode(json: String): List<WatchItem> = try {
         val arr = JSONArray(json)
-        (0 until arr.length()).mapNotNull { fromJson(arr.getJSONObject(it)) }
+        (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { fromJson(it) } }
     } catch (e: Exception) {
         emptyList()
     }
@@ -79,7 +79,7 @@ object Watchlist {
     fun decodeFollowed(json: String): List<FollowedSeries> = try {
         val arr = JSONArray(json)
         (0 until arr.length()).mapNotNull { i ->
-            val o = arr.getJSONObject(i)
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val s = o.optJSONObject("s")?.let { fromJson(it) } ?: return@mapNotNull null
             FollowedSeries(s, o.optInt("n"), o.optInt("new"), o.optLong("at"))
         }
@@ -165,7 +165,7 @@ object Watchlist {
     fun decodePicks(json: String?): List<FamilyPick> = try {
         val arr = JSONArray(json ?: "[]")
         (0 until arr.length()).mapNotNull { i ->
-            val o = arr.getJSONObject(i)
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val w = o.optJSONObject("w")?.let { fromJson(it) } ?: return@mapNotNull null
             FamilyPick(w, o.optString("from"), o.optLong("at"))
         }

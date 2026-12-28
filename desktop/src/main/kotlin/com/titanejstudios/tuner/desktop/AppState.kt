@@ -354,8 +354,8 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     fun inWatchlist(id: String): Boolean = watchlist.any { it.id == id }
 
     fun toggleWatchlist(item: WatchItem) {
-        config.watchlistJson = Watchlist.encode(Watchlist.toggle(watchlist, item))
-        config.watchlistAt = System.currentTimeMillis()
+        config.myList = com.titanejstudios.tuner.data.SyncMerge.toggle(config.myList, item, System.currentTimeMillis())
+        config.watchlistAt = maxOf(System.currentTimeMillis(), config.watchlistAt + 1)
         changed()
     }
 
@@ -1782,9 +1782,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
             found = true
         }
         if (!found) return say("That profile hasn't come from the TV yet – sync first")
-        config.profilesRaw = arr.toString()
-        config.profiles = config.profilesFromJson(arr)
-        config.profilesAt = System.currentTimeMillis()
+        config.changeProfiles(arr)
         changed()
         say("Saved – the TV gets it at the next sync")
     }
@@ -2488,9 +2486,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     // ---------------- Profiles: add, delete, kids' channels and age rating ----------------
 
     private fun saveProfilesRaw(arr: JSONArray, message: String) {
-        config.profilesRaw = arr.toString()
-        config.profiles = config.profilesFromJson(arr)
-        config.profilesAt = System.currentTimeMillis()
+        config.changeProfiles(arr)
         changed()
         say(message)
     }

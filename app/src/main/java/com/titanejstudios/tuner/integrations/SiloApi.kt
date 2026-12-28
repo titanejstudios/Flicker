@@ -31,7 +31,7 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
             fun decode(token: String): Auth? = runCatching {
                 if (!token.startsWith(PREFIX)) return null
                 val o = JSONObject(token.removePrefix(PREFIX))
-                Auth(o.getString("a"), o.getString("r"), o.optString("p").takeIf { it.isNotBlank() && it != "null" }, o.optString("pt").takeIf { it.isNotBlank() && it != "null" })
+                Auth(o.getString("a"), o.getString("r"), o.text("p").takeIf { it.isNotBlank() && it != "null" }, o.text("pt").takeIf { it.isNotBlank() && it != "null" })
             }.getOrNull()
 
             /** [token]'s profile, with the key of [newer] (one sign-in, whoever's watching). */
@@ -72,10 +72,10 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
             val code = Regex("HTTP (\\d{3})").find(e.message.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
             throw IOException(if (code == 401 || code == 400 || code == 403) "Wrong username or password" else MediaServer.reason(e), e)
         }
-        val access = reply.optString("access_token").ifBlank { throw IOException("The server didn't sign you in – check the username and password") }
-        val refresh = reply.optString("refresh_token")
+        val access = reply.text("access_token").ifBlank { throw IOException("The server didn't sign you in – check the username and password") }
+        val refresh = reply.text("refresh_token")
         val user = reply.optJSONObject("user")
-        val id = runCatching { JSONObject(request(base, "/api/v2/system/identity", null, null, "GET", null)).optString("server_id") }.getOrNull()
+        val id = runCatching { JSONObject(request(base, "/api/v2/system/identity", null, null, "GET", null)).text("server_id") }.getOrNull()
             ?.takeIf { it.isNotBlank() } ?: base
         // (Not a key left from last time.)
         tokens.remove(id)
@@ -84,8 +84,8 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
             kind = KIND,
             name = hostName(base),
             url = base,
-            userId = user?.optString("id").orEmpty(),
-            userName = user?.optString("username")?.ifBlank { null } ?: username,
+            userId = user?.text("id").orEmpty(),
+            userName = user?.text("username")?.ifBlank { null } ?: username,
             token = Auth(access, refresh, null, null).encode(),
         )
         return server to profiles(server)
@@ -93,7 +93,7 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
 
     fun profiles(s: MediaServer.Server): List<Profile> {
         val a = JSONObject(get(s, "/api/v2/profiles", profile = false)).optJSONArray("items") ?: return emptyList()
-        return objects(a).map { Profile(it.optString("id"), it.optString("name").ifBlank { "Profile" }, it.optBoolean("has_pin"), it.optBoolean("is_primary"), it.optBoolean("is_child")) }
+        return objects(a).map { Profile(it.text("id"), it.text("name").ifBlank { "Profile" }, it.optBoolean("has_pin"), it.optBoolean("is_primary"), it.optBoolean("is_child")) }
     }
 
     /** The server acting as [p] ([pin] for a profile that has one); null if the PIN's wrong. */
@@ -102,7 +102,7 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         if (p.hasPin) {
             val o = JSONObject(send(s, "POST", "/api/v2/profiles/${enc(p.id)}/verify-pin", JSONObject().put("pin", pin.orEmpty()).toString(), profile = false))
             if (!o.optBoolean("valid")) return null
-            proof = o.optString("profile_token").ifBlank { null }
+            proof = o.text("profile_token").ifBlank { null }
         }
         val token = auth(s).copy(profileId = p.id, profileToken = proof).encode()
         return s.copy(token = token, userName = s.userName.substringBefore(" · ") + " · " + p.name)
@@ -124,7 +124,7 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
 
     fun latest(s: MediaServer.Server): List<MediaServer.Item> {
         val sections = objects(JSONObject(get(s, "/api/v2/home/sections?item_limit=30&poster_width=300&backdrop_width=960")).optJSONArray("sections"))
-        return sections.filter { it.optString("section_type").contains("recently_added") || it.optString("section_type").contains("latest") }
+        return sections.filter { it.text("section_type").contains("recently_added") || it.text("section_type").contains("latest") }
             .flatMap { objects(it.optJSONArray("items")).mapNotNull { c -> item(s, c) } }
             .distinctBy { it.id }.take(30)
     }
@@ -139,7 +139,7 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         val sections = objects(JSONObject(get(s, "/api/v2/home/sections?item_limit=30&poster_width=300&backdrop_width=960")).optJSONArray("sections"))
         val cards = sections.flatMap { sec ->
             objects(sec.optJSONArray("items")).mapNotNull { c ->
-                val source = c.optString("item_source").ifBlank { null } ?: return@mapNotNull null
+                val source = c.text("item_source").ifBlank { null } ?: return@mapNotNull null
                 item(s, c)?.let { it to source }
             }
         }.distinctBy { it.first.id }
@@ -150,8 +150,8 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
     fun libraries(s: MediaServer.Server): List<MediaServer.Library> {
         val libs = runCatching {
             objects(JSONObject(get(s, "/api/v2/user/libraries")).optJSONArray("items"))
-                .filter { it.optString("type") in setOf("movies", "series", "mixed", "tvshows", "movie") }
-                .map { MediaServer.Library(it.optString("id"), it.optString("name"), it.optString("type")) }
+                .filter { it.text("type") in setOf("movies", "series", "mixed", "tvshows", "movie") }
+                .map { MediaServer.Library(it.text("id"), it.text("name"), it.text("type")) }
         }.getOrDefault(emptyList())
         // Without the library list: everything, as films and series.
         return libs.ifEmpty { listOf(MediaServer.Library(ALL_FILMS, "Films", "movies"), MediaServer.Library(ALL_SERIES, "Series", "series")) }
@@ -172,7 +172,7 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         val o = JSONObject(get(s, q))
         val items = objects(o.optJSONArray("items")).mapNotNull { item(s, it) }.filter { it.type == "Movie" || it.type == "Series" }
         val page = o.optJSONObject("page")
-        val next = page?.optString("next_cursor")?.takeIf { page.optBoolean("has_more") && it.isNotBlank() }
+        val next = page?.text("next_cursor")?.takeIf { page.optBoolean("has_more") && it.isNotBlank() }
         val total = if (next != null) {
             cursors["${s.id}|$libraryId|${start + items.size}"] = next
             start + items.size + 1
@@ -193,7 +193,7 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
             // (Only what a poster needs: thousands of descriptions would fill a TV stick's memory.)
             objects(o.optJSONArray("items")).mapNotNullTo(out) { c -> item(s, c)?.takeIf { it.isSeries == series }?.copy(overview = null, backdrop = null) }
             val page = o.optJSONObject("page")
-            cursor = page?.optString("next_cursor")?.takeIf { page.optBoolean("has_more") && it.isNotBlank() && it != cursor } ?: break
+            cursor = page?.text("next_cursor")?.takeIf { page.optBoolean("has_more") && it.isNotBlank() && it != cursor } ?: break
         }
         return out.distinctBy { it.id }.take(most)
     }
@@ -202,8 +202,8 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         val seasons = objects(JSONObject(get(s, "/api/v2/catalog/series/${enc(seriesId)}/seasons")).optJSONArray("items"))
             .sortedBy { if (it.optBoolean("is_specials")) 9_999 else it.optInt("season_number") }
         val series = runCatching { JSONObject(get(s, "/api/v2/catalog/items/${enc(seriesId)}")) }.getOrNull()
-        val seriesName = series?.optString("title")?.ifBlank { null }
-        val poster = series?.optString("poster_url")?.let { abs(s, it) }
+        val seriesName = series?.text("title")?.ifBlank { null }
+        val poster = series?.text("poster_url")?.ifBlank { null }?.let { abs(s, it) }
         // (Season by season is all it offers: a few at once, or a long show takes a long time.)
         val few = java.util.concurrent.Executors.newFixedThreadPool(4)
         try {
@@ -218,15 +218,15 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
             objects(JSONObject(get(s, "/api/v2/catalog/series/${enc(seriesId)}/seasons/$num/episodes?still_width=480")).optJSONArray("items")).map { e ->
                 val ud = e.optJSONObject("user_data")
                 MediaServer.Item(
-                    id = e.optString("content_id"), serverId = s.id, type = "Episode", name = e.optString("title"),
+                    id = e.text("content_id"), serverId = s.id, type = "Episode", name = e.text("title").ifBlank { "Episode ${e.optInt("episode_number")}" },
                     seriesName = seriesName, seriesId = seriesId, season = e.optInt("season_number"), episode = e.optInt("episode_number"),
-                    year = null, overview = e.optString("overview").ifBlank { null },
-                    image = e.optString("still_url").ifBlank { null }?.let { abs(s, it) } ?: poster, backdrop = null,
+                    year = null, overview = e.text("overview").ifBlank { null },
+                    image = e.text("still_url").ifBlank { null }?.let { abs(s, it) } ?: poster, backdrop = null,
                     // (Nobody's sign-in: where somebody else got to isn't yours to see.)
                     positionMs = if (!s.own) 0L else ((ud?.optDouble("position_seconds", 0.0) ?: 0.0) * 1000).toLong(),
                     durationMs = e.optLong("runtime") * 60_000L,
                     played = s.own && ud?.optBoolean("played") == true, lastPlayedMs = 0L, rating = null,
-                    aired = e.optString("air_date").take(10).takeIf { it.length == 10 },
+                    aired = e.text("air_date").take(10).takeIf { it.length == 10 },
                 )
             }
 
@@ -342,18 +342,18 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         val a = auth(s)
         val profile = a.profileId ?: profiles(s).firstOrNull { it.primary }?.id ?: throw IOException("Choose a profile for ${s.name} in Settings")
         val caps = JSONObject(get(s, "/api/v2/playback/capabilities"))
-        val installation = caps.optString("installation_id").ifBlank { throw IOException("${s.name} can't play to apps yet") }
+        val installation = caps.text("installation_id").ifBlank { throw IOException("${s.name} can't play to apps yet") }
         val versions = objects(JSONObject(get(s, "/api/v2/catalog/items/${enc(itemId)}/versions")).optJSONArray("items"))
-        val file = versions.firstOrNull()?.optString("file_id")?.ifBlank { null } ?: throw IOException("${s.name} has no file for that")
+        val file = versions.firstOrNull()?.text("file_id")?.ifBlank { null } ?: throw IOException("${s.name} has no file for that")
         val body = startBody(installation, file, profile, positionMs, keep = s.own)
         val d = JSONObject(send(s, "POST", "/api/v2/playback/start", body.toString()))
-        if (d.optString("outcome") != "playable") {
+        if (d.text("outcome") != "playable") {
             val t = d.optJSONObject("terminal")
-            throw IOException(t?.optString("message")?.ifBlank { null } ?: "${s.name} couldn't play that (${t?.optString("reason") ?: "no reason given"})")
+            throw IOException(t?.text("message")?.ifBlank { null } ?: "${s.name} couldn't play that (${t?.text("reason") ?: "no reason given"})")
         }
         val plan = d.optJSONObject("playback_plan") ?: throw IOException("${s.name} answered without a stream")
         val stream = plan.optJSONObject("stream") ?: throw IOException("${s.name} answered without a stream")
-        val session = d.optString("session_id").ifBlank { plan.optString("session_id") }
+        val session = d.text("session_id").ifBlank { plan.text("session_id") }
         if ((stream.optJSONObject("headers")?.length() ?: 0) > 0) {
             com.titanejstudios.tuner.data.AppLog.warn("Silo: the stream asks for headers Flicker doesn't send – it may not play")
         }
@@ -361,9 +361,9 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         val offsetMs = ((tl?.optDouble("timeline_offset_seconds", 0.0) ?: 0.0) * 1000).toLong()
         val startMs = ((tl?.optDouble("player_start_seconds", positionMs / 1000.0) ?: (positionMs / 1000.0)) * 1000).toLong()
         running[session] = Running(installation, offsetMs)
-        val delivery = plan.optString("delivery")
+        val delivery = plan.text("delivery")
         val note = if (delivery == "original_http") "original file" else "converted by the server (${delivery.removePrefix("server_").replace('_', ' ')})"
-        return Play(abs(s, stream.optString("url")), startMs, session, note)
+        return Play(abs(s, stream.text("url")), startMs, session, note)
     }
 
     /** How far into the title the playing [session]'s stream starts. */
@@ -436,8 +436,8 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
 
     /** A catalog card as a MediaServer item (a series' Next up card plays its episode). */
     private fun item(s: MediaServer.Server, c: JSONObject): MediaServer.Item? {
-        val raw = c.optString("type")
-        val playId = c.optString("play_content_id").ifBlank { null }
+        val raw = c.text("type")
+        val playId = c.text("play_content_id").ifBlank { null }
         val type = when (raw) {
             "movie" -> "Movie"
             "series" -> "Series"
@@ -448,28 +448,28 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         val episode = type == "Episode"
         val state = c.optJSONObject("user_state")
         return MediaServer.Item(
-            id = c.optString("content_id").ifBlank { return null },
+            id = c.text("content_id").ifBlank { return null },
             serverId = s.id,
             type = type,
-            name = c.optString("title"),
-            seriesName = c.optString("series_title").ifBlank { null },
-            seriesId = c.optString("series_id").ifBlank { null } ?: if (type == "Series" && playId != null) c.optString("content_id") else null,
+            name = c.text("title").ifBlank { "Untitled" },
+            seriesName = c.text("series_title").ifBlank { null },
+            seriesId = c.text("series_id").ifBlank { null } ?: if (type == "Series" && playId != null) c.text("content_id") else null,
             season = c.optInt("season_number").takeIf { it > 0 },
             episode = c.optInt("episode_number").takeIf { it > 0 },
             year = c.optInt("year").takeIf { it > 0 },
-            overview = c.optString("overview").ifBlank { null },
-            image = (c.optString("series_poster_url").takeIf { episode && it.isNotBlank() } ?: c.optString("poster_url").ifBlank { null })?.let { abs(s, it) },
-            backdrop = c.optString("backdrop_url").ifBlank { null }?.let { abs(s, it) },
+            overview = c.text("overview").ifBlank { null },
+            image = (c.text("series_poster_url").takeIf { episode && it.isNotBlank() } ?: c.text("poster_url").ifBlank { null })?.let { abs(s, it) },
+            backdrop = c.text("backdrop_url").ifBlank { null }?.let { abs(s, it) },
             // (A title's own page has where you got to under "user_data".)
             positionMs = if (!s.own) 0L else ((if (c.has("position_seconds")) c else c.optJSONObject("user_data") ?: c).optDouble("position_seconds", 0.0) * 1000).toLong(),
             durationMs = (c.optDouble("duration_seconds", 0.0) * 1000).toLong().takeIf { it > 0 } ?: c.optLong("runtime") * 60_000L,
             played = s.own && state?.optBoolean("played") == true,
-            lastPlayedMs = if (!s.own) 0L else parseTime(c.optString("progress_updated_at")),
-            rating = c.optString("content_rating").ifBlank { null },
-            genres = c.optJSONArray("genres")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty(),
+            lastPlayedMs = if (!s.own) 0L else parseTime(c.text("progress_updated_at")),
+            rating = c.text("content_rating").ifBlank { null },
+            genres = c.optJSONArray("genres")?.let { a -> (0 until a.length()).map { if (a.isNull(it)) "" else a.optString(it) }.filter { it.isNotBlank() } }.orEmpty(),
             score = c.optDouble("rating_imdb", 0.0).takeIf { it > 0 } ?: c.optDouble("rating_tmdb", 0.0).takeIf { it > 0 },
             scoreFrom = if (c.optDouble("rating_imdb", 0.0) > 0) "IMDb" else if (c.optDouble("rating_tmdb", 0.0) > 0) "TMDB" else null,
-            addedMs = parseTime(c.optString("added_at")),
+            addedMs = parseTime(c.text("added_at")),
         )
     }
 
@@ -515,7 +515,7 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         } catch (e: IOException) {
             throw IOException("Signed out of ${s.name} – sign in again in Settings", e)
         }
-        val fresh = old.copy(access = o.getString("access_token"), refresh = o.optString("refresh_token").ifBlank { old.refresh })
+        val fresh = old.copy(access = o.getString("access_token"), refresh = o.text("refresh_token").ifBlank { old.refresh })
         val token = fresh.encode()
         tokens[s.id] = token
         onTokens?.invoke(s.id, token)
@@ -547,7 +547,7 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
             val code = conn.responseCode
             val text = (if (code >= 400) conn.errorStream else conn.inputStream)?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
             if (code >= 400) {
-                val why = runCatching { JSONObject(text).let { it.optString("detail").ifBlank { it.optString("title") } } }.getOrNull()?.ifBlank { null }
+                val why = runCatching { JSONObject(text).let { it.text("detail").ifBlank { it.text("title") } } }.getOrNull()?.ifBlank { null }
                 throw IOException("HTTP $code from ${URL(base).host}" + (why?.let { ": $it" } ?: ""))
             }
             return text.ifBlank { "{}" }
@@ -604,24 +604,24 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
 
         internal fun parseRequestInfo(o: JSONObject, bySeason: Boolean, today: String = today()): RequestInfo {
             val q = o.optJSONObject("request")
-            val active = q?.optString("request_id")?.isNotBlank() == true
+            val active = q?.text("request_id")?.isNotBlank() == true
             return RequestInfo(
                 tmdbId = o.optLong("tmdb_id"),
-                series = o.optString("media_type") == "series",
-                title = o.optString("title"),
+                series = o.text("media_type") == "series",
+                title = o.text("title"),
                 year = o.optInt("year").takeIf { it > 0 },
-                overview = o.optString("overview").ifBlank { null },
-                posterPath = o.optString("poster_path").ifBlank { null },
-                contentId = o.optString("library_content_id").ifBlank { null }?.takeIf { o.optString("availability") == "available" },
+                overview = o.text("overview").ifBlank { null },
+                posterPath = o.text("poster_path").ifBlank { null },
+                contentId = o.text("library_content_id").ifBlank { null }?.takeIf { o.text("availability") == "available" },
                 requestable = q?.optBoolean("requestable") == true,
-                state = if (active) q!!.optString("state").ifBlank { "pending" } else null,
+                state = if (active) q!!.text("state").ifBlank { "pending" } else null,
                 percent = percentOf(q),
                 seasons = if (!bySeason) emptyList() else objects(o.optJSONArray("seasons")).filter { it.optInt("season_number") > 0 }.map {
                     val n = it.optInt("season_number")
-                    val air = it.optString("air_date")
+                    val air = it.text("air_date")
                     Season(
-                        n, it.optString("name").ifBlank { "Season $n" }, it.optInt("episode_count"),
-                        have = it.optString("availability") == "available", requested = it.optBoolean("requested"),
+                        n, it.text("name").ifBlank { "Season $n" }, it.optInt("episode_count"),
+                        have = it.text("availability") == "available", requested = it.optBoolean("requested"),
                         aired = air.isNotBlank() && air <= today && it.optInt("episode_count") > 0,
                     )
                 },
@@ -629,9 +629,9 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         }
 
         internal fun parseAsked(o: JSONObject): Asked = Asked(
-            tmdbId = o.optLong("tmdb_id"), series = o.optString("media_type") == "series", title = o.optString("title"),
-            year = o.optInt("year").takeIf { it > 0 }, state = o.optString("state").ifBlank { "pending" }, percent = percentOf(o),
-            reason = o.optString("outcome_reason").ifBlank { null },
+            tmdbId = o.optLong("tmdb_id"), series = o.text("media_type") == "series", title = o.text("title"),
+            year = o.optInt("year").takeIf { it > 0 }, state = o.text("state").ifBlank { "pending" }, percent = percentOf(o),
+            reason = o.text("outcome_reason").ifBlank { null },
             seasons = o.optJSONArray("seasons")?.let { a -> (0 until a.length()).map { a.optInt(it) } }.orEmpty(),
         )
 
@@ -660,3 +660,6 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         }.getOrDefault(0L)
     }
 }
+
+/** The text of [key]: empty if it's missing or null (Android's optString would say "null"). */
+private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key)

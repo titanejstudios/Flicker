@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import com.titanejstudios.tuner.data.Profile
 import com.titanejstudios.tuner.data.ResumeEntry
 import com.titanejstudios.tuner.data.Store
+import com.titanejstudios.tuner.data.SyncMerge
 import com.titanejstudios.tuner.data.WatchItem
 import com.titanejstudios.tuner.data.Watchlist
 import com.titanejstudios.tuner.integrations.LinkSync
@@ -33,6 +34,7 @@ class SyncStressTest {
 
     private fun device(name: String) = Store(Device(name, RuntimeEnvironment.getApplication())).apply {
         profiles = everybody
+        profileAts = everybody.associate { it.id to 1_000L }
         setSyncStamp(LinkSync.PROFILES, 1_000)
     }
 
@@ -44,7 +46,8 @@ class SyncStressTest {
     private fun film(id: String, at: Long) = WatchItem(id, false, "Film $id", null, "Films", at, url = "http://x/$id")
     private fun names(s: Store) = Watchlist.decode(s.watchlistJson).map { it.id }.toSet()
     private fun add(s: Store, id: String, at: Long) {
-        s.watchlistJson = Watchlist.encode(listOf(film(id, at)) + Watchlist.decode(s.watchlistJson))
+        // (As pressing + My list does, and again to take it off.)
+        s.myList = SyncMerge.toggle(s.myList, film(id, at), at)
         s.setSyncStamp(TvSync.WATCHLIST, at)
     }
 
@@ -99,8 +102,8 @@ class SyncStressTest {
         val phone = device("e-phone")
         add(tv, "one", 1_000)
         both(tv, phone)
-        tv.watchlistJson = "[]"
-        tv.setSyncStamp(TvSync.WATCHLIST, 2_000)
+        add(tv, "one", 2_000)
+        assertEquals("taken off", emptySet<String>(), names(tv))
         both(tv, phone)
         assertEquals("the TV", emptySet<String>(), names(tv))
         assertEquals("the phone", emptySet<String>(), names(phone))
@@ -153,5 +156,84 @@ class SyncStressTest {
         }
         assertTrue("a grown-up profile is left", tv.profiles.any { !it.kids })
         assertTrue(before.isNotEmpty())
+    }
+
+    @Test
+    fun myListAgreesHoweverItsSynced() {
+        for (seed in 0L until 40L) {
+            val r = Random(seed)
+            val devices = (0 until 3).map { device("w$seed-$it") }
+            // One of them is an hour fast.
+            val fast = longArrayOf(0, 3_600_000, 0)
+            var clock = 1_000_000L
+            repeat(60) {
+                clock += 1 + r.nextInt(5_000)
+                val i = r.nextInt(3)
+                if (r.nextInt(3) > 0) {
+                    val id = "f${r.nextInt(12)}"
+                    val had = id in names(devices[i])
+                    add(devices[i], id, clock + fast[i])
+                    assertEquals("what's pressed always happens", !had, id in names(devices[i]))
+                } else send(devices[r.nextInt(3)], devices[i])
+            }
+            repeat(3) { for (a in devices) for (b in devices) if (a !== b) send(a, b) }
+            assertEquals("seed $seed", 1, devices.map { d -> Watchlist.decode(d.watchlistJson).map { it.id } }.distinct().size)
+        }
+    }
+
+    @Test
+    fun profilesAgreeHoweverTheyreSynced() {
+        for (seed in 0L until 40L) {
+            val r = Random(seed)
+            val devices = (0 until 3).map { device("q$seed-$it") }
+            repeat(40) {
+                val d = devices[r.nextInt(3)]
+                if (r.nextInt(2) == 0) {
+                    val id = d.profiles[r.nextInt(d.profiles.size)].id
+                    d.profiles = d.profiles.map { if (it.id == id) it.copy(dailyLimitMinutes = r.nextInt(500)) else it }
+                    d.setSyncStamp(LinkSync.PROFILES, d.nextStamp(LinkSync.PROFILES))
+                    Thread.sleep(1)
+                } else send(devices[r.nextInt(3)], d)
+            }
+            repeat(3) { for (a in devices) for (b in devices) if (a !== b) send(a, b) }
+            assertEquals("seed $seed", 1, devices.map { it.profiles.toSet() }.distinct().size)
+        }
+    }
+
+    @Test
+    fun aDeletedProfileStaysDeletedAndANewOneArrives() {
+        val tv = device("x-tv")
+        val phone = device("x-phone")
+        val old = device("x-old")
+        tv.profiles = tv.profiles.filter { it.id != "h" }
+        tv.profilesGone = tv.profilesGone + ("hannah" to System.currentTimeMillis())
+        tv.setSyncStamp(LinkSync.PROFILES, tv.nextStamp(LinkSync.PROFILES))
+        phone.profiles = phone.profiles + Profile("n", "Nan")
+        phone.setSyncStamp(LinkSync.PROFILES, phone.nextStamp(LinkSync.PROFILES))
+        both(tv, phone)
+        both(tv, old)
+        both(phone, old)
+        for (s in listOf(tv, phone, old)) assertEquals(setOf("Mark", "Sam", "Nan"), s.profiles.map { it.name }.toSet())
+        // A device just set up takes the house's, rather than adding its own to it.
+        val fresh = Store(Device("x-new", RuntimeEnvironment.getApplication()))
+        send(fresh, tv)
+        assertEquals(setOf("Mark", "Sam", "Nan"), tv.profiles.map { it.name }.toSet())
+        send(tv, fresh)
+        assertTrue(fresh.profiles.map { it.name }.containsAll(listOf("Mark", "Sam", "Nan")))
+    }
+
+    @Test
+    fun aDeviceOnTheLastVersionStillSyncs() {
+        val tv = device("o-tv")
+        val old = device("o-old")
+        add(old, "theirs", 5_000)
+        old.profiles = old.profiles.map { if (it.id == "k") it.copy(maxCertificate = "12") else it }
+        old.setSyncStamp(LinkSync.PROFILES, 5_000)
+        val sent = JSONObject(LinkSync.snapshot(old).toString())
+        sent.getJSONObject("sections").getJSONObject(LinkSync.PROFILES).remove("ats")
+        sent.getJSONObject("sections").getJSONObject(TvSync.WATCHLIST).remove("gone")
+        LinkSync.apply(tv, sent)
+        assertEquals(setOf("theirs"), names(tv))
+        assertEquals("12", tv.profiles.first { it.id == "k" }.maxCertificate)
     }
 }

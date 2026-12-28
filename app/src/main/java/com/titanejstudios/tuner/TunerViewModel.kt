@@ -840,6 +840,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
     }
 
+    /** Something that isn't checked against a child's libraries or age limit: on their profile it needs the PIN. */
+    private fun grownUpsOnly(title: String, then: () -> Unit) {
+        if (!activeProfile.kids) return then()
+        noteBlocked(title, "Grown-ups only")
+        if (pin == null) showNotice("$title isn't for ${activeProfile.name}'s profile") else requestPin(then)
+    }
+
     /** As [checkAgeRating], with the rating already known (Plex's). */
     internal fun checkAgeRatingKnown(title: String, cert: String, then: () -> Unit) {
         val p = activeProfile
@@ -865,6 +872,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             if (cert == null && key != null) {
                 cert = withTimeoutOrNull(4_000) { withContext(Dispatchers.IO) { runCatching { Tmdb.lookup(key, name, isSeries)?.certificate }.getOrNull() } }
             }
+            // (Somebody else is watching by now.)
+            if (activeProfile.id != p.id) return@launch
             val over = cert != null && certOrder.indexOf(cert) > certOrder.indexOf(limit)
             if (!over) {
                 then()
@@ -3037,6 +3046,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     /** Switch channel from the in-player channel list (stays in the player). */
     fun playFromOverlay(channel: Channel, list: List<Channel>) {
+        if (!isAllowed(channel)) {
+            requestUnlock { playFromOverlay(channel, list) }
+            return
+        }
         zapList = list.ifEmpty { listOf(channel) }
         startLive(channel)
     }
@@ -3813,12 +3826,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             showNotice("Keep at least one grown-up profile")
             return
         }
+        val changedAt = store.profileAts[p.id] ?: 0L
         profiles = profiles.filter { it.id != p.id }
         store.profiles = profiles
         media.forgetProfile(p.id)
         store.forgetPlacesOf(p.id)
         com.titanejstudios.tuner.ui.ProfilePhotos.file(p.id)?.delete()
-        store.profilesGone = store.profilesGone + (p.name.trim().lowercase() to System.currentTimeMillis())
+        store.profilesGone = store.profilesGone + (p.name.trim().lowercase() to maxOf(System.currentTimeMillis(), changedAt + 1))
         profilesChanged()
         if (activeProfile.id == p.id) switchProfile(profiles.first())
     }
@@ -4556,8 +4570,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     private fun toggleWatchItem(item: WatchItem) {
         val adding = !inWatchlist(item.id)
-        watchlist = Watchlist.toggle(watchlist, item)
-        store.watchlistJson = Watchlist.encode(watchlist)
+        store.myList = com.titanejstudios.tuner.data.SyncMerge.toggle(store.myList, item, System.currentTimeMillis())
+        watchlist = store.myList.items
         markChanged(TvSync.WATCHLIST)
         showNotice(if (adding) "Added ${item.name} to My list" else "Removed ${item.name} from My list")
         // Two-way with the Home Assistant watchlist: added here, added there too.
@@ -5686,9 +5700,17 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         if (s.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND) {
             // Silo's own connection: ask it to start, then play what it answers with.
             showNotice("Starting ${item.title} on ${s.name}…")
+            val ask = ++siloAsked
+            val asker = activeProfile.id
             viewModelScope.launch {
                 val r = withContext(Dispatchers.IO) { runCatching { media.client.siloStart(s, item.id, startMs) } }
                 r.onSuccess { p ->
+                    // Another profile, or another film, was picked while Silo was getting it ready.
+                    if (ask != siloAsked || activeProfile.id != asker) {
+                        AppLog.info("Silo: ${item.title} was ready too late – not played")
+                        launch(Dispatchers.IO) { media.client.stopped(s, item.id, p.startMs, p.session) }
+                        return@launch
+                    }
                     mode = PlayMode.Vod("ms:${s.id}:${item.id}", item.title, item.subtitle, item.image, p.url, null)
                     val meta = MediaMetadata.Builder().setTitle(item.title).setArtist(item.subtitle).build()
                     AppLog.info("Silo: playing ${item.title} (${p.note})")
@@ -5723,6 +5745,9 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         com.titanejstudios.tuner.data.SafeMode.doing = "Watching ${item.title} on ${s.label}"
         navigate(Screen.Player)
     }
+
+    /** Counts the films asked of Silo: only the last one asked for plays. */
+    private var siloAsked = 0
 
     /** The next episode after one from a series' page finished. */
     private fun playNextMediaEpisode() {
@@ -5760,12 +5785,14 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         val url = item.playUrl
         if (url == null) {
             // Search results can leave out the file's address: ask Plex for it.
+            val asker = activeProfile.id
             viewModelScope.launch {
                 val found = withContext(Dispatchers.IO) {
                     runCatching { Plex(store.plexClientId).playUrlFor(item.server, item.ratingKey) }
                         .onFailure { AppLog.warn("Plex didn't give the file for ${item.title}", it) }
                         .getOrNull()
                 }
+                if (activeProfile.id != asker) return@launch
                 when {
                     found != null -> playPlex(
                         Plex.Item(item.ratingKey, item.title, item.subtitle, item.image, found, item.viewOffsetMs, item.durationMs, item.server),
@@ -6294,6 +6321,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     fun playBookmark(b: Watchlist.Bookmark) {
         if (b.contentId.startsWith("plex:")) return showNotice("Bookmarks of Plex films play from Plex itself")
+        grownUpsOnly(b.title) { playBookmarkNow(b) }
+    }
+
+    private fun playBookmarkNow(b: Watchlist.Bookmark) {
         episodeQueue = emptyList()
         startVod(PlayMode.Vod(b.contentId, b.title, b.subtitle, b.poster, b.url, b.seriesId), fromStart = false, startAt = b.posMs)
         queueRestAtProvider()
@@ -8199,6 +8230,12 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
                 fun str(k: String) = j.optString(k).takeIf { it.isNotBlank() && it != "null" }
                 val id = str("id") ?: return false
                 val url = str("url") ?: return false
+                // Nobody's checked it against this child's libraries or age limit.
+                if (activeProfile.kids) {
+                    noteBlocked(str("title") ?: "A film", "Sent from another device")
+                    showNotice("Films can't be sent to ${activeProfile.name}'s profile – switch to a grown-up's first")
+                    return false
+                }
                 episodeQueue = emptyList()
                 resetTo(Screen.Home)
                 startVod(PlayMode.Vod(id, j.optString("title"), str("sub"), str("poster"), url, str("series")), fromStart = false, startAt = j.optLong("pos"))
@@ -8270,7 +8307,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     /** Profiles were added, edited or deleted here: tell the other devices and houses. */
     internal fun profilesChanged() {
-        store.setSyncStamp(com.titanejstudios.tuner.integrations.LinkSync.PROFILES, System.currentTimeMillis())
+        store.profiles = store.profiles // (Each one's own time, before the list's moves on.)
+        store.setSyncStamp(com.titanejstudios.tuner.integrations.LinkSync.PROFILES, store.nextStamp(com.titanejstudios.tuner.integrations.LinkSync.PROFILES))
         link.tellOthers()
         cloud.syncSoon()
     }
@@ -8957,6 +8995,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             showNotice("That download is missing – it may have been deleted")
             return
         }
+        grownUpsOnly(d.title) { playDownloadNow(d) }
+    }
+
+    private fun playDownloadNow(d: com.titanejstudios.tuner.features.DownloadEntry) {
         episodeQueue = emptyList()
         startVod(PlayMode.Vod(d.contentId, d.title, d.subtitle, d.poster, Uri.fromFile(java.io.File(d.file)).toString(), d.seriesId), fromStart = false)
         queueRestAtProvider()
@@ -9056,7 +9098,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     /** Remember that a list changed here, and sync it soon. */
     internal fun markChanged(section: String) {
         // Stamped even without the network drive: linked devices use it to see which list is newest.
-        store.setSyncStamp(section, System.currentTimeMillis())
+        store.setSyncStamp(section, store.nextStamp(section))
         cloud.syncSoon()
         if (!syncEnabled) return
         scheduleSync(15_000L)

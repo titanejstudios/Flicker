@@ -425,5 +425,6 @@ class StressTest {
         Thread.sleep(3_000)
         say("  sessions started ${silo.starts.get()}, left open ${silo.open.size}")
         assertEquals(null, on { (it.mode as? PlayMode.Vod)?.title })
+        assertEquals("sessions left open on Silo", 0, silo.open.size)
     }
 }

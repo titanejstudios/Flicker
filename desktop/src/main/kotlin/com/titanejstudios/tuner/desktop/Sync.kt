@@ -1,5 +1,6 @@
 package com.titanejstudios.tuner.desktop
 
+import com.titanejstudios.tuner.data.SyncMerge
 import com.titanejstudios.tuner.integrations.GoogleDrive
 import org.json.JSONArray
 import org.json.JSONObject
@@ -45,7 +46,7 @@ class Sync(private val config: Config) {
         for ((k, v) in config.favourites) favs.put(k, JSONArray(v))
         val sections = JSONObject()
             .put("favourites", JSONObject().put("at", config.favouritesAt).put("data", favs))
-            .put("watchlist", JSONObject().put("at", config.watchlistAt).put("data", config.watchlistJson))
+            .put("watchlist", JSONObject().put("at", config.watchlistAt).put("data", config.watchlistJson).put("gone", JSONObject(config.watchlistGone)))
             .put("followed", JSONObject().put("at", config.followedAt).put("data", config.followedJson))
             .put("picks", JSONObject().put("at", config.familyPicksAt).put("data", config.familyPicksJson))
             .put("lists", JSONObject().put("at", config.collectionsAt).put("data", config.collectionsJson))
@@ -72,7 +73,7 @@ class Sync(private val config: Config) {
         // Profiles changed on this PC go back to the TV (the newest change wins there).
         if (config.profilesAt > 0) {
             val list = runCatching { JSONArray(config.profilesRaw) }.getOrDefault(JSONArray())
-            if (list.length() > 0) sections.put("profiles", JSONObject().put("at", config.profilesAt).put("list", list).put("gone", JSONObject()))
+            if (list.length() > 0) sections.put("profiles", JSONObject().put("at", config.profilesAt).put("list", list).put("ats", JSONObject(config.profileAts)).put("gone", JSONObject(config.profilesGone)))
         }
         return JSONObject().put("app", "Flicker").put("v", 1).put("sections", sections)
     }
@@ -102,8 +103,7 @@ class Sync(private val config: Config) {
         var bestSources: JSONArray? = null
         var bestSourcesAt = 0L
         var bestHouse: String? = null
-        var bestProfiles: JSONArray? = null
-        var bestProfilesAt = -1L
+        var profilesTaken = false
 
         for (id in all.keys().asSequence().toList()) {
             if (id == me) continue
@@ -181,9 +181,20 @@ class Sync(private val config: Config) {
                     }
                 }
                 val stamp = p.optLong("at")
-                if (stamp > bestProfilesAt && stamp >= config.profilesAt) {
-                    bestProfilesAt = stamp
-                    bestProfiles = p.optJSONArray("list")
+                // Profile by profile, so changes made to different ones on two devices are both kept.
+                p.optJSONArray("list")?.takeIf { it.length() > 0 }?.let { theirs ->
+                    val mine = runCatching { JSONArray(config.profilesRaw) }.getOrDefault(JSONArray())
+                    SyncMerge.profiles(
+                        SyncMerge.Profiles(mine, config.profileAts, config.profilesGone, config.profilesAt),
+                        SyncMerge.Profiles(theirs, p.optJSONObject("ats")?.let { SyncMerge.times(it) }, SyncMerge.times(p.optJSONObject("gone")), stamp),
+                        untouched = config.profilesAt == 0L,
+                    )?.let { both ->
+                        config.profilesRaw = both.list.toString()
+                        config.profileAts = both.ats.orEmpty()
+                        config.profilesGone = both.gone
+                        config.profilesAt = both.at
+                        profilesTaken = true
+                    }
                 }
             }
             // Favourites, My list and followed series: the newest change wins.
@@ -200,12 +211,22 @@ class Sync(private val config: Config) {
             }
             sections.optJSONObject("watchlist")?.let { r ->
                 val stamp = r.optLong("at")
-                val data = r.optString("data", "[]")
-                if ((stamp > config.watchlistAt || (config.watchlistAt == 0L && config.watchlistJson == "[]")) && data != config.watchlistJson && data != "[]") {
-                    config.watchlistJson = data
-                    config.watchlistAt = stamp
+                val mine = config.myList
+                val theirs = com.titanejstudios.tuner.data.Watchlist.decode(r.optString("data", "[]"))
+                val gone = r.optJSONObject("gone")
+                val now = when {
+                    // Film by film: what each device added is kept, and what it took off stays off.
+                    gone != null -> SyncMerge.myList(mine, SyncMerge.MyList(theirs, SyncMerge.times(gone)))
+                    // An older version doesn't say what it took off: the newest list, as it always was.
+                    theirs.isNotEmpty() && (stamp > config.watchlistAt || (config.watchlistAt == 0L && mine.items.isEmpty())) ->
+                        SyncMerge.MyList(theirs, mine.gone - theirs.map { it.id }.toSet())
+                    else -> mine
+                }
+                if (now.items != mine.items || now.gone != mine.gone) {
+                    config.myList = now
                     listsChanged = true
                 }
+                if (stamp > config.watchlistAt) config.watchlistAt = stamp
             }
             sections.optJSONObject("lists")?.let { r ->
                 val stamp = r.optLong("at")
@@ -316,12 +337,10 @@ class Sync(private val config: Config) {
                 }
             }
         }
-        bestProfiles?.let { arr ->
-            val list = config.profilesFromJson(arr)
+        if (profilesTaken) {
+            val list = config.profilesFromJson(JSONArray(config.profilesRaw))
             if (list.isNotEmpty()) {
                 config.profiles = list
-                config.profilesRaw = arr.toString()
-                config.profilesAt = maxOf(config.profilesAt, bestProfilesAt)
                 if (config.activeProfile != null && list.none { it.id == config.activeProfile }) config.activeProfile = null
                 config.tidyPlaces()
             }
