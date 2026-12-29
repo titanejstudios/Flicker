@@ -1698,10 +1698,21 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
 
     /** F11. The video and the window around it can both hear the same press: it counts once. */
     fun toggleYouTubeFull() {
-        val now = System.currentTimeMillis()
-        if (now - ytFullAt < 500) return
-        ytFullAt = now
+        if (heardAlready()) return
         ytFull = !ytFull
+    }
+
+    /** Esc: out of full screen, else back to YouTube's page. */
+    fun escapeYouTube() {
+        if (heardAlready()) return
+        if (ytFull) ytFull = false else ytPlaying = null
+    }
+
+    private fun heardAlready(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - ytFullAt < 500) return true
+        ytFullAt = now
+        return false
     }
 
     fun playYouTube(v: com.titanejstudios.tuner.integrations.YouTube.Video) {

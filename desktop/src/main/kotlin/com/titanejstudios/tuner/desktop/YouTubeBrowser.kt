@@ -125,7 +125,7 @@ class YouTubePcPlayer(
         })
         // Linux: Flicker keeps the keyboard, even once the video's been clicked – keys that go to the
         // browser there never arrive (Esc couldn't leave full screen) – and works the video itself.
-        // Windows: the video gets the keys once it's clicked, and passes Esc and F11 back (below).
+        // Windows: see WindowsKeys.
         if (PcSystem.isLinux) client.addFocusHandler(object : CefFocusHandlerAdapter() {
             override fun onSetFocus(browser: CefBrowser?, source: CefFocusHandler.FocusSource?): Boolean = true
 
@@ -143,7 +143,6 @@ class YouTubePcPlayer(
         // Any keys the web page does get: Esc and F11 still have to work.
         client.addKeyboardHandler(object : CefKeyboardHandlerAdapter() {
             override fun onPreKeyEvent(browser: CefBrowser?, e: CefKeyboardHandler.CefKeyEvent?, shortcut: BoolRef?): Boolean {
-                if (System.getenv("FLICKER_CHECK_CLIP") != null) AppLog.info("Key on the video: ${e?.type} ${e?.windows_key_code}")
                 if (e == null || e.type != CefKeyboardHandler.CefKeyEvent.EventType.KEYEVENT_RAWKEYDOWN) return false
                 when (e.windows_key_code) {
                     27 -> SwingUtilities.invokeLater { onEscape() }
@@ -227,7 +226,11 @@ class YouTubePcPlayer(
 
     fun leaveFull() = js("if(document.fullscreenElement)document.exitFullscreen()")
 
+    /** Windows: once the video's been clicked, neither Flicker nor the browser hears Esc or F11, so they're watched for. */
+    private val keys = if (PcSystem.isLinux) null else WindowsKeys(mapOf(0x1B to onEscape, 0x7A to onF11))
+
     fun close() {
+        keys?.stop()
         browser?.close(true)
         browser = null
         panel.removeAll()
@@ -313,4 +316,29 @@ setInterval(()=>say({t:v.currentTime,d:v.duration||0,playing:!v.paused,end:v.end
             return if (at > 3f) result(0, "played to $at s") else result(1, "got to $at s, error $err")
         }
     }
+}
+
+/** Notices these keys (Windows' key codes) being pressed while one of Flicker's windows is in front, whatever in it has the keyboard. */
+private class WindowsKeys(what: Map<Int, () -> Unit>) {
+    private val user32 = runCatching { com.sun.jna.NativeLibrary.getInstance("user32") }.getOrNull()
+    private val me = ProcessHandle.current().pid().toInt()
+
+    private fun inFront(u: com.sun.jna.NativeLibrary): Boolean {
+        val w = u.getFunction("GetForegroundWindow").invokePointer(emptyArray()) ?: return false
+        val pid = com.sun.jna.ptr.IntByReference()
+        u.getFunction("GetWindowThreadProcessId").invokeInt(arrayOf(w, pid))
+        return pid.value == me
+    }
+
+    /** Pressed since last asked. */
+    private fun pressed(u: com.sun.jna.NativeLibrary, key: Int): Boolean = u.getFunction("GetAsyncKeyState").invokeInt(arrayOf(key)) and 1 != 0
+
+    private val timer = javax.swing.Timer(50) {
+        val u = user32 ?: return@Timer
+        // (Asked about every time, so a press made in another program isn't left over for here.)
+        val now = what.keys.filter { pressed(u, it) }
+        if (now.isNotEmpty() && inFront(u)) now.forEach { what[it]?.invoke() }
+    }.apply { start() }
+
+    fun stop() = timer.stop()
 }

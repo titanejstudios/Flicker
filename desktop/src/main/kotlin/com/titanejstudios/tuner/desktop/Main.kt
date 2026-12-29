@@ -269,7 +269,6 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
     val onKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = handler@{ e ->
         app.activity()
         if (e.type != KeyEventType.KeyDown) return@handler false
-        if (app.ytPlaying != null) com.titanejstudios.tuner.data.AppLog.info("DBG compose key ${e.key}")
         // Any key while something's playing brings up the on-screen controls for a moment.
         if (player.lastUrl != null) controlsBar.show()
         val watching = app.watching != null && !app.mini
@@ -278,7 +277,7 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
             app.ytPlayer != null && (e.key == Key.Spacebar || e.key == Key.MediaPlayPause) -> { app.ytPlayer?.togglePause(); true }
             app.ytPlayer != null && e.key == Key.DirectionLeft -> { app.ytPlayer?.skip(-10); true }
             app.ytPlayer != null && e.key == Key.DirectionRight -> { app.ytPlayer?.skip(10); true }
-            app.ytPlaying != null && e.key == Key.Escape -> { if (app.ytFull) app.ytFull = false else app.ytPlaying = null; true }
+            app.ytPlaying != null && e.key == Key.Escape -> { app.escapeYouTube(); true }
             e.key == Key.F11 || (e.key == Key.F && e.isCtrlPressed) -> { toggleFullScreen(); true }
             e.key == Key.F1 || (e.key == Key.Slash && e.isShiftPressed && app.page != Page.Search && app.page != Page.Settings) -> { app.showKeys = !app.showKeys; true }
             e.key == Key.Escape && app.showKeys -> { app.showKeys = false; true }
