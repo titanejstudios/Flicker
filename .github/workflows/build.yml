@@ -97,7 +97,14 @@ jobs:
 
       - name: TEMP pictures
         if: always()
-        run: for p in app/build/outputs/roborazzi/yt_*.png; do echo "IMG $(basename $p) $(convert "$p" -resize 1280x -quality 60 jpg:- | base64 -w0)"; done
+        run: |
+          pip install --break-system-packages -q pillow
+          python3 -c "
+          import glob,io,base64,os
+          from PIL import Image
+          for p in sorted(glob.glob('app/build/outputs/roborazzi/yt_*.png')):
+              im=Image.open(p).convert('RGB'); im.thumbnail((1200,1200)); b=io.BytesIO(); im.save(b,'JPEG',quality=60); print('IMG',os.path.basename(p),base64.b64encode(b.getvalue()).decode())
+          "
 
       - name: Build the APK
         run: gradle --no-daemon assembleRelease
