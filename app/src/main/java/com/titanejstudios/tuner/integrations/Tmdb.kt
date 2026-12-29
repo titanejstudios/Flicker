@@ -182,7 +182,10 @@ object Tmdb {
         val backdrop: String? = null,
         val overview: String? = null,
         val rating: Double? = null,
-    )
+    ) {
+        /** "Nativity (2023)": looked up by this, it's always this one and not another of the same name. */
+        val fullName: String get() = title + (year?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "")
+    }
 
     /** A streaming service, by its TMDB watch-provider id. */
     class Service(val key: String, val name: String, val providerId: Int)
@@ -370,16 +373,21 @@ object Tmdb {
     /**
      * For a chart (what's on now): of the results called exactly [title], the newest – if it came out
      * in the last three years. "Pride and Prejudice" in this week's Top 10 is the 2026 series, not
-     * the better-known 1995 one. Null when there's no recent one (then [bestMatch] picks).
+     * the better-known 1995 one. It has to be reasonably well known next to the others of that name,
+     * as anything in a chart is: "Nativity" at Christmas is the 2009 film, not a little-seen 2023
+     * documentary. Null when there's no such recent one (then [bestMatch] picks).
      */
     internal fun newestMatch(results: org.json.JSONArray, title: String, isSeries: Boolean, nowYear: Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)): JSONObject? {
         fun n(s: String) = com.titanejstudios.tuner.data.PlainText.letters(s)
         val want = n(title)
         if (want.isEmpty()) return null
         val dateKey = if (isSeries) "first_air_date" else "release_date"
-        return (0 until minOf(10, results.length())).mapNotNull { results.optJSONObject(it) }
+        val named = (0 until minOf(10, results.length())).mapNotNull { results.optJSONObject(it) }
             .filter { o -> listOf(o.optString(if (isSeries) "name" else "title"), o.optString(if (isSeries) "original_name" else "original_title")).any { n(it) == want } }
-            .filter { (it.optString(dateKey).take(4).toIntOrNull() ?: 0) >= nowYear - 3 }
+        val best = named.maxOfOrNull { it.optDouble("popularity", 0.0) } ?: return null
+        return named
+            .filter { (it.optString(dateKey).take(4).toIntOrNull() ?: 0) in (nowYear - 3)..nowYear }
+            .filter { it.optDouble("popularity", 0.0) >= best / 4 }
             .maxByOrNull { it.optString(dateKey) }
     }
 

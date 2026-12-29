@@ -1213,9 +1213,9 @@ internal fun StreamHero(vm: TunerViewModel, picks: List<HeroPick>, compact: Bool
         picks, compact, playFocus,
         onButtonsFocused = onButtonsFocused,
         onPrimary = { p -> if (p.yours) vm.chooseLikePickFromBrowse(p) else vm.addWatchFor(p.part.title) },
-        onInfo = { p -> vm.openFilmInfo(p.part.title, p.series) },
+        onInfo = { p -> vm.openFilmInfo(p.part.fullName, p.series) },
         // Its trailer, silently behind it (the "Trailers play silently" setting; never in Lite mode).
-        trailerFor = if (vm.trailerAutoplay) ({ p -> vm.trailerKeyFor(p.part.title, p.series) }) else null,
+        trailerFor = if (vm.trailerAutoplay) ({ p -> vm.trailerKeyFor(p.part.fullName, p.series) }) else null,
     )
 }
 

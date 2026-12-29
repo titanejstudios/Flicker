@@ -26,6 +26,45 @@ class YearMatchTest {
     }
 
     @Test
+    fun aChartNeverPicksAnObscureNamesake() {
+        val nativities = JSONArray(listOf(film("Nativity", "2023-05-01", 0.4), film("Nativity!", "2009-11-27", 9.0)))
+        // The recent one is hardly known: the chart means the Christmas film.
+        assertEquals(null, Tmdb.newestMatch(nativities, "Nativity", false, 2026))
+        assertEquals("2009-11-27", Tmdb.bestMatch(nativities, "Nativity", false)?.optString("release_date"))
+        // Opened with its year, the documentary is still the documentary.
+        assertEquals("2023-05-01", Tmdb.bestMatch(nativities, "Nativity", false, 2023)?.optString("release_date"))
+        // A new version people are watching still beats the old favourite.
+        val emmas = JSONArray(listOf(film("Emma", "1996-08-02", 30.0), film("Emma", "2026-11-20", 12.0)))
+        assertEquals("2026-11-20", Tmdb.newestMatch(emmas, "Emma", false, 2026)?.optString("release_date"))
+        // One that isn't out yet can't be in a chart.
+        val soon = JSONArray(listOf(film("Emma", "1996-08-02", 30.0), film("Emma", "2027-11-20", 28.0)))
+        assertEquals(null, Tmdb.newestMatch(soon, "Emma", false, 2026))
+        // The only one of its name needn't be well known.
+        assertEquals("2026-01-01", Tmdb.newestMatch(JSONArray(listOf(film("Proxies", "2026-01-01", 0.0))), "Proxies", false, 2026)?.optString("release_date"))
+    }
+
+    @Test
+    fun aTitleKeepsItsYear() {
+        assertEquals("Nativity (2023)", Tmdb.Part("Nativity", "2023", null).fullName)
+        assertEquals("Nativity", Tmdb.Part("Nativity", "", null).fullName)
+        assertEquals("Nativity", Tmdb.Part("Nativity", null, null).fullName)
+        assertEquals("Blade Runner 2049" to 2017, Tmdb.cleanTitle(Tmdb.Part("Blade Runner 2049", "2017", null).fullName))
+        // Your 2009 copy isn't the 2023 one.
+        assertEquals(null, sameYear(listOf("2009"), "2023") { it })
+    }
+
+    @Test
+    fun theGuidesYearIsChecked() {
+        assertFalse(couldBeFrom("2023", "Nativity!", "Festive comedy with Martin Freeman. (2009)"))
+        assertTrue(couldBeFrom("2009", "Nativity!", "Festive comedy with Martin Freeman. (2009)"))
+        assertTrue(couldBeFrom("2010", "Nativity!", "Festive comedy (2009)"))
+        // No year in the guide, or none for the film: can't tell, so it's shown.
+        assertTrue(couldBeFrom("2023", "Nativity!", "Festive comedy with Martin Freeman."))
+        assertTrue(couldBeFrom("2023", "Nativity!", null))
+        assertTrue(couldBeFrom(null, "Nativity!", "(2009)"))
+    }
+
+    @Test
     fun theNewestRatingWins() {
         val mine = JSONObject().put("f:Oldboy - 2013", JSONArray(listOf(8.2, "TMDB", 100L, "18")))
         val theirs = JSONObject()

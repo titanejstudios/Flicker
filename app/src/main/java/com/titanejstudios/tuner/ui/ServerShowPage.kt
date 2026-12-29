@@ -376,7 +376,7 @@ fun MediaShowScreen(vm: TunerViewModel) {
 }
 
 /** One you have opens or plays; anything else shows its info card (with when it's on TV, 🔎 Watch for…). */
-private fun TunerViewModel.chooseFromShowPage(p: LikePick) = if (p.yours) chooseLikePick(p) else openFilmInfo(p.part.title, p.series)
+private fun TunerViewModel.chooseFromShowPage(p: LikePick) = if (p.yours) chooseLikePick(p) else openFilmInfo(p.part.fullName, p.series)
 
 @Composable
 private fun PageHeading(text: String) {
