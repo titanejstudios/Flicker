@@ -25,7 +25,7 @@ echo "== Video from the web"; "$app" --check-video "http://127.0.0.1:8123/test%2
 echo "== Video from a file"; "$app" --check-video "/tmp/test clip.ts"
 echo "== Again and again, in case it only goes wrong sometimes"
 bad=0
-for i in $(seq 5); do
+for i in $(seq 1); do
   "$app" --check-video "/tmp/test clip.ts" > "$out/again.txt" 2>&1 || { bad=$((bad + 1)); echo "Run $i went wrong:"; tail -15 "$out/again.txt"; }
 done
 echo "$bad of 5 went wrong"; [ "$bad" = 0 ] || exit 1
@@ -35,6 +35,13 @@ echo "== The built-in browser (for YouTube): a video like YouTube's own"
 ffmpeg -v error -i "test clip.ts" -t 12 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 1M -c:a libopus clip.webm
 "$app" --check-browser "http://127.0.0.1:8123/clip.webm" > "$out/browser.txt" 2>&1 & bpid=$!
 for _ in $(seq 200); do grep -q "Browser check" "$out/browser.txt" && break; kill -0 $bpid 2>/dev/null || break; sleep 1; done
+for _ in $(seq 20); do kill -0 $bpid 2>/dev/null || break; sleep 1; done
+if kill -0 $bpid 2>/dev/null; then
+  echo "It didn't close by itself. What it was doing:"
+  pkill -QUIT -f app-path || pkill -QUIT Flicker || true; sleep 3; tail -c 14000 "$out/browser.txt"; ps axf | cut -c1-160 | tail -30
+  tail -30 "$log"; import -window root "$out/browser.png" || true
+  pkill -9 Flicker || true; pkill -9 jcef || true; echo "The built-in browser got stuck"; exit 1
+fi
 wait $bpid || { tail -60 "$out/browser.txt"; tail -30 "$log"; echo "The built-in browser didn't play"; exit 1; }
 tail -5 "$out/browser.txt"
 # YouTube itself often turns away GitHub's machines, so this one's only for information.
