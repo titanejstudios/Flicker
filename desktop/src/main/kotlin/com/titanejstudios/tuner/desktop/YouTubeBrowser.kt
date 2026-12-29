@@ -40,12 +40,6 @@ object YouTubeBrowser {
     var state by mutableStateOf<State>(State.Off)
         private set
 
-    /**
-     * Linux: the browser draws into Flicker's window rather than having one of its own inside it
-     * (Chromium's threads and Java's get stuck waiting for each other there).
-     */
-    internal val offScreen = PcSystem.isLinux
-
     private val home get() = File(System.getProperty("user.home"), ".tuner")
     private var app: CefApp? = null
     /** Checking the browser: write down more of what it does (.tuner/browser.log). */
@@ -63,10 +57,12 @@ object YouTubeBrowser {
                     val p = if (step == EnumProgress.DOWNLOADING && percent >= 0f) percent.toInt() else null
                     SwingUtilities.invokeLater { if (state is State.Getting) state = State.Getting(p) }
                 }
-                b.cefSettings.windowless_rendering_enabled = offScreen
+                b.cefSettings.windowless_rendering_enabled = false
                 b.cefSettings.root_cache_path = File(home, "browser-data").absolutePath
                 b.cefSettings.cache_path = File(home, "browser-data").absolutePath
                 b.cefSettings.locale = "en-GB"
+                // (No "welcome to Chromium" window: hidden inside another app, it left the browser waiting for ever.)
+                b.addJcefArgs("--no-first-run")
                 b.addJcefArgs("--autoplay-policy=no-user-gesture-required")
                 // The Steam Deck: no "unlock your wallet" question, and the same kind of window as Flicker's.
                 if (PcSystem.isLinux) b.addJcefArgs("--password-store=basic", "--ozone-platform=x11")
@@ -155,9 +151,7 @@ class YouTubePcPlayer(
         val url = "$base$what&n=$now"
         val b = browser
         if (b != null) return b.loadURL(url)
-        // (Off screen, Chromium draws 30 pictures a second unless told.)
-        val smooth = org.cef.CefBrowserSettings().apply { windowless_frame_rate = 60 }
-        browser = client.createBrowser(url, YouTubeBrowser.offScreen, false, null, smooth).also {
+        browser = client.createBrowser(url, false, false).also {
             panel.add(it.uiComponent, java.awt.BorderLayout.CENTER)
             panel.revalidate()
         }

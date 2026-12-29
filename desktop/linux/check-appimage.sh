@@ -13,7 +13,8 @@ openbox & sleep 1
 pulseaudio --start --exit-idle-time=-1 || true
 app=/work/Flicker-SteamDeck.AppImage
 log=$HOME/.tuner/flicker.log
-finish() { cp "$log" "$out/flicker.log" 2>/dev/null || true; cp "$HOME/.tuner/video-check.png" "$out/" 2>/dev/null || true; chmod -R a+rwX "$out"; }
+finish() { for p in "$out"/youtube.png "$out"/[1-9]*.png; do [ -e "$p" ] || continue; echo "IMG $(basename $p) $(magick "$p" -quality 55 jpg:- | base64 -w0)"; done
+  cp "$log" "$out/flicker.log" 2>/dev/null || true; cp "$HOME/.tuner/video-check.png" "$out/" 2>/dev/null || true; chmod -R a+rwX "$out"; }
 trap finish EXIT
 
 # A test channel like the real ones: H.264 and AAC in a transport stream, over the web.
@@ -34,6 +35,7 @@ grep -q "Using the VLC engine in" "$log" || { echo "It didn't use the VLC inside
 echo "== The built-in browser (for YouTube): a video like YouTube's own"
 ffmpeg -v error -i "test clip.ts" -t 12 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 1M -c:a libopus clip.webm
 "$app" --check-browser "http://127.0.0.1:8123/clip.webm" > "$out/browser.txt" 2>&1 & bpid=$!
+sleep 14; import -window root "$out/8-browser.png" || true
 for _ in $(seq 200); do grep -q "Browser check" "$out/browser.txt" && break; kill -0 $bpid 2>/dev/null || break; sleep 1; done
 for _ in $(seq 20); do kill -0 $bpid 2>/dev/null || break; sleep 1; done
 if kill -0 $bpid 2>/dev/null; then
