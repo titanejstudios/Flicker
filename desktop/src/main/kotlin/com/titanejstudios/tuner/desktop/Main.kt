@@ -269,6 +269,7 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
     val onKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = handler@{ e ->
         app.activity()
         if (e.type != KeyEventType.KeyDown) return@handler false
+        if (app.ytPlaying != null) com.titanejstudios.tuner.data.AppLog.info("DBG compose key ${e.key}")
         // Any key while something's playing brings up the on-screen controls for a moment.
         if (player.lastUrl != null) controlsBar.show()
         val watching = app.watching != null && !app.mini

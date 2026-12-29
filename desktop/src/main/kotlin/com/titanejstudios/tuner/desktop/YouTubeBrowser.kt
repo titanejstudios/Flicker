@@ -126,6 +126,7 @@ class YouTubePcPlayer(
         client.addFocusHandler(object : CefFocusHandlerAdapter() {
             private var has = false
             override fun onGotFocus(browser: CefBrowser?) {
+                AppLog.info("DBG focus has=$has")
                 if (has) return
                 has = true
                 java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().clearGlobalFocusOwner()
@@ -133,12 +134,14 @@ class YouTubePcPlayer(
             }
 
             override fun onTakeFocus(browser: CefBrowser?, next: Boolean) {
+                AppLog.info("DBG take focus")
                 has = false
             }
         })
         // The keys go to the web page: Esc and F11 still have to work.
         client.addKeyboardHandler(object : CefKeyboardHandlerAdapter() {
             override fun onPreKeyEvent(browser: CefBrowser?, e: CefKeyboardHandler.CefKeyEvent?, shortcut: BoolRef?): Boolean {
+                AppLog.info("DBG key ${e?.type} ${e?.windows_key_code} ${e?.native_key_code}")
                 if (e == null || e.type != CefKeyboardHandler.CefKeyEvent.EventType.KEYEVENT_RAWKEYDOWN) return false
                 when (e.windows_key_code) {
                     27 -> SwingUtilities.invokeLater { onEscape() }
@@ -218,6 +221,7 @@ class YouTubePcPlayer(
 
     /** It's moved between the page and full screen: the keyboard goes with it. */
     fun moved() {
+        AppLog.info("DBG moved")
         browser?.setFocus(false)
         browser?.setFocus(true)
     }

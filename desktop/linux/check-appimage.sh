@@ -54,7 +54,7 @@ echo "== Flicker itself, with a playlist of two test channels"
 printf '#EXTM3U\n#EXTINF:-1 group-title="Test",Test One\nhttp://127.0.0.1:8123/test%%20clip.ts\n#EXTINF:-1 group-title="Test",Test Two\nhttp://127.0.0.1:8123/test%%20clip.ts?2\n' > test.m3u
 echo '{"sources":[{"type":"m3u","id":"t","name":"Test","url":"http://127.0.0.1:8123/test.m3u","epg":""}]}' > "$HOME/.tuner/settings.json"
 "$app" > "$out/output.txt" 2>&1 & pid=$!
-trouble() { cat "$out/output.txt"; tail -60 "$log"; echo "$1"; exit 1; }
+trouble() { cat "$out/output.txt"; tail -90 "$log"; echo "$1"; exit 1; }
 picture() { import -window root "$out/$1.png"; }
 # How many different colours are in the middle of the screen (a test picture has lots, a black one hardly any).
 colours() { magick "$out/$1.png" -gravity center -crop 300x200+0+0 +repage -resize 60x40! -format %k info:; }
@@ -92,13 +92,13 @@ sleep 22; picture youtube-1-page
 # Full screen: black above the video at the very top of the screen, not a title bar.
 full() { local c; c="$(magick "$out/$1.png" -crop 4x4+600+4 +repage -resize 1x1! -depth 8 -format '%[hex:u.p{0,0}]' info:)"; echo "$1: the top is $c"; [ "${c:0:6}" = 000000 ] || trouble "$1 isn't full screen"; }
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Flicker$' | tail -1)" || true
-xdotool key F11; sleep 4; picture youtube-2-key; full youtube-2-key
-xdotool key Escape; sleep 4; picture youtube-3-back
+echo "$(date +%T) test key" >> "$log"; xdotool key F11; sleep 4; picture youtube-2-key; full youtube-2-key
+echo "$(date +%T) test key" >> "$log"; xdotool key Escape; sleep 4; picture youtube-3-back
 xdotool mousemove 286 990 click 1; sleep 4; picture youtube-4-button; full youtube-4-button
-xdotool mousemove 640 500 click 1; sleep 1; xdotool key F11; sleep 4; picture youtube-5-from-video
+xdotool mousemove 640 500 click 1; sleep 1; echo "$(date +%T) test key" >> "$log"; xdotool key F11; sleep 4; picture youtube-5-from-video
 [ "$(magick "$out/youtube-5-from-video.png" -crop 4x4+600+4 +repage -resize 1x1! -depth 8 -format '%[hex:u.p{0,0}]' info: | cut -c1-6)" != 000000 ] || trouble "F11 on the video didn't leave full screen"
-xdotool mousemove 500 500 click 1; sleep 1; xdotool key F11; sleep 4; picture youtube-6-full-from-video; full youtube-6-full-from-video
-xdotool mousemove 640 500 click 1; sleep 1; xdotool key Escape; sleep 4; picture youtube-7-esc-from-video
+xdotool mousemove 500 500 click 1; sleep 1; echo "$(date +%T) test key" >> "$log"; xdotool key F11; sleep 4; picture youtube-6-full-from-video; full youtube-6-full-from-video
+xdotool mousemove 640 500 click 1; sleep 1; echo "$(date +%T) test key" >> "$log"; xdotool key Escape; sleep 4; picture youtube-7-esc-from-video
 [ "$(magick "$out/youtube-7-esc-from-video.png" -crop 4x4+600+4 +repage -resize 1x1! -depth 8 -format '%[hex:u.p{0,0}]' info: | cut -c1-6)" != 000000 ] || trouble "Esc on the video didn't leave full screen"
 kill -0 $pid 2>/dev/null || trouble "Flicker closed by itself on YouTube's page"
 if grep -qE "  CRASH  |Crash:|Problem in the window|Exception in thread" "$log" "$out/output.txt"; then trouble "Something went wrong on YouTube's page"; fi
