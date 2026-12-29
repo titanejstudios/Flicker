@@ -58,7 +58,114 @@ object YouTube {
     /** A part of a video SponsorBlock says can be skipped ("sponsor", "selfpromo", "interaction"). */
     class Segment(val start: Float, val end: Float, val category: String)
 
+    /** Seeing your subscriptions, likes and playlists. */
     const val SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
+    /** The same, and liking videos and subscribing (sign-ins from before v6.47 only have [SCOPE]). */
+    const val SCOPE_CHANGE = "https://www.googleapis.com/auth/youtube"
+
+    /** A sign-in with these permissions can like and subscribe. */
+    fun canChange(scopes: String?): Boolean = scopes.orEmpty().split(' ').any { it == SCOPE_CHANGE }
+
+    /** Google wants a fresh sign-in before Flicker can like or subscribe. */
+    class NeedsPermission : Exception("Sign in to YouTube again to like and subscribe")
+
+    /** Somebody's comment under a video. */
+    class Comment(val author: String, val text: String, val likes: Long, val at: Long, val replies: Int)
+
+    /** The top comments on a video (empty when they're turned off). Needs the API key. 1 unit. */
+    fun comments(id: String, apiKey: String): List<Comment> {
+        val o = try {
+            get("$API/commentThreads?part=snippet&order=relevance&maxResults=20&textFormat=plainText&videoId=$id", apiKey, null)
+        } catch (e: IllegalStateException) {
+            if ("disabled comments" in e.message.orEmpty().lowercase()) return emptyList()
+            throw e
+        }
+        return parseComments(o)
+    }
+
+    internal fun parseComments(o: JSONObject): List<Comment> {
+        val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        val items = o.optJSONArray("items") ?: return emptyList()
+        return (0 until items.length()).mapNotNull { i ->
+            val thread = items.optJSONObject(i)?.optJSONObject("snippet") ?: return@mapNotNull null
+            val c = thread.optJSONObject("topLevelComment")?.optJSONObject("snippet") ?: return@mapNotNull null
+            val text = c.optString("textDisplay").trim().ifEmpty { return@mapNotNull null }
+            Comment(
+                c.optString("authorDisplayName").removePrefix("@"), text, c.optLong("likeCount"),
+                runCatching { iso.parse(c.optString("publishedAt").take(19))?.time }.getOrNull() ?: 0L, thread.optInt("totalReplyCount"),
+            )
+        }
+    }
+
+    // ---------------- Liking and subscribing (needs SCOPE_CHANGE; 50 units each) ----------------
+
+    /** You've liked this video. 1 unit. */
+    fun isLiked(id: String, access: String): Boolean =
+        get("$API/videos/getRating?id=$id", null, access).optJSONArray("items")?.optJSONObject(0)?.optString("rating") == "like"
+
+    fun like(id: String, on: Boolean, access: String) {
+        send("POST", "$API/videos/rate?id=$id&rating=" + if (on) "like" else "none", null, access)
+    }
+
+    /** Your subscription to a channel (its own id, for unsubscribing), or null. 1 unit. */
+    fun subscriptionTo(channelId: String, access: String): String? =
+        get("$API/subscriptions?part=id&mine=true&forChannelId=$channelId", null, access).optJSONArray("items")?.optJSONObject(0)?.optString("id")?.takeIf { it.isNotBlank() }
+
+    fun subscribe(channelId: String, access: String): String? =
+        send("POST", "$API/subscriptions?part=snippet", subscribeBody(channelId), access)?.optString("id")?.takeIf { it.isNotBlank() }
+
+    internal fun subscribeBody(channelId: String): JSONObject =
+        JSONObject().put("snippet", JSONObject().put("resourceId", JSONObject().put("kind", "youtube#channel").put("channelId", channelId)))
+
+    fun unsubscribe(subscriptionId: String, access: String) {
+        send("DELETE", "$API/subscriptions?id=" + URLEncoder.encode(subscriptionId, "UTF-8"), null, access)
+    }
+
+    private fun send(method: String, url: String, body: JSONObject?, access: String): JSONObject? {
+        val c = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            setRequestProperty("Authorization", "Bearer $access")
+        }
+        try {
+            if (method == "POST") {
+                val bytes = body?.toString().orEmpty().toByteArray()
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                c.setFixedLengthStreamingMode(bytes.size)
+                c.outputStream.use { it.write(bytes) }
+            }
+            val code = c.responseCode
+            val text = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+            if (code == 401) throw GoogleDrive.Unauthorised()
+            if (code == 403 && "insufficient" in text.lowercase()) throw NeedsPermission()
+            if (code == 403 && "quota" in text.lowercase()) throw IllegalStateException("YouTube's daily limit is used up – it resets overnight (US time)")
+            if (code !in 200..299) throw IllegalStateException(runCatching { JSONObject(text).getJSONObject("error").getString("message") }.getOrNull() ?: "YouTube said $code")
+            return if (text.isBlank()) null else JSONObject(text)
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /**
+     * What to offer after a video: one from its channel first, then two like it for each further one
+     * from the channel, then your recommendations. No repeats.
+     */
+    fun upNextMix(channel: List<Video>, related: List<Video>, recommended: List<Video>, max: Int = 12): List<Video> {
+        val out = ArrayList<Video>()
+        var c = 0
+        var r = 0
+        while (c < channel.size || r < related.size) {
+            if (c < channel.size) out += channel[c++]
+            repeat(2) { if (r < related.size) out += related[r++] }
+        }
+        return (out + recommended).distinctBy { it.id }.take(max)
+    }
+
+    /** The videos to base "Because you watched…" on: the last [max] properly watched, each from a different channel. */
+    fun becauseOf(watched: List<Video>, max: Int = 2): List<Video> =
+        watched.filter { it.live == null && keyWords(it.title).isNotBlank() }.distinctBy { it.channelId ?: it.channel }.take(max)
     const val NO_YOUTUBE = "Google didn't give Flicker the YouTube permission – the YouTube box was probably left unticked. " +
         "Sign in again and tick it (or press Select all) on Google's page."
 

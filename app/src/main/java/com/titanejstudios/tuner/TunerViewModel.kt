@@ -543,6 +543,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         if (youTubeApprovedOnly) youtube.loadApproved(activeProfile.ytChannelIds, force) else {
             youtube.loadFeed(force)
             youtube.loadRecommended(force)
+            youtube.loadBecauseYouWatched(activeProfile.kids)
             youtube.loadMine(force)
             youtube.loadLive(force)
             if (youtube.trending.isEmpty() || force) youtube.loadTrending(kids = activeProfile.kids)

@@ -251,6 +251,10 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         liveAt = 0L
         details = null
         related = emptyList()
+        because = loadBecause()
+        autoplay = store.ytData("autoplay", pid) != "0"
+        canChange = null
+        ratedVideo = null
     }
 
     /** Lists synced from another device: read them again. */
@@ -274,8 +278,9 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
     // ---------------- Watch later, "not interested", recent searches (per profile) ----------------
 
     var later by mutableStateOf<List<YouTube.Video>>(emptyList()); private set
-    private var hidden: Set<String> = emptySet()
-    private var blocked: Set<String> = emptySet()
+    // (State, so rows on screen lose a video as soon as it's "Not interested".)
+    private var hidden by mutableStateOf<Set<String>>(emptySet())
+    private var blocked by mutableStateOf<Set<String>>(emptySet())
     var recentSearches by mutableStateOf<List<String>>(emptyList()); private set
 
     init {
@@ -296,7 +301,8 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         recentSearches = strings("recent")
     }
 
-    private fun keep(v: YouTube.Video) = v.id !in hidden && (v.channelId == null || v.channelId !in blocked)
+    /** Not one you've said "Not interested" or "Fewer from this channel" to. */
+    fun keep(v: YouTube.Video) = v.id !in hidden && (v.channelId == null || v.channelId !in blocked)
 
     fun isLater(id: String) = later.any { it.id == id }
 
@@ -557,7 +563,17 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         signInJob?.cancel()
         status = "Getting a code…"
         signInJob = scope.launch {
-            val d = withContext(Dispatchers.IO) { runCatching { google.startSignIn("${YouTube.SCOPE} email") } }.getOrElse {
+            val d = withContext(Dispatchers.IO) {
+                runCatching {
+                    // With liking and subscribing; if this Google project doesn't allow that, just looking.
+                    try {
+                        google.startSignIn("${YouTube.SCOPE_CHANGE} email")
+                    } catch (e: IllegalStateException) {
+                        AppLog.warn("YouTube sign-in without likes", e)
+                        google.startSignIn("${YouTube.SCOPE} email")
+                    }
+                }
+            }.getOrElse {
                 status = "Couldn't reach Google – ${com.titanejstudios.tuner.data.NetError.brief(it)}"
                 return@launch
             }
@@ -567,7 +583,7 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
             while (System.currentTimeMillis() < d.expiresAt) {
                 delay(interval)
                 val r = withContext(Dispatchers.IO) {
-                    runCatching { google.poll(d, YouTube.SCOPE, YouTube.NO_YOUTUBE) }.getOrElse { GoogleDrive.Poll.Waiting }
+                    runCatching { google.poll(d, YouTube.SCOPE_CHANGE, YouTube.NO_YOUTUBE) }.getOrElse { GoogleDrive.Poll.Waiting }
                 }
                 when (r) {
                     is GoogleDrive.Poll.Waiting -> Unit
@@ -580,6 +596,7 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
                     is GoogleDrive.Poll.Done -> {
                         code = null
                         access = r.tokens
+                        canChange = YouTube.canChange(r.tokens.scope)
                         store.saveYtRefresh(pid, r.tokens.refresh)
                         store.saveYtEmail(pid, r.tokens.email)
                         email = r.tokens.email
@@ -612,6 +629,8 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         store.saveYtData("tok_at", pid, System.currentTimeMillis().toString())
         onSyncWorthy?.invoke()
         access = null
+        canChange = null
+        ratedVideo = null
         signedIn = false
         email = null
         feed = emptyList()
@@ -624,6 +643,7 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         val refresh = store.ytRefreshOf(pid) ?: return null
         val t = google.refresh(refresh)
         access = t
+        if (t.scope != null) scope.launch(Dispatchers.Main) { canChange = YouTube.canChange(t.scope) }
         return t.access
     }
 
@@ -823,7 +843,12 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         related = emptyList()
         relatedNone = false
         moreFromChannel = emptyList()
+        comments = null
         detailsLoading = true
+        // Found earlier (in the player, say): shown straight away.
+        cachedRelated(v.id, kids)?.let { l -> related = l.filter { keep(it) } }
+        if (!kids) loadComments(v.id)
+        loadRating(v, kids)
         detailsJob = scope.launch {
             val token = withContext(Dispatchers.IO) { if (apiKey == null) runCatching { accessToken() }.getOrNull() else null }
             val d = withContext(Dispatchers.IO) { runCatching { YouTube.details(v.id, apiKey, token) }.getOrNull() }
@@ -845,19 +870,14 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
      * (a search uses 100 of the day's 10,000 YouTube units, so not on every page).
      */
     fun loadRelated(kids: Boolean) {
-        val d = details ?: return
-        val v = d.video
-        val words = YouTube.keyWords(v.title)
-        if (words.isBlank() || !canSearch || loadingRelated) return
+        val v = details?.video ?: return
+        if (!canSearch || loadingRelated) return
         loadingRelated = true
         scope.launch {
-            val token = withContext(Dispatchers.IO) { if (apiKey == null) runCatching { accessToken() }.getOrNull() else null }
-            val found = withContext(Dispatchers.IO) {
-                runCatching { YouTube.search(words, apiKey, token, strict = kids) }.getOrDefault(emptyList())
-            }
+            val found = relatedTo(v, kids)
             loadingRelated = false
             if (details?.video?.id != v.id) return@launch
-            related = found.filter { it.id != v.id && keep(it) && (v.channelId == null || it.channelId != v.channelId) }.take(20)
+            related = found.filter { keep(it) }
             if (related.isEmpty()) relatedNone = true
         }
     }
@@ -867,14 +887,188 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
 
     /**
      * What to offer when [v] ends and its list has nothing after it: newer videos from its channel
-     * you haven't watched, then your recommendations. One small request.
+     * you haven't watched, videos like it, then your recommendations.
      */
-    suspend fun upNextFor(v: YouTube.Video): List<YouTube.Video> = withContext(Dispatchers.IO) {
+    suspend fun upNextFor(v: YouTube.Video, kids: Boolean): List<YouTube.Video> = withContext(Dispatchers.IO) {
         val watched = history.map { it.video.id }.toSet()
         val fromChannel = v.channelId?.let { cid ->
             runCatching { YouTube.uploads(listOf(cid), 8, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null) }.getOrDefault(emptyList())
         }.orEmpty()
-        (fromChannel + recommended).filter { it.id != v.id && it.id !in watched && keep(it) }.distinctBy { it.id }.take(10)
+        fun ok(l: List<YouTube.Video>) = l.filter { it.id != v.id && it.id !in watched && keep(it) }
+        // A search costs a lot of the day's YouTube allowance: only so many a day by themselves.
+        val like = cachedRelated(v.id, kids) ?: if (searchByItself()) relatedTo(v, kids) else emptyList()
+        YouTube.upNextMix(ok(fromChannel), ok(like), ok(recommended))
+    }
+
+    // ---------------- Videos like this one (the player's ▼ rows, Up next, a video's page) ----------------
+
+    /** What was found for each video, so it's only looked for once ("k|" for kids: a stricter search). */
+    private val relatedFound = object : LinkedHashMap<String, List<YouTube.Video>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<YouTube.Video>>?) = size > 40
+    }
+
+    fun cachedRelated(id: String, kids: Boolean): List<YouTube.Video>? = synchronized(relatedFound) { relatedFound[(if (kids) "k|" else "") + id] }
+
+    /**
+     * Videos like [v], from other channels. YouTube stopped giving apps its own related list, so this
+     * is a search on the words in its title: 100 of the day's 10,000 units, remembered per video.
+     */
+    suspend fun relatedTo(v: YouTube.Video, kids: Boolean): List<YouTube.Video> {
+        cachedRelated(v.id, kids)?.let { return it }
+        val words = YouTube.keyWords(v.title)
+        if (words.isBlank() || !canSearch) return emptyList()
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                YouTube.search(words, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null, strict = kids)
+                    .filter { it.id != v.id && (v.channelId == null || it.channelId != v.channelId) }.take(20)
+            }.onSuccess { l -> synchronized(relatedFound) { relatedFound[(if (kids) "k|" else "") + v.id] = l } }
+                .onFailure { AppLog.warn("YouTube: couldn't look for videos like it", it) }.getOrDefault(emptyList())
+        }
+    }
+
+    /** [v]'s channel's newest videos (1 unit or so), without [v]. */
+    suspend fun fromChannelOf(v: YouTube.Video): List<YouTube.Video> = withContext(Dispatchers.IO) {
+        val cid = v.channelId ?: return@withContext emptyList()
+        // The rows are opened and closed a lot during one video: asked once.
+        channelFound?.takeIf { it.first == cid }?.let { (_, l) -> return@withContext l.filter { it.id != v.id } }
+        runCatching { YouTube.uploads(listOf(cid), 20, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null) }
+            .onSuccess { channelFound = cid to it }.getOrDefault(emptyList()).filter { it.id != v.id }
+    }
+
+    @Volatile private var channelFound: Pair<String, List<YouTube.Video>>? = null
+
+    /** Searches Flicker does without being asked (Up next, Because you watched): at most 15 a day on this device. */
+    private fun searchByItself(): Boolean {
+        if (!canSearch) return false
+        val today = (System.currentTimeMillis() / 86_400_000L).toString()
+        val used = store.ytData("auto_searches", "")?.split(':')?.takeIf { it.firstOrNull() == today }?.getOrNull(1)?.toIntOrNull() ?: 0
+        if (used >= 15) return false
+        store.saveYtData("auto_searches", "", "$today:${used + 1}")
+        return true
+    }
+
+    /** At the end of a video, the next one starts by itself (per profile). */
+    var autoplay by mutableStateOf(store.ytData("autoplay", startProfile) != "0"); private set
+
+    fun toggleAutoplay() {
+        autoplay = !autoplay
+        store.saveYtData("autoplay", pid, if (autoplay) "1" else "0")
+    }
+
+    // ---------------- "Because you watched…" ----------------
+
+    class Because(val of: YouTube.Video, val videos: List<YouTube.Video>)
+
+    var because by mutableStateOf(loadBecause()); private set
+    private var loadingBecause = false
+
+    private fun loadBecause(): List<Because> = runCatching {
+        val a = org.json.JSONArray(store.ytData("because", pid) ?: "[]")
+        (0 until a.length()).map { i -> a.getJSONObject(i).let { Because(YouTube.videoFromJson(it.getJSONObject("of")), YouTube.fromJson(it.getString("list"))) } }
+    }.getOrDefault(emptyList())
+
+    /** Rows based on the last couple of videos watched (worked out again after 12 hours, if you've watched something else). */
+    fun loadBecauseYouWatched(kids: Boolean) {
+        if (loadingBecause || !canSearch) return
+        val at = store.ytData("because_at", pid)?.toLongOrNull() ?: 0L
+        if (System.currentTimeMillis() - at < 12 * 3_600_000L) return
+        // Properly watched: at least 2 minutes, or a third of a short one.
+        val of = YouTube.becauseOf(history.filter { w -> w.position >= 120f || (w.length > 0f && w.position >= w.length / 3) }.map { it.video })
+        if (of.isEmpty() || of.map { it.id } == because.map { it.of.id }) return
+        loadingBecause = true
+        val forProfile = pid
+        scope.launch {
+            val rows = of.mapNotNull { v ->
+                val like = cachedRelated(v.id, kids) ?: if (searchByItself()) relatedTo(v, kids) else emptyList()
+                Because(v, like).takeIf { like.size >= 4 }
+            }
+            loadingBecause = false
+            if (forProfile != pid || rows.isEmpty()) return@launch
+            because = rows
+            store.saveYtData("because_at", pid, System.currentTimeMillis().toString())
+            store.saveYtData("because", pid, org.json.JSONArray(rows.map { org.json.JSONObject().put("of", YouTube.videoJson(it.of)).put("list", YouTube.toJson(it.videos)) }).toString())
+        }
+    }
+
+    // ---------------- Comments (a video's page; not for kids) ----------------
+
+    /** The open video's top comments: null while they load, or when they can't be had. */
+    var comments by mutableStateOf<List<YouTube.Comment>?>(null); private set
+
+    private fun loadComments(id: String) {
+        val key = apiKey ?: return
+        scope.launch {
+            val l = withContext(Dispatchers.IO) { runCatching { YouTube.comments(id, key) }.onFailure { AppLog.warn("YouTube comments failed", it) }.getOrNull() }
+            if (details?.video?.id == id) comments = l
+        }
+    }
+
+    // ---------------- Like and subscribe ----------------
+
+    /** This sign-in may like and subscribe: null until Google's said (sign-ins from before v6.47 may not). */
+    var canChange by mutableStateOf<Boolean?>(null); private set
+
+    /** Whether [video] is liked, and its channel subscribed to. */
+    class Rated(val video: String, val liked: Boolean, val subscribed: Boolean)
+
+    var ratedVideo by mutableStateOf<Rated?>(null); private set
+    private var changing = false
+
+    /** Finds out if [v] is liked and its channel subscribed to (2 units; only when signed in, never for kids). */
+    fun loadRating(v: YouTube.Video, kids: Boolean) {
+        if (!signedIn || kids || ratedVideo?.video == v.id) return
+        ratedVideo = null
+        val forProfile = pid
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching {
+                    val token = accessToken() ?: throw GoogleDrive.SignedOut()
+                    val liked = runCatching { YouTube.isLiked(v.id, token) }.getOrElse { this@YouTubeFeature.liked.any { l -> l.id == v.id } }
+                    Rated(v.id, liked, v.channelId?.let { YouTube.subscriptionTo(it, token) != null } ?: false)
+                }
+            }
+            if (forProfile == pid) r.onSuccess { ratedVideo = it }.onFailure { AppLog.warn("YouTube: couldn't check the like", it) }
+        }
+    }
+
+    /** 👍 on or off. [say] gets what happened; [askAgain] when Google needs a fresh sign-in first. */
+    fun toggleLike(v: YouTube.Video, say: (String) -> Unit, askAgain: () -> Unit) = change(v, say, askAgain) { now, token ->
+        YouTube.like(v.id, !now.liked, token)
+        Rated(v.id, !now.liked, now.subscribed) to if (now.liked) "Like removed" else "👍 Liked"
+    }
+
+    /** Subscribe to [v]'s channel, or stop. */
+    fun toggleSubscribe(v: YouTube.Video, say: (String) -> Unit, askAgain: () -> Unit) = change(v, say, askAgain) { now, token ->
+        val cid = v.channelId ?: throw IllegalStateException("YouTube didn't say which channel this is")
+        if (now.subscribed) YouTube.subscriptionTo(cid, token)?.let { YouTube.unsubscribe(it, token) } else YouTube.subscribe(cid, token)
+        Rated(v.id, now.liked, !now.subscribed) to if (now.subscribed) "Unsubscribed from ${v.channel}" else "✓ Subscribed to ${v.channel}"
+    }
+
+    private fun change(v: YouTube.Video, say: (String) -> Unit, askAgain: () -> Unit, what: (Rated, String) -> Pair<Rated, String>) {
+        if (!signedIn || canChange == false) return askAgain()
+        // Not known yet whether it's liked: a press now could do the opposite of what's meant.
+        val now = ratedVideo?.takeIf { it.video == v.id } ?: return say("Still checking with YouTube – try again in a moment")
+        if (changing) return
+        changing = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { what(now, accessToken() ?: throw GoogleDrive.SignedOut()) } }
+            changing = false
+            r.onSuccess { (after, words) ->
+                if (ratedVideo?.video == v.id) ratedVideo = after
+                say(words)
+                if (after.liked != now.liked) {
+                    liked = if (after.liked) listOf(v) + liked.filter { it.id != v.id } else liked.filter { it.id != v.id }
+                    store.saveYtData("liked", pid, YouTube.toJson(liked.take(50)))
+                }
+                if (after.subscribed != now.subscribed) loadFeed(force = true)
+            }.onFailure {
+                AppLog.warn("YouTube: couldn't change that", it)
+                if (it is YouTube.NeedsPermission) {
+                    canChange = false
+                    askAgain()
+                } else say(it.message ?: "YouTube didn't take that – try again")
+            }
+        }
     }
 
     /** Search suggestions as you type (empty if Google can't be reached). */
