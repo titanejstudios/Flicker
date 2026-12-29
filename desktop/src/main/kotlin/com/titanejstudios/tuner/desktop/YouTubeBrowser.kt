@@ -3,8 +3,6 @@ package com.titanejstudios.tuner.desktop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
 import com.titanejstudios.tuner.data.AppLog
 import me.friwi.jcefmaven.CefAppBuilder
 import me.friwi.jcefmaven.EnumProgress
@@ -12,15 +10,23 @@ import org.cef.CefApp
 import org.cef.CefClient
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
+import org.cef.callback.CefCallback
 import org.cef.handler.CefDisplayHandlerAdapter
 import org.cef.handler.CefKeyboardHandler
 import org.cef.handler.CefKeyboardHandlerAdapter
 import org.cef.handler.CefLifeSpanHandlerAdapter
+import org.cef.handler.CefRequestHandlerAdapter
+import org.cef.handler.CefResourceHandler
+import org.cef.handler.CefResourceHandlerAdapter
+import org.cef.handler.CefResourceRequestHandler
+import org.cef.handler.CefResourceRequestHandlerAdapter
 import org.cef.misc.BoolRef
+import org.cef.misc.IntRef
+import org.cef.misc.StringRef
+import org.cef.network.CefRequest
+import org.cef.network.CefResponse
 import org.json.JSONObject
 import java.io.File
-import java.net.InetAddress
-import java.net.InetSocketAddress
 import javax.swing.SwingUtilities
 
 /**
@@ -97,14 +103,6 @@ class YouTubePcPlayer(
 
     /** What's being played: reports from the page before are ignored. */
     private var now = 0
-    /** Only pages that know this can talk to Flicker. */
-    private val secret = java.util.UUID.randomUUID().toString()
-    private val server: HttpServer = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0).apply {
-        createContext("/$secret/") { x -> runCatching { answer(x) }; x.close() }
-        executor = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "youtube-page").apply { isDaemon = true } }
-        start()
-    }
-    private val base = "http://127.0.0.1:${server.address.port}/$secret/"
     private val client: CefClient = YouTubeBrowser.client()
     private var browser: CefBrowser? = null
     /** What goes on screen. */
@@ -134,13 +132,56 @@ class YouTubePcPlayer(
                 return true
             }
         })
+        // Flicker's own page (SITE) comes from Flicker, not the internet. Nothing else can read or answer it.
+        client.addRequestHandler(object : CefRequestHandlerAdapter() {
+            override fun getResourceRequestHandler(
+                browser: CefBrowser?, frame: CefFrame?, request: CefRequest?, isNavigation: Boolean, isDownload: Boolean, initiator: String?, noDefault: BoolRef?,
+            ): CefResourceRequestHandler? {
+                val url = request?.url ?: return null
+                if (!url.startsWith(SITE)) return null
+                return object : CefResourceRequestHandlerAdapter() {
+                    override fun getResourceHandler(browser: CefBrowser?, frame: CefFrame?, request: CefRequest?): CefResourceHandler = Reply(answer(url))
+                }
+            }
+        })
+    }
+
+    /** What Flicker sends back to its own page. */
+    private class Reply(private val what: Pair<String, ByteArray>?) : CefResourceHandlerAdapter() {
+        private var sent = 0
+        override fun processRequest(request: CefRequest?, callback: CefCallback?): Boolean {
+            callback?.Continue()
+            return true
+        }
+
+        override fun getResponseHeaders(response: CefResponse, length: IntRef, redirect: StringRef?) {
+            response.status = if (what == null) 404 else 200
+            response.mimeType = what?.first ?: "text/plain"
+            // YouTube wants to know who's asking (error 153 without it).
+            response.setHeaderByName("Referrer-Policy", "strict-origin-when-cross-origin", true)
+            length.set(what?.second?.size ?: 0)
+        }
+
+        override fun readResponse(out: ByteArray, max: Int, read: IntRef, callback: CefCallback?): Boolean {
+            val all = what?.second ?: ByteArray(0)
+            val n = minOf(max, all.size - sent)
+            if (n <= 0) {
+                read.set(0)
+                return false
+            }
+            all.copyInto(out, 0, sent, sent + n)
+            sent += n
+            read.set(n)
+            return true
+        }
     }
 
     /** Plays a YouTube video from [from] seconds. */
-    fun play(id: String, from: Float) = load("play?id=${id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }}&from=${from.toInt()}")
+    fun play(id: String, from: Float) =
+        if (clip != null) load("file?") else load("play?id=${id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }}&from=${from.toInt()}")
 
-    /** For checking the browser itself: a plain video file. */
-    fun playFile(url: String) = load("file?src=" + java.net.URLEncoder.encode(url, "UTF-8"))
+    /** For checking the browser itself: this video file is played instead of YouTube's. */
+    var clip: File? = System.getenv("FLICKER_CHECK_CLIP")?.let { File(it) }?.takeIf { it.isFile }
 
     private fun load(what: String) {
         now++
@@ -148,7 +189,7 @@ class YouTubePcPlayer(
         length = 0f
         ended = false
         error = null
-        val url = "$base$what&n=$now"
+        val url = "$SITE$what&n=$now"
         val b = browser
         if (b != null) return b.loadURL(url)
         browser = client.createBrowser(url, false, false).also {
@@ -166,30 +207,24 @@ class YouTubePcPlayer(
         browser = null
         panel.removeAll()
         client.dispose()
-        server.stop(0)
     }
 
-    private fun answer(x: HttpExchange) {
-        val path = x.requestURI.path.substringAfterLast('/')
-        val q = x.requestURI.rawQuery.orEmpty().split('&').associate { it.substringBefore('=') to java.net.URLDecoder.decode(it.substringAfter('=', ""), "UTF-8") }
-        val body = when (path) {
-            "play" -> youTubePage(q["id"].orEmpty(), q["from"]?.toIntOrNull() ?: 0, q["n"]?.toIntOrNull() ?: 0)
-            "file" -> filePage(q["src"].orEmpty(), q["n"]?.toIntOrNull() ?: 0)
+    /** One of the page's requests: (kind, contents), or null when there's no such thing. */
+    private fun answer(url: String): Pair<String, ByteArray>? {
+        val path = url.removePrefix(SITE).substringBefore('?')
+        val q = url.substringAfter('?', "").split('&').associate { it.substringBefore('=') to java.net.URLDecoder.decode(it.substringAfter('=', ""), "UTF-8") }
+        val n = q["n"]?.toIntOrNull() ?: 0
+        return when (path) {
+            "play" -> "text/html" to youTubePage(q["id"].orEmpty(), q["from"]?.toIntOrNull() ?: 0, n).toByteArray()
+            "file" -> "text/html" to filePage(n).toByteArray()
+            "clip" -> clip?.let { "video/webm" to it.readBytes() }
             "state" -> {
-                val o = JSONObject(x.requestBody.readNBytes(2_000).toString(Charsets.UTF_8))
+                val o = runCatching { JSONObject(q["o"].orEmpty()) }.getOrNull() ?: return null
                 SwingUtilities.invokeLater { heard(o) }
-                ""
+                "text/plain" to "ok".toByteArray()
             }
-            else -> {
-                x.sendResponseHeaders(404, -1)
-                return
-            }
-        }.toByteArray()
-        x.responseHeaders["Content-Type"] = "text/html; charset=utf-8"
-        // YouTube wants to know who's asking (error 153 without it).
-        x.responseHeaders["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        x.sendResponseHeaders(200, if (body.isEmpty()) -1 else body.size.toLong())
-        if (body.isNotEmpty()) x.responseBody.write(body)
+            else -> null
+        }
     }
 
     private fun heard(o: JSONObject) {
@@ -201,8 +236,11 @@ class YouTubePcPlayer(
     }
 
     companion object {
+        /** How Flicker introduces itself to YouTube: as YouTube asks of apps, its name as a web address (it isn't a real site). */
+        const val SITE = "https://com.titanejstudios.flicker/"
+
         private const val HEAD = "<!doctype html><meta charset=utf-8><style>html,body,#p,video{margin:0;width:100%;height:100%;background:#000;overflow:hidden}</style>"
-        private fun say(n: Int) = "function say(o){o.n=$n;fetch('state',{method:'POST',body:JSON.stringify(o)}).catch(()=>{})}"
+        private fun say(n: Int) = "function say(o){o.n=$n;fetch('state?o='+encodeURIComponent(JSON.stringify(o)),{cache:'no-store'}).catch(()=>{})}"
 
         /** YouTube's embedded player, telling Flicker where it's got to every second. */
         internal fun youTubePage(id: String, from: Int, n: Int): String {
@@ -215,12 +253,10 @@ onStateChange:e=>{if(e.data==0)say({t:P.getDuration(),d:P.getDuration(),end:true
 </script><script src="https://www.youtube.com/iframe_api" onerror="say({error:-1})"></script>"""
         }
 
-        private fun filePage(src: String, n: Int): String {
-            val s = JSONObject.quote(src)
-            return """$HEAD<video id=v autoplay></video><script>${say(n)}
-var v=document.getElementById('v');v.onerror=()=>say({error:v.error?v.error.code:-2});v.src=$s;
+        private fun filePage(n: Int): String =
+            """$HEAD<video id=v autoplay></video><script>${say(n)}
+var v=document.getElementById('v');v.onerror=()=>say({error:v.error?v.error.code:-2});v.src='clip';
 setInterval(()=>say({t:v.currentTime,d:v.duration||0,playing:!v.paused,end:v.ended}),500)</script>"""
-        }
 
         /** Why it won't play, in words. */
         fun reason(error: Int): String = when (error) {
@@ -230,7 +266,7 @@ setInterval(()=>say({t:v.currentTime,d:v.duration||0,playing:!v.paused,end:v.end
             else -> "YouTube wouldn't play it inside Flicker."
         }
 
-        /** "Flicker --check-browser <video file's address or a YouTube id>": does the built-in browser really play? */
+        /** "Flicker --check-browser <a .webm file or a YouTube id>": does the built-in browser really play? */
         fun check(what: String): Int {
             fun <T> onSwing(block: () -> T): T { var r: Result<T>? = null; SwingUtilities.invokeAndWait { r = runCatching(block) }; return r!!.getOrThrow() }
             fun result(code: Int, text: String): Int { val l = "Browser check: " + (if (code == 0) "OK – " else "FAILED – ") + text; AppLog.info(l); println(l); return code }
@@ -241,7 +277,8 @@ setInterval(()=>say({t:v.currentTime,d:v.duration||0,playing:!v.paused,end:v.end
             val p = onSwing {
                 YouTubePcPlayer({}, {}).also { p ->
                     javax.swing.JFrame("Flicker browser check").apply { contentPane.add(p.panel); setSize(960, 540); isVisible = true }
-                    if ("://" in what) p.playFile(what) else p.play(what, 0f)
+                    File(what).takeIf { it.isFile }?.let { p.clip = it }
+                    p.play(what, 0f)
                 }
             }
             for (i in 0 until 90) { if (onSwing { p.position > 3f || p.error != null }) break; Thread.sleep(500) }

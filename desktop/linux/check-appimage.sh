@@ -13,7 +13,7 @@ openbox & sleep 1
 pulseaudio --start --exit-idle-time=-1 || true
 app=/work/Flicker-SteamDeck.AppImage
 log=$HOME/.tuner/flicker.log
-finish() { for p in "$out"/youtube.png "$out"/[1-9]*.png; do [ -e "$p" ] || continue; echo "IMG $(basename $p) $(magick "$p" -quality 55 jpg:- | base64 -w0)"; done
+finish() { for p in "$out"/youtube*.png "$out"/[1-9]*.png; do [ -e "$p" ] || continue; echo "IMG $(basename $p) $(magick "$p" -quality 55 jpg:- | base64 -w0)"; done
   cp "$log" "$out/flicker.log" 2>/dev/null || true; cp "$HOME/.tuner/video-check.png" "$out/" 2>/dev/null || true; chmod -R a+rwX "$out"; }
 trap finish EXIT
 
@@ -34,7 +34,7 @@ grep -q "Using the VLC engine in" "$log" || { echo "It didn't use the VLC inside
 
 echo "== The built-in browser (for YouTube): a video like YouTube's own"
 ffmpeg -v error -i "test clip.ts" -t 12 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 1M -c:a libopus clip.webm
-"$app" --check-browser "http://127.0.0.1:8123/clip.webm" > "$out/browser.txt" 2>&1 & bpid=$!
+"$app" --check-browser /tmp/clip.webm > "$out/browser.txt" 2>&1 & bpid=$!
 sleep 14; import -window root "$out/8-browser.png" || true
 for _ in $(seq 200); do grep -q "Browser check" "$out/browser.txt" && break; kill -0 $bpid 2>/dev/null || break; sleep 1; done
 for _ in $(seq 20); do kill -0 $bpid 2>/dev/null || break; sleep 1; done
@@ -81,3 +81,13 @@ tail -30 "$log"
 n="$(colours 3-full-screen)"; echo "Colours in the full-screen picture: $n"
 [ "$n" -gt 5 ] || trouble "Full screen didn't show the channel"
 echo "Flicker opened, played a channel full screen and kept running ✓"
+
+echo "== YouTube's page in Flicker, with that same video"
+pkill Flicker || true; sleep 4
+FLICKER_CHECK_CLIP=/tmp/clip.webm "$app" --youtube check > "$out/output.txt" 2>&1 & pid=$!
+sleep 22; picture youtube-1-page
+xdotool key F11; sleep 5; picture youtube-2-full
+xdotool mousemove 640 400 click 1; sleep 1; xdotool key Escape; sleep 5; picture youtube-3-back
+kill -0 $pid 2>/dev/null || trouble "Flicker closed by itself on YouTube's page"
+if grep -qE "  CRASH  |Crash:|Problem in the window|Exception in thread" "$log" "$out/output.txt"; then trouble "Something went wrong on YouTube's page"; fi
+echo "YouTube's page works ✓"

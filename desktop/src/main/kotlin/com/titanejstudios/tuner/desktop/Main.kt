@@ -55,11 +55,15 @@ import kotlinx.coroutines.delay
 /** Started by Windows at sign-in: stay in the tray. */
 private var startInTray = false
 
+/** A YouTube video to open with (its id). */
+private var openYouTube: String? = null
+
 fun main(args: Array<String>) {
     val check = args.indexOf("--check-video")
     if (check >= 0 && check + 1 < args.size) kotlin.system.exitProcess(PcVideoCheck.run(args[check + 1]))
     val browser = args.indexOf("--check-browser")
     if (browser >= 0 && browser + 1 < args.size) kotlin.system.exitProcess(YouTubePcPlayer.check(args[browser + 1]))
+    openYouTube = args.indexOf("--youtube").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
     PcSpeed.appStartedAt = System.currentTimeMillis()
     startInTray = "--tray" in args
     // Finding the TV on the Wi-Fi (multicast) fails on Windows when Java tries IPv6 first.
@@ -226,6 +230,8 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
         if (config.googleRefresh != null) app.syncSoon(0)
         if (config.activeProfile == null && config.profiles.size > 1) app.askWhoIsWatching = true
         app.startLink()
+        // "Flicker --youtube <id>": straight to a video.
+        openYouTube?.let { app.playYouTube(com.titanejstudios.tuner.integrations.YouTube.Video(it, "YouTube video", "", null, 0L)) }
         app.checkForUpdate()
         delay(20_000)
         app.refreshComingSoon()
