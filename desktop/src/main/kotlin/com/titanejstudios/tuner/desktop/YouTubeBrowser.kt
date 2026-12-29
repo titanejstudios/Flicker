@@ -48,6 +48,8 @@ object YouTubeBrowser {
 
     private val home get() = File(System.getProperty("user.home"), ".tuner")
     private var app: CefApp? = null
+    /** Checking the browser: write down more of what it does (.tuner/browser.log). */
+    internal var checking = false
 
     /** Gets the browser ready (downloading it if need be). Safe to call again; after a failure it tries again. */
     fun prepare() {
@@ -68,6 +70,8 @@ object YouTubeBrowser {
                 b.addJcefArgs("--autoplay-policy=no-user-gesture-required")
                 // The Steam Deck: no "unlock your wallet" question, and the same kind of window as Flicker's.
                 if (PcSystem.isLinux) b.addJcefArgs("--password-store=basic", "--ozone-platform=x11")
+                if (checking) b.cefSettings.log_severity = org.cef.CefSettings.LogSeverity.LOGSEVERITY_INFO
+                b.cefSettings.log_file = File(home, "browser.log").absolutePath
                 app = b.build()
             }
             r.onFailure { AppLog.warn("YouTube's player couldn't start", it) }
@@ -236,6 +240,7 @@ setInterval(()=>say({t:v.currentTime,d:v.duration||0,playing:!v.paused,end:v.end
         fun check(what: String): Int {
             fun <T> onSwing(block: () -> T): T { var r: Result<T>? = null; SwingUtilities.invokeAndWait { r = runCatching(block) }; return r!!.getOrThrow() }
             fun result(code: Int, text: String): Int { val l = "Browser check: " + (if (code == 0) "OK – " else "FAILED – ") + text; AppLog.info(l); println(l); return code }
+            YouTubeBrowser.checking = true
             onSwing { YouTubeBrowser.prepare() }
             for (i in 0 until 600) { if (onSwing { YouTubeBrowser.state !is YouTubeBrowser.State.Getting }) break; Thread.sleep(500) }
             (YouTubeBrowser.state as? YouTubeBrowser.State.Failed)?.let { return result(1, it.why) }

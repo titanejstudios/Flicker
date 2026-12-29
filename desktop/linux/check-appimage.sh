@@ -4,7 +4,7 @@
 # Run inside archlinux with the .AppImage's folder at /work and this folder at /scripts.
 set -euo pipefail
 pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xauth openbox xdotool imagemagick ffmpeg python mesa libglvnd \
-  fontconfig ttf-dejavu noto-fonts-emoji libx11 libxext libxi libxrender libxtst libxrandr alsa-lib pulseaudio procps-ng nss nspr at-spi2-core cups libxkbcommon libxcomposite libxdamage libxfixes pango cairo dbus > /dev/null
+  fontconfig ttf-dejavu noto-fonts-emoji libx11 libxext libxi libxrender libxtst libxrandr alsa-lib pulseaudio procps-ng nss nspr at-spi2-core cups libxkbcommon libxcomposite libxdamage libxfixes pango cairo dbus gtk3 > /dev/null
 out=/work/check; mkdir -p "$out"
 export DISPLAY=:9 LIBGL_ALWAYS_SOFTWARE=1 HOME=/root APPIMAGE_EXTRACT_AND_RUN=1
 # (Its RANDR part says the screen is 1280x1024 whatever size it really is, so it is left out.)
@@ -42,7 +42,7 @@ if kill -0 $bpid 2>/dev/null; then
   tail -30 "$log"; import -window root "$out/browser.png" || true
   pkill -9 Flicker || true; pkill -9 jcef || true; echo "The built-in browser got stuck"; exit 1
 fi
-wait $bpid || { tail -60 "$out/browser.txt"; tail -30 "$log"; echo "The built-in browser didn't play"; exit 1; }
+wait $bpid || { tail -60 "$out/browser.txt"; grep -v dbus "$HOME/.tuner/browser.log" | tail -60; ls -la "$HOME/.tuner/browser" "$HOME/.tuner"; ldd "$HOME/.tuner/browser/libcef.so" | grep "not found"; tail -3 "$log"; echo "The built-in browser didn't play"; exit 1; }
 tail -5 "$out/browser.txt"
 # YouTube itself often turns away GitHub's machines, so this one's only for information.
 timeout 90 "$app" --check-browser "jNQXAC9IVRw" > "$out/youtube.txt" 2>&1 & sleep 25; import -window root "$out/youtube.png" || true; wait $! || true
