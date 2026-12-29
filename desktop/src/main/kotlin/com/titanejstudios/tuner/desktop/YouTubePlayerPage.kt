@@ -56,6 +56,7 @@ fun YouTubePlayerPage(app: AppState, v: YouTube.Video, recommended: List<YouTube
         YouTubePcPlayer(
             onFull = { app.ytFull = it },
             onEscape = { if (app.ytFull) app.ytFull = false else app.ytPlaying = null },
+            onF11 = { app.ytFull = !app.ytFull },
         )
     } else null
     val current by rememberUpdatedState(v)

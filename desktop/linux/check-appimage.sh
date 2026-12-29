@@ -86,9 +86,15 @@ echo "== YouTube's page in Flicker, with that same video"
 pkill Flicker || true; sleep 4
 FLICKER_CHECK_CLIP=/tmp/clip.webm "$app" --youtube check > "$out/output.txt" 2>&1 & pid=$!
 sleep 22; picture youtube-1-page
-xdotool key F11; sleep 5; picture youtube-2-full
-xdotool mousemove 640 400 click 1; sleep 1; xdotool key Escape; sleep 5; picture youtube-3-back
+# Full screen: the top left corner is the video's (black or red), not Flicker's window or menu.
+full() { local c; c="$(magick "$out/$1.png" -crop 4x4+600+4 +repage -resize 1x1! txt:- | tail -1)"; echo "$1: $c"; }
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Flicker$' | tail -1)" || true
+xdotool key F11; sleep 4; picture youtube-2-key; full youtube-2-key
+xdotool key Escape; sleep 4; picture youtube-3-back
+xdotool mousemove 286 766 click 1; sleep 4; picture youtube-4-button; full youtube-4-button
+xdotool mousemove 640 300 click 1; sleep 1; xdotool key F11; sleep 4; picture youtube-5-from-video
+xdotool mousemove 500 300 click 1; sleep 1; xdotool key F11; sleep 4; picture youtube-6-full-from-video; full youtube-6-full-from-video
 kill -0 $pid 2>/dev/null || trouble "Flicker closed by itself on YouTube's page"
 if grep -qE "  CRASH  |Crash:|Problem in the window|Exception in thread" "$log" "$out/output.txt"; then trouble "Something went wrong on YouTube's page"; fi
-for p in youtube-1-page youtube-2-full youtube-3-back; do n="$(colours $p)"; echo "$p: $n colours"; [ "$n" -gt 5 ] || trouble "The video isn't there in $p"; done
+for p in "$out"/youtube-*.png; do p="$(basename "$p" .png)"; n="$(colours $p)"; echo "$p: $n colours"; [ "$n" -gt 5 ] || trouble "The video isn't there in $p"; done
 echo "YouTube's page works ✓"

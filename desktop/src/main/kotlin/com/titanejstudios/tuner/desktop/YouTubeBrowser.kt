@@ -90,6 +90,7 @@ object YouTubeBrowser {
 class YouTubePcPlayer(
     private val onFull: (Boolean) -> Unit,
     private val onEscape: () -> Unit,
+    private val onF11: () -> Unit,
 ) {
     var position by mutableStateOf(0f)
         private set
@@ -126,7 +127,7 @@ class YouTubePcPlayer(
                 if (e == null || e.type != CefKeyboardHandler.CefKeyEvent.EventType.KEYEVENT_RAWKEYDOWN) return false
                 when (e.windows_key_code) {
                     27 -> SwingUtilities.invokeLater { onEscape() }
-                    122 -> SwingUtilities.invokeLater { onFull(true) }
+                    122 -> SwingUtilities.invokeLater { onF11() }
                     else -> return false
                 }
                 return true
@@ -275,7 +276,7 @@ setInterval(()=>say({t:v.currentTime,d:v.duration||0,playing:!v.paused,end:v.end
             for (i in 0 until 600) { if (onSwing { YouTubeBrowser.state !is YouTubeBrowser.State.Getting }) break; Thread.sleep(500) }
             (YouTubeBrowser.state as? YouTubeBrowser.State.Failed)?.let { return result(1, it.why) }
             val p = onSwing {
-                YouTubePcPlayer({}, {}).also { p ->
+                YouTubePcPlayer({}, {}, {}).also { p ->
                     javax.swing.JFrame("Flicker browser check").apply { contentPane.add(p.panel); setSize(960, 540); isVisible = true }
                     File(what).takeIf { it.isFile }?.let { p.clip = it }
                     p.play(what, 0f)
