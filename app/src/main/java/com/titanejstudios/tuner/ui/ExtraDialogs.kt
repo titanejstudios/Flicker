@@ -176,7 +176,7 @@ fun FilmInfoDialog(vm: TunerViewModel) {
                 if (on) add(MenuItem("▶ Watch now") { vm.closeFilmInfo(); vm.play(ch, listOf(ch)) })
                 else add(MenuItem(if (vm.hasReminder(ch, prog)) "⏰ Reminder set" else "⏰ Remind me") { vm.toggleReminder(ch, prog) })
                 add(MenuItem("● Record it") { vm.recordProgramme(ch, prog) })
-                add(MenuItem("ℹ About it") { vm.openFilmInfo(p.part.title, p.series) })
+                add(MenuItem("ℹ About it") { vm.openFilmInfo(p.part.fullName, p.series) })
             },
             onDismiss = { vm.likeTvMenu = null },
         )

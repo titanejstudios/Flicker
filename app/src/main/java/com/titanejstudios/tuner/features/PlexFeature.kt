@@ -345,7 +345,7 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
         }.getOrDefault(emptyList())
     }
 
-    /** Your Plex copy of a film or show called [title] (its year preferred), found by searching Plex. */
+    /** Your Plex copy of a film or show called [title] (from [year], or a year either side – never another film of the same name), found by searching Plex. */
     suspend fun findTitle(title: String, year: String?, shows: Boolean, kidsOnly: Boolean = false): Plex.Entry? = withContext(Dispatchers.IO) {
         fun n(s: String) = com.titanejstudios.tuner.data.PlainText.letters(com.titanejstudios.tuner.data.FilmName.parse(s).first)
         runCatching {
@@ -353,7 +353,7 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
             val want = n(title)
             val hits = client().search(servers, title, only = kidsOnly(kidsOnly)).filter { (if (shows) it.isShow else it.type == "movie") && n(it.title) == want }
                 .filter { !kidsOnly || isKidsEntry(it) }
-            hits.firstOrNull { it.year == year } ?: hits.firstOrNull()
+            hits.firstOrNull { it.year == year } ?: com.titanejstudios.tuner.sameYear(hits, year) { it.year }
         }.getOrNull()
     }
 

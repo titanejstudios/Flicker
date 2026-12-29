@@ -71,15 +71,19 @@ internal suspend fun TunerViewModel.matchParts(films: List<Tmdb.Part>, shows: Li
     val now = System.currentTimeMillis()
     return withContext(Dispatchers.Default) {
         // Upcoming programmes by tidied title (the next week of the guide that's loaded).
-        val wanted = (films + shows).map { norm(it.title) }.filter { it.isNotEmpty() }.toSet()
+        val wantedFilms = films.map { norm(it.title) }.filter { it.isNotEmpty() }.toSet()
+        val wantedShows = shows.map { norm(it.title) }.filter { it.isNotEmpty() }.toSet()
         val tv = HashMap<String, Pair<Channel, Programme>>()
+        // Films: every showing, as two films can share a name and the guide may say which one it is.
+        val filmsOn = HashMap<String, ArrayList<Pair<Channel, Programme>>>()
         for ((id, list) in guide) {
             ensureActive()
             val c = chans[id] ?: continue
             for (p in list) {
                 if (p.stop <= now || p.start > now + 7 * 86_400_000L) continue
                 val n = norm(p.title)
-                if (n in wanted) {
+                if (n in wantedFilms) filmsOn.getOrPut(n) { ArrayList() } += c to p
+                if (n in wantedShows) {
                     val have = tv[n]
                     if (have == null || p.start < have.second.start) tv[n] = c to p
                 }
@@ -89,7 +93,8 @@ internal suspend fun TunerViewModel.matchParts(films: List<Tmdb.Part>, shows: Li
         films.map { part ->
             val n = norm(part.title)
             LikePick(
-                part, false, film = findFilmFor(part.title, part.year), show = null, onTv = tv[n],
+                part, false, film = findFilmFor(part.title, part.year), show = null,
+                onTv = filmsOn[n]?.filter { (_, p) -> couldBeFrom(part.year, p.title, p.desc) }?.minByOrNull { (_, p) -> p.start },
                 plex = plexFilms[n]?.let { c -> sameYear(c, part.year) { it.year } },
                 silo = siloCopy(part.title, part.year, false),
             )
@@ -117,6 +122,18 @@ internal fun <T> sameYear(copies: List<T>, year: String?, yearOf: (T) -> String?
     return copies.firstOrNull { yearOf(it)?.toIntOrNull() == null }
 }
 
+private val guideYear = Regex("[(\\[]((?:19|20)\\d\\d)[)\\]]")
+
+/**
+ * A film in the guide could be the one from [year]: false only when the guide gives a year ("(2009)" in
+ * its title or description) and none of them is it, or a year either side.
+ */
+internal fun couldBeFrom(year: String?, title: String, desc: String?): Boolean {
+    val want = year?.toIntOrNull() ?: return true
+    val said = guideYear.findAll(title + " " + desc.orEmpty()).map { it.groupValues[1].toInt() }.toList()
+    return said.isEmpty() || said.any { kotlin.math.abs(it - want) <= 1 }
+}
+
 /** Picked from "More like this": play it, open the series, show the TV listing, or look it up. */
 fun TunerViewModel.chooseLikePick(p: LikePick) {
     when {
@@ -141,13 +158,14 @@ private fun TunerViewModel.openInfoLookingOnPlex(p: LikePick) = openInfoLookingO
 
 /** [title] isn't one of your provider's: its Plex copy's info card (with ▶ Play), else just its info. */
 internal fun TunerViewModel.openInfoLookingOnPlex(title: String, year: String?, series: Boolean) {
+    val name = Tmdb.Part(title, year, null).fullName
     if (!plexLinked) {
-        openFilmInfo(title, series)
+        openFilmInfo(name, series)
         return
     }
     viewModelScope.launch {
         val e = plexFeature.findTitle(title, year, series, kidsOnly = activeProfile.kids)
-        if (e != null) openPlexEntryInfo(e) else openFilmInfo(title, series)
+        if (e != null) openPlexEntryInfo(e) else openFilmInfo(name, series)
     }
 }
 
@@ -229,7 +247,7 @@ fun TunerViewModel.chooseLikePickFromBrowse(p: LikePick) {
         p.series && p.yours -> openShowPlaces(p.show, p.plex, p.silo)
         p.plex != null -> playPlexEntry(p.plex, fallback = p.silo?.let { i -> { playSiloCopy(i) } })
         p.silo != null -> playSiloCopy(p.silo)
-        else -> openFilmInfo(p.part.title, p.series)
+        else -> openFilmInfo(p.part.fullName, p.series)
     }
 }
 
