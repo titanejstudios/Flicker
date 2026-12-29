@@ -1686,6 +1686,82 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
         player.restartWhenShown()
     }
 
+    // ---------------- YouTube, playing inside Flicker (YouTubePlayerPage) ----------------
+
+    var ytPlaying by mutableStateOf<com.titanejstudios.tuner.integrations.YouTube.Video?>(null)
+    /** What it's playing in, once that's ready (it moves between the page and full screen). */
+    var ytPlayer by mutableStateOf<YouTubePcPlayer?>(null)
+    /** It has the whole screen. */
+    var ytFull by mutableStateOf(false)
+
+    private var ytFullAt = 0L
+
+    /** F11. The video and the window around it can both hear the same press: it counts once. */
+    fun toggleYouTubeFull() {
+        if (heardAlready()) return
+        ytFull = !ytFull
+    }
+
+    /** Esc: out of full screen, else back to YouTube's page. */
+    fun escapeYouTube() {
+        if (heardAlready()) return
+        if (ytFull) ytFull = false else ytPlaying = null
+    }
+
+    private fun heardAlready(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - ytFullAt < 500) return true
+        ytFullAt = now
+        return false
+    }
+
+    fun playYouTube(v: com.titanejstudios.tuner.integrations.YouTube.Video) {
+        // (The PC has no YouTube for kids' profiles.)
+        if (kids) return say("YouTube isn't on this profile")
+        // One thing at a time.
+        endTimeshift()
+        stopWatching(save = true)
+        endPreview()
+        if (playingChannel != null) {
+            player.stop()
+            playingChannel = null
+        }
+        mini = false
+        if (secondScreen != null) leaveFull()
+        page = Page.YouTube
+        ytPlaying = v
+    }
+
+    private fun ytProfile(): String = profile?.name?.lowercase()?.trim().orEmpty()
+
+    private fun youTubeEntry(id: String): org.json.JSONObject? {
+        val a = config.youtubeShared.optJSONObject(ytProfile())?.optJSONArray("h") ?: return null
+        return (0 until a.length()).firstNotNullOfOrNull { i -> a.optJSONObject(i)?.takeIf { it.optJSONObject("v")?.optString("id") == id } }
+    }
+
+    /** Part-watched (here, or on a TV or phone): where to carry on from, else the start. */
+    fun youTubeResume(id: String): Float {
+        val e = youTubeEntry(id) ?: return 0f
+        val pos = e.optDouble("pos", 0.0).toFloat()
+        val len = e.optDouble("len", 0.0).toFloat()
+        return if (len > 60f && pos > 20f && pos < len - 30f) pos - 3f else 0f
+    }
+
+    /** Keeps [v]'s place, for this PC and (after the next sync) the TVs and phones. */
+    fun noteYouTube(v: com.titanejstudios.tuner.integrations.YouTube.Video, position: Float, length: Float) {
+        if (position < 15f || v.channel.isBlank() || ytProfile().isEmpty()) return
+        val before = youTubeEntry(v.id)
+        val now = System.currentTimeMillis()
+        val fresh = before == null || now - before.optLong("at") > 30 * 60_000L
+        config.noteYouTube(
+            ytProfile(), v.id,
+            org.json.JSONObject().put("v", com.titanejstudios.tuner.integrations.YouTube.videoJson(v)).put("at", now)
+                .put("pos", position.toDouble()).put("len", length.toDouble()).put("n", (before?.optInt("n") ?: 0) + if (fresh) 1 else 0),
+        )
+        listsVersion++
+        saveSoon()
+    }
+
     fun leaveFull() {
         secondScreen = null
         fullHere = false
@@ -2945,7 +3021,12 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
             }
             "youtube" -> {
                 val id = j.optString("id").ifBlank { return false }
-                openInBrowser("https://www.youtube.com/watch?v=$id")
+                playYouTube(
+                    com.titanejstudios.tuner.integrations.YouTube.Video(
+                        id, j.optString("title").ifBlank { "YouTube video" }, j.optString("channel"),
+                        j.optString("thumb").takeIf { it.startsWith("http") }, 0L, j.optString("cid").takeIf { it.startsWith("UC") },
+                    ),
+                )
             }
             else -> return false
         }

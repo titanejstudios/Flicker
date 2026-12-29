@@ -55,9 +55,15 @@ import kotlinx.coroutines.delay
 /** Started by Windows at sign-in: stay in the tray. */
 private var startInTray = false
 
+/** A YouTube video to open with (its id). */
+private var openYouTube: String? = null
+
 fun main(args: Array<String>) {
     val check = args.indexOf("--check-video")
     if (check >= 0 && check + 1 < args.size) kotlin.system.exitProcess(PcVideoCheck.run(args[check + 1]))
+    val browser = args.indexOf("--check-browser")
+    if (browser >= 0 && browser + 1 < args.size) kotlin.system.exitProcess(YouTubePcPlayer.check(args[browser + 1]))
+    openYouTube = args.indexOf("--youtube").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
     PcSpeed.appStartedAt = System.currentTimeMillis()
     startInTray = "--tray" in args
     // Finding the TV on the Wi-Fi (multicast) fails on Windows when Java tries IPv6 first.
@@ -216,6 +222,8 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
         if (config.googleRefresh != null) app.syncSoon(0)
         if (config.activeProfile == null && config.profiles.size > 1) app.askWhoIsWatching = true
         app.startLink()
+        // "Flicker --youtube <id>": straight to a video.
+        openYouTube?.let { app.playYouTube(com.titanejstudios.tuner.integrations.YouTube.Video(it, "YouTube video", "", null, 0L)) }
         app.checkForUpdate()
         delay(20_000)
         app.refreshComingSoon()
@@ -265,6 +273,11 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
         if (player.lastUrl != null) controlsBar.show()
         val watching = app.watching != null && !app.mini
         when {
+            app.ytPlaying != null && (e.key == Key.F11 || (e.key == Key.F && e.isCtrlPressed)) -> { app.toggleYouTubeFull(); true }
+            app.ytPlayer != null && (e.key == Key.Spacebar || e.key == Key.MediaPlayPause) -> { app.ytPlayer?.togglePause(); true }
+            app.ytPlayer != null && e.key == Key.DirectionLeft -> { app.ytPlayer?.skip(-10); true }
+            app.ytPlayer != null && e.key == Key.DirectionRight -> { app.ytPlayer?.skip(10); true }
+            app.ytPlaying != null && e.key == Key.Escape -> { app.escapeYouTube(); true }
             e.key == Key.F11 || (e.key == Key.F && e.isCtrlPressed) -> { toggleFullScreen(); true }
             e.key == Key.F1 || (e.key == Key.Slash && e.isShiftPressed && app.page != Page.Search && app.page != Page.Settings) -> { app.showKeys = !app.showKeys; true }
             e.key == Key.Escape && app.showKeys -> { app.showKeys = false; true }
@@ -299,6 +312,7 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
                 rememberWindow()
                 config.save()
                 app.stopWatching(save = true)
+                app.ytPlaying = null
                 app.player.stop()
                 app.playingChannel = null
                 app.mini = false
@@ -357,6 +371,29 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
                     )
                 }
             }
+        }
+    }
+    // YouTube full screen: its player moves to a borderless window over the whole screen, and back again.
+    val ytPlayer = app.ytPlayer
+    if (app.ytFull && ytPlayer != null) {
+        val r = remember {
+            mainWindowRef[0]?.graphicsConfiguration?.bounds
+                ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.bounds
+        }
+        Window(
+            onCloseRequest = { app.ytFull = false },
+            state = rememberWindowState(
+                placement = if (PcSystem.isLinux) WindowPlacement.Fullscreen else WindowPlacement.Floating,
+                position = androidx.compose.ui.window.WindowPosition(r.x.dp, r.y.dp),
+                size = DpSize(r.width.dp, r.height.dp),
+            ),
+            title = "Flicker – YouTube",
+            icon = icon,
+            undecorated = true,
+            alwaysOnTop = true,
+            onKeyEvent = onKey,
+        ) {
+            androidx.compose.ui.awt.SwingPanel(background = Color.Black, factory = { ytPlayer.panel }, modifier = Modifier.fillMaxSize())
         }
     }
     // The mini player: a small window that stays on top of everything.

@@ -401,6 +401,28 @@ class Config {
     var youtubeShared: JSONObject get() = more.optJSONObject("ytShared") ?: JSONObject(); set(v) { more.put("ytShared", v) }
 
     /** Last time's YouTube lists (subscriptions, live, trending…), so the page fills at once. */
+    /** YouTube: the next video starts by itself at the end. */
+    var ytAutoplay: Boolean get() = more.optBoolean("ytAutoplay", true); set(v) { more.put("ytAutoplay", v) }
+
+    /** What each profile's watched on YouTube on this PC, by profile name (the TVs and phones pick it up). */
+    val youtubeHere: JSONObject get() = more.optJSONObject("ytHere") ?: JSONObject()
+
+    /** [entry] (a video, when, how far and how many times) goes to the front of [profile]'s list, here and in what's shared. */
+    fun noteYouTube(profile: String, id: String, entry: JSONObject) {
+        fun front(old: org.json.JSONArray?, max: Int) = org.json.JSONArray().apply {
+            put(entry)
+            for (i in 0 until (old?.length() ?: 0)) old!!.optJSONObject(i)?.takeIf { it.optJSONObject("v")?.optString("id") != id && length() < max }?.let { put(it) }
+        }
+        val here = youtubeHere
+        here.put(profile, front(here.optJSONArray(profile), 60))
+        more.put("ytHere", here)
+        val shared = youtubeShared
+        val mine = shared.optJSONObject(profile) ?: JSONObject()
+        mine.put("h", front(mine.optJSONArray("h"), 100))
+        shared.put(profile, mine)
+        youtubeShared = shared
+    }
+
     fun ytCache(key: String): String? = more.optJSONObject("ytCache")?.optString(key)?.takeIf { it.isNotBlank() }
     fun setYtCache(key: String, value: String) {
         val o = more.optJSONObject("ytCache") ?: JSONObject()

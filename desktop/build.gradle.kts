@@ -90,6 +90,8 @@ dependencies {
     implementation("net.sf.kxml:kxml2:2.3.0")
     // Video: VLC's engine (plays almost anything). Needs VLC installed on the PC.
     implementation("uk.co.caprica:vlcj:4.8.3")
+    // YouTube's own player needs a web browser: Chromium, fetched the first time it's used (see YouTubeBrowser).
+    implementation("me.friwi:jcefmaven:152.0.6")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
     // Finding the TV and phone on the Wi-Fi (the same "linked devices" as the TV app).
     implementation("org.jmdns:jmdns:3.5.9")
@@ -104,6 +106,8 @@ tasks.named("compileTestKotlin") { dependsOn(copyShared, generateKeys) }
 compose.desktop {
     application {
         mainClass = "com.titanejstudios.tuner.desktop.MainKt"
+        // The built-in browser looks into Java's windows to put itself inside them.
+        jvmArgs("--add-exports=java.base/java.lang=ALL-UNNAMED", "--add-exports=java.desktop/sun.awt=ALL-UNNAMED", "--add-exports=java.desktop/sun.java2d=ALL-UNNAMED")
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Flicker"

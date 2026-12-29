@@ -21,6 +21,14 @@ class DesktopTest {
     }
 
     @Test
+    fun youTubesPageOnlyTakesAVideosId() {
+        val p = YouTubePcPlayer.youTubePage("abc-_1');alert(1)//", 42, 7)
+        assertTrue("videoId:'abc-_1alert1'" in p)
+        assertTrue("start:42" in p)
+        assertFalse("alert(" in p)
+    }
+
+    @Test
     fun knowsTheSteamDeckFromAPc() {
         assertTrue(PcSystem.isLinux("Linux"))
         assertFalse(PcSystem.isLinux("Windows 11"))

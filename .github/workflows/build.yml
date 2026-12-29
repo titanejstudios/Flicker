@@ -233,6 +233,57 @@ jobs:
           if (Select-String -Path $log -Pattern "  CRASH  |Exception in thread" -CaseSensitive -Quiet) { throw "Something went wrong while it was open (see the log above)" }
           Write-Host "Flicker opened and kept running ✓"
 
+      - name: Check the built-in browser (for YouTube) plays a video
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse desktop/build/compose/binaries -Filter Flicker.exe | Select-Object -First 1
+          $log = Join-Path $env:USERPROFILE ".tuner\flicker.log"
+          # A short VP9 clip (what YouTube uses), kept with the tests.
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList "--check-browser $((Resolve-Path desktop/src/test/resources/clip.webm).Path)" -PassThru
+          $done = $p.WaitForExit(300000)
+          Get-Content $log -Tail 25
+          if (-not $done) { Stop-Process -Id $p.Id -Force; throw "The built-in browser got stuck" }
+          if (-not (Select-String -Path $log -Pattern "Browser check: OK" -Quiet)) { throw "The built-in browser didn't play" }
+          # Then in Flicker itself: the page, full screen (F11) and back (Esc).
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Picture($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+            # Full screen: black in the very corner (the desktop, or a title bar, is never quite that).
+            $c = $bmp.GetPixel(3, 3); $script:full = ($c.R + $c.G + $c.B) -lt 12
+            Write-Host "${name}: full screen $script:full"
+          }
+          $wrong = ""
+          $env:FLICKER_CHECK_CLIP = (Resolve-Path desktop/src/test/resources/clip.webm).Path
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList "--youtube check" -PassThru
+          Start-Sleep -Seconds 25
+          Picture "win-1-page"
+          if ($script:full -ne $false) { $wrong += "win-1-page " }
+          $shell = New-Object -ComObject WScript.Shell
+          $shell.AppActivate("Flicker") | Out-Null; Start-Sleep -Seconds 1
+          [System.Windows.Forms.SendKeys]::SendWait("{F11}"); Start-Sleep -Seconds 5
+          Picture "win-2-full"
+          if ($script:full -ne $true) { $wrong += "win-2-full " }
+          [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep -Seconds 5
+          Picture "win-3-back"
+          if ($script:full -ne $false) { $wrong += "win-3-back " }
+          # The same from the video itself, once it's been clicked.
+          Add-Type -Namespace Win -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, int e);'
+          function Click($x, $y) { [Win.Mouse]::SetCursorPos($x, $y) | Out-Null; [Win.Mouse]::mouse_event(2, 0, 0, 0, 0); [Win.Mouse]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Seconds 1 }
+          Click 500 400
+          [System.Windows.Forms.SendKeys]::SendWait("{F11}"); Start-Sleep -Seconds 5
+          Picture "win-4-full-from-video"
+          if ($script:full -ne $true) { $wrong += "win-4-full-from-video " }
+          Click 500 400
+          [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep -Seconds 5
+          Picture "win-5-back-from-video"
+          if ($script:full -ne $false) { $wrong += "win-5-back-from-video " }
+          Get-Content $log -Tail 40
+          if ($p.HasExited) { throw "Flicker closed by itself on YouTube's page" }
+          Stop-Process -Id $p.Id -Force
+          if ($wrong) { throw "Full screen went wrong at: $wrong" }
+
       - name: Keep the installer (download from this run's Artifacts)
         uses: actions/upload-artifact@v5
         with:

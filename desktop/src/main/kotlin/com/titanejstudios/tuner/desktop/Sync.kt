@@ -66,6 +66,10 @@ class Sync(private val config: Config) {
         if (config.vodHiddenAt > 0) sections.put("vodcats", JSONObject().put("at", config.vodHiddenAt).put("ids", JSONArray(config.vodHidden.toList())))
         // This PC's own 4K checks too.
         if (config.channelQualityJson.length > 2) sections.put("chanq", JSONObject().put("data", config.channelQualityJson))
+        // What's been watched on YouTube here (the sign-in and the rest stay the TV's to share).
+        config.youtubeHere.takeIf { it.length() > 0 }?.let { h ->
+            sections.put("youtube", JSONObject().apply { for (k in h.keys()) put(k, JSONObject().put("h", h.optJSONArray(k))) })
+        }
         // Shared settings (reminders, subtitle size…): see PcPrefs.
         PcPrefs.json(config).takeIf { it.length() > 0 }?.let { sections.put("prefs", it) }
         // How the channel list is arranged (category order, hidden, renamed…), shared in the house.
@@ -303,7 +307,7 @@ class Sync(private val config: Config) {
                     }
                 }
             }
-            // Each profile's YouTube sign-in (read-only), by profile name.
+            // Each profile's YouTube sign-in, by profile name.
             sections.optJSONObject("youtube")?.let { y ->
                 val tokens = HashMap(config.youtubeTokens)
                 for (k in y.keys()) y.optJSONObject(k)?.optString("tok")?.takeIf { it.isNotBlank() && it != "null" }?.let { tokens[k] = it }
