@@ -1694,6 +1694,16 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     /** It has the whole screen. */
     var ytFull by mutableStateOf(false)
 
+    private var ytFullAt = 0L
+
+    /** F11. The video and the window around it can both hear the same press: it counts once. */
+    fun toggleYouTubeFull() {
+        val now = System.currentTimeMillis()
+        if (now - ytFullAt < 500) return
+        ytFullAt = now
+        ytFull = !ytFull
+    }
+
     fun playYouTube(v: com.titanejstudios.tuner.integrations.YouTube.Video) {
         // (The PC has no YouTube for kids' profiles.)
         if (kids) return say("YouTube isn't on this profile")

@@ -96,6 +96,7 @@ xdotool key F11; sleep 4; picture youtube-2-key; full youtube-2-key
 xdotool key Escape; sleep 4; picture youtube-3-back
 xdotool mousemove 286 990 click 1; sleep 4; picture youtube-4-button; full youtube-4-button
 xdotool mousemove 640 500 click 1; sleep 1; xdotool key F11; sleep 4; picture youtube-5-from-video
+[ "$(magick "$out/youtube-5-from-video.png" -crop 4x4+600+4 +repage -resize 1x1! -depth 8 -format '%[hex:u.p{0,0}]' info: | cut -c1-6)" != 000000 ] || trouble "F11 on the video didn't leave full screen"
 xdotool mousemove 500 500 click 1; sleep 1; xdotool key F11; sleep 4; picture youtube-6-full-from-video; full youtube-6-full-from-video
 kill -0 $pid 2>/dev/null || trouble "Flicker closed by itself on YouTube's page"
 if grep -qE "  CRASH  |Crash:|Problem in the window|Exception in thread" "$log" "$out/output.txt"; then trouble "Something went wrong on YouTube's page"; fi
