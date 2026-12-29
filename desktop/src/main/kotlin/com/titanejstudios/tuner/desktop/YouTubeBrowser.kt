@@ -12,6 +12,7 @@ import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.callback.CefCallback
 import org.cef.handler.CefDisplayHandlerAdapter
+import org.cef.handler.CefFocusHandler
 import org.cef.handler.CefFocusHandlerAdapter
 import org.cef.handler.CefKeyboardHandler
 import org.cef.handler.CefKeyboardHandlerAdapter
@@ -122,11 +123,27 @@ class YouTubePcPlayer(
                 return true
             }
         })
-        // Clicked: Java lets go of the keyboard, or the two both think they've got it and the next key goes nowhere.
         client.addFocusHandler(object : CefFocusHandlerAdapter() {
             private var has = false
+
+            // Linux: Flicker keeps the keyboard (keys sent to the browser there never arrive), and works the video itself.
+            override fun onSetFocus(browser: CefBrowser?, source: CefFocusHandler.FocusSource?): Boolean = PcSystem.isLinux
+
             override fun onGotFocus(browser: CefBrowser?) {
-                AppLog.info("DBG focus has=$has")
+                AppLog.info("DBG got focus")
+                if (PcSystem.isLinux) {
+                    browser?.setFocus(false)
+                    SwingUtilities.invokeLater {
+                        val w = SwingUtilities.getWindowAncestor(panel) ?: return@invokeLater
+                        val to = w.mostRecentFocusOwner ?: w
+                        AppLog.info("DBG back to $to")
+                        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().clearGlobalFocusOwner()
+                        w.requestFocus()
+                        to.requestFocus()
+                    }
+                    return
+                }
+                // Java lets go of the keyboard, or the two both think they've got it.
                 if (has) return
                 has = true
                 java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().clearGlobalFocusOwner()
@@ -134,7 +151,6 @@ class YouTubePcPlayer(
             }
 
             override fun onTakeFocus(browser: CefBrowser?, next: Boolean) {
-                AppLog.info("DBG take focus")
                 has = false
             }
         })
@@ -219,12 +235,9 @@ class YouTubePcPlayer(
 
     private fun js(code: String) = runCatching { browser?.let { it.executeJavaScript(code, it.url, 0) } }
 
-    /** It's moved between the page and full screen: the keyboard goes with it. */
-    fun moved() {
-        AppLog.info("DBG moved")
-        browser?.setFocus(false)
-        browser?.setFocus(true)
-    }
+    /** Space, ← and → when Flicker has the keyboard. */
+    fun togglePause() = js("if(window.P){P.getPlayerState()==1?P.pauseVideo():P.playVideo()}else if(window.v){v.paused?v.play():v.pause()}")
+    fun skip(seconds: Int) = js("if(window.P)P.seekTo(Math.max(0,P.getCurrentTime()+($seconds)),true);else if(window.v)v.currentTime+=($seconds)")
 
     fun leaveFull() = js("if(document.fullscreenElement)document.exitFullscreen()")
 

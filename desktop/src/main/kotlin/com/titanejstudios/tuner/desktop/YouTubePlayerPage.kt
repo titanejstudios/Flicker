@@ -86,8 +86,6 @@ fun YouTubePlayerPage(app: AppState, v: YouTube.Video, recommended: List<YouTube
     }
     LaunchedEffect(app.ytFull) {
         if (!app.ytFull) player?.leaveFull()
-        delay(500)
-        player?.moved()
     }
 
     var channel by remember(v.id) { mutableStateOf<List<YouTube.Video>>(emptyList()) }

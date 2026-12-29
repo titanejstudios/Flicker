@@ -275,6 +275,9 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
         val watching = app.watching != null && !app.mini
         when {
             app.ytPlaying != null && (e.key == Key.F11 || (e.key == Key.F && e.isCtrlPressed)) -> { app.toggleYouTubeFull(); true }
+            app.ytPlayer != null && (e.key == Key.Spacebar || e.key == Key.MediaPlayPause) -> { app.ytPlayer?.togglePause(); true }
+            app.ytPlayer != null && e.key == Key.DirectionLeft -> { app.ytPlayer?.skip(-10); true }
+            app.ytPlayer != null && e.key == Key.DirectionRight -> { app.ytPlayer?.skip(10); true }
             app.ytPlaying != null && e.key == Key.Escape -> { if (app.ytFull) app.ytFull = false else app.ytPlaying = null; true }
             e.key == Key.F11 || (e.key == Key.F && e.isCtrlPressed) -> { toggleFullScreen(); true }
             e.key == Key.F1 || (e.key == Key.Slash && e.isShiftPressed && app.page != Page.Search && app.page != Page.Settings) -> { app.showKeys = !app.showKeys; true }
