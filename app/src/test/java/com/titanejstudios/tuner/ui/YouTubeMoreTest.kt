@@ -69,6 +69,7 @@ class YouTubeMoreTest {
     }
 
     private fun settle() {
+        compose.waitForIdle()
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
     }
