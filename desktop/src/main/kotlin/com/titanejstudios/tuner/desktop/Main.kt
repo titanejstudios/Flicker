@@ -58,6 +58,8 @@ private var startInTray = false
 fun main(args: Array<String>) {
     val check = args.indexOf("--check-video")
     if (check >= 0 && check + 1 < args.size) kotlin.system.exitProcess(PcVideoCheck.run(args[check + 1]))
+    val browser = args.indexOf("--check-browser")
+    if (browser >= 0 && browser + 1 < args.size) kotlin.system.exitProcess(YouTubePcPlayer.check(args[browser + 1]))
     PcSpeed.appStartedAt = System.currentTimeMillis()
     startInTray = "--tray" in args
     // Finding the TV on the Wi-Fi (multicast) fails on Windows when Java tries IPv6 first.
@@ -206,6 +208,14 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
         exitApplication()
     }
     LaunchedEffect(player.ready) { if (player.ready) controlsBar.install() }
+    // YouTube full screen: this window fills the screen (the browser can't move to another one).
+    val beforeFull = remember { arrayOf(windowState.placement) }
+    LaunchedEffect(app.ytFull) {
+        if (app.ytFull) {
+            beforeFull[0] = windowState.placement
+            windowState.placement = WindowPlacement.Fullscreen
+        } else if (windowState.placement == WindowPlacement.Fullscreen) windowState.placement = beforeFull[0]
+    }
     LaunchedEffect(Unit) {
         player.onFinished { app.finished() }
         player.onFailed { app.wontPlay() }
@@ -265,6 +275,8 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
         if (player.lastUrl != null) controlsBar.show()
         val watching = app.watching != null && !app.mini
         when {
+            app.ytPlaying != null && (e.key == Key.F11 || (e.key == Key.F && e.isCtrlPressed)) -> { app.ytFull = !app.ytFull; true }
+            app.ytPlaying != null && e.key == Key.Escape -> { if (app.ytFull) app.ytFull = false else app.ytPlaying = null; true }
             e.key == Key.F11 || (e.key == Key.F && e.isCtrlPressed) -> { toggleFullScreen(); true }
             e.key == Key.F1 || (e.key == Key.Slash && e.isShiftPressed && app.page != Page.Search && app.page != Page.Settings) -> { app.showKeys = !app.showKeys; true }
             e.key == Key.Escape && app.showKeys -> { app.showKeys = false; true }
@@ -299,6 +311,7 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
                 rememberWindow()
                 config.save()
                 app.stopWatching(save = true)
+                app.ytPlaying = null
                 app.player.stop()
                 app.playingChannel = null
                 app.mini = false
@@ -399,7 +412,7 @@ private fun Shell(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Un
             .dropFiles(app).noticeActivity(app)
     ) {
         Row(Modifier.fillMaxSize()) {
-            if (!fullScreen) NavRail(app)
+            if (!fullScreen && !app.ytFull) NavRail(app)
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 when {
                     app.watching != null && !app.mini -> PlayerPage(app, fullScreen, toggleFullScreen)

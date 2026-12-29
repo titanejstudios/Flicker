@@ -52,8 +52,8 @@ import kotlinx.coroutines.withContext
  * YouTube on the PC, laid out like the TV's: Home (live on your channels, new from your
  * subscriptions, trending in the UK by topic), Subscriptions (your channels – a dot on any with
  * something new since you last looked), Library (liked videos and playlists), and a page for each
- * video. Uses the YouTube sign-in from your TV for this profile, or the built-in key. Videos play in
- * your browser: YouTube doesn't allow playing them inside other apps on a PC.
+ * video. Uses the YouTube sign-in from your TV for this profile, or the built-in key. Videos play
+ * here in YouTube's own player (see YouTubeBrowser), or in your browser.
  */
 @Composable
 fun YouTubePage(app: AppState) {
@@ -110,7 +110,7 @@ fun YouTubePage(app: AppState) {
     val knowsFavourites = history.any { w -> subs.any { it.id == w.video.channelId } }
 
     suspend fun access(): String? = token?.let { t -> withContext(Dispatchers.IO) { runCatching { app.sync.drive.refresh(t).access }.getOrNull() } }
-    fun watch(v: YouTube.Video) = openInBrowser("https://www.youtube.com/watch?v=${v.id}")
+    fun watch(v: YouTube.Video) = app.playYouTube(v)
 
     LaunchedEffect(token, profileName) {
         val a = access() ?: run {
@@ -240,6 +240,11 @@ fun YouTubePage(app: AppState) {
             app.config.youtubeSeenBase = System.currentTimeMillis()
             app.config.save()
         }
+    }
+
+    app.ytPlaying?.let { v ->
+        YouTubePlayerPage(app, v, recs, watchedIds, ::access, onAbout = { open = v; app.ytPlaying = null })
+        return
     }
 
     open?.let { v ->
@@ -499,6 +504,10 @@ private fun YouTubeVideoPage(
     var more by remember(v0.id) { mutableStateOf<List<YouTube.Video>>(emptyList()) }
     var like by remember(v0.id) { mutableStateOf<List<YouTube.Video>?>(null) }
     var looking by remember(v0.id) { mutableStateOf(false) }
+    var comments by remember(v0.id) { mutableStateOf<List<YouTube.Comment>?>(null) }
+    LaunchedEffect(v0.id) {
+        if (key != null && !app.kids) comments = withContext(Dispatchers.IO) { runCatching { YouTube.comments(v0.id, key) }.getOrNull() }
+    }
     LaunchedEffect(v0.id) {
         val a = if (key == null) access() else null
         details = withContext(Dispatchers.IO) { runCatching { YouTube.details(v0.id, key, a) }.getOrNull() }
@@ -510,7 +519,7 @@ private fun YouTubeVideoPage(
         item { Pill("← Back to YouTube", onClick = onBack) }
         item {
             Row(verticalAlignment = Alignment.Top) {
-                Box(Modifier.width(520.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(PanelLight).clickable { openInBrowser("https://www.youtube.com/watch?v=${v.id}") }) {
+                Box(Modifier.width(520.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(PanelLight).clickable { app.playYouTube(v) }) {
                     v.thumb?.let { NetImage(it, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                 }
                 Spacer(Modifier.width(24.dp))
@@ -523,7 +532,8 @@ private fun YouTubeVideoPage(
                         color = Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
-                        Pill("▶ Watch on YouTube", selected = true) { openInBrowser("https://www.youtube.com/watch?v=${v.id}") }
+                        Pill(if (app.youTubeResume(v.id) > 0f) "▶ Carry on watching" else "▶ Play", selected = true) { app.playYouTube(v) }
+                        Pill("Open in my browser") { openInBrowser("https://www.youtube.com/watch?v=${v.id}") }
                         v.channelId?.let { cid -> Pill("📺 ${v.channel.take(28)}") { openInBrowser("https://www.youtube.com/channel/$cid") } }
                     }
                     d?.description?.takeIf { it.isNotBlank() }?.let {
@@ -550,6 +560,19 @@ private fun YouTubeVideoPage(
                 }
             } else if (l.isEmpty()) Text("Nothing similar found", color = Soft, fontSize = 14.sp)
             else VideoRowPc("More like this", l, onClick = onOpen)
+        }
+        val c = comments
+        if (c != null) {
+            item { SectionTitle(if (c.isEmpty()) "No comments (or they're turned off)" else "Top comments") }
+            items(c.size) { i ->
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(PanelLight).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Text(
+                        listOf(c[i].author, YouTube.age(c[i].at), if (c[i].likes > 0) "👍 " + YouTube.viewsLabel(c[i].likes).removeSuffix(" views") else "").filter { it.isNotBlank() }.joinToString(" · "),
+                        color = Soft, fontSize = 12.sp,
+                    )
+                    Text(c[i].text, color = Color.White, fontSize = 14.sp, maxLines = 12, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
     }
 }

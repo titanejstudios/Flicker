@@ -274,7 +274,7 @@ object LinkSync {
             yt.put(
                 p.name.lowercase().trim(),
                 JSONObject().put("h", newest).put("l", l).put("lat", store.ytData("later_at", p.id)?.toLongOrNull() ?: 0L)
-                    // The profile's YouTube sign-in (read-only), so every device has it without signing in again.
+                    // The profile's YouTube sign-in, so every device has it without signing in again.
                     .put("tok", store.ytRefreshOf(p.id)).put("em", store.ytEmailOf(p.id)).put("tat", tokAt)
                     // Its recommendations, so a device that's just started has them straight away.
                     .put("rec", store.ytRecsOf(p.id)).put("rat", store.ytRecsAtOf(p.id)),

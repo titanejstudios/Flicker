@@ -4,7 +4,7 @@
 # Run inside archlinux with the .AppImage's folder at /work and this folder at /scripts.
 set -euo pipefail
 pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xauth openbox xdotool imagemagick ffmpeg python mesa libglvnd \
-  fontconfig ttf-dejavu noto-fonts-emoji libx11 libxext libxi libxrender libxtst libxrandr alsa-lib pulseaudio procps-ng > /dev/null
+  fontconfig ttf-dejavu noto-fonts-emoji libx11 libxext libxi libxrender libxtst libxrandr alsa-lib pulseaudio procps-ng nss nspr at-spi2-core cups libxkbcommon libxcomposite libxdamage libxfixes pango cairo dbus > /dev/null
 out=/work/check; mkdir -p "$out"
 export DISPLAY=:9 LIBGL_ALWAYS_SOFTWARE=1 HOME=/root APPIMAGE_EXTRACT_AND_RUN=1
 # (Its RANDR part says the screen is 1280x1024 whatever size it really is, so it is left out.)
@@ -30,6 +30,16 @@ for i in $(seq 5); do
 done
 echo "$bad of 5 went wrong"; [ "$bad" = 0 ] || exit 1
 grep -q "Using the VLC engine in" "$log" || { echo "It didn't use the VLC inside it"; exit 1; }
+
+echo "== The built-in browser (for YouTube): a video like YouTube's own"
+ffmpeg -v error -i "test clip.ts" -t 12 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 1M -c:a libopus clip.webm
+"$app" --check-browser "http://127.0.0.1:8123/clip.webm" > "$out/browser.txt" 2>&1 & bpid=$!
+for _ in $(seq 200); do grep -q "Browser check" "$out/browser.txt" && break; kill -0 $bpid 2>/dev/null || break; sleep 1; done
+wait $bpid || { tail -60 "$out/browser.txt"; tail -30 "$log"; echo "The built-in browser didn't play"; exit 1; }
+tail -5 "$out/browser.txt"
+# YouTube itself often turns away GitHub's machines, so this one's only for information.
+timeout 90 "$app" --check-browser "jNQXAC9IVRw" > "$out/youtube.txt" 2>&1 & sleep 25; import -window root "$out/youtube.png" || true; wait $! || true
+grep "Browser check" "$out/youtube.txt" || tail -5 "$out/youtube.txt"
 
 echo "== Flicker itself, with a playlist of two test channels"
 printf '#EXTM3U\n#EXTINF:-1 group-title="Test",Test One\nhttp://127.0.0.1:8123/test%%20clip.ts\n#EXTINF:-1 group-title="Test",Test Two\nhttp://127.0.0.1:8123/test%%20clip.ts?2\n' > test.m3u

@@ -406,7 +406,7 @@ fun SearchPage(app: AppState) {
             item { SectionTitle("YouTube") }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(youtube, key = { it.id }) { v -> WideTile(v.title, v.thumb, v.channel) { openInBrowser("https://www.youtube.com/watch?v=${v.id}") } }
+                    items(youtube, key = { it.id }) { v -> WideTile(v.title, v.thumb, v.channel) { app.playYouTube(v) } }
                 }
             }
         }
