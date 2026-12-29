@@ -33,7 +33,7 @@ echo "$bad of 5 went wrong"; [ "$bad" = 0 ] || exit 1
 grep -q "Using the VLC engine in" "$log" || { echo "It didn't use the VLC inside it"; exit 1; }
 
 echo "== The built-in browser (for YouTube): a video like YouTube's own"
-ffmpeg -v error -i "test clip.ts" -t 12 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 1M -c:a libopus clip.webm
+ffmpeg -v error -stream_loop 3 -i "test clip.ts" -t 60 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 1M -c:a libopus clip.webm
 "$app" --check-browser /tmp/clip.webm > "$out/browser.txt" 2>&1 & bpid=$!
 sleep 14; import -window root "$out/8-browser.png" || true
 for _ in $(seq 200); do grep -q "Browser check" "$out/browser.txt" && break; kill -0 $bpid 2>/dev/null || break; sleep 1; done
@@ -90,4 +90,5 @@ xdotool key F11; sleep 5; picture youtube-2-full
 xdotool mousemove 640 400 click 1; sleep 1; xdotool key Escape; sleep 5; picture youtube-3-back
 kill -0 $pid 2>/dev/null || trouble "Flicker closed by itself on YouTube's page"
 if grep -qE "  CRASH  |Crash:|Problem in the window|Exception in thread" "$log" "$out/output.txt"; then trouble "Something went wrong on YouTube's page"; fi
+for p in youtube-1-page youtube-2-full youtube-3-back; do n="$(colours $p)"; echo "$p: $n colours"; [ "$n" -gt 5 ] || trouble "The video isn't there in $p"; done
 echo "YouTube's page works ✓"

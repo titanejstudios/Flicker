@@ -63,9 +63,14 @@ fun YouTubePlayerPage(app: AppState, v: YouTube.Video, recommended: List<YouTube
     DisposableEffect(player) {
         onDispose {
             save()
+            player?.close()
+        }
+    }
+    // Leaving the page (not just the player arriving, which the one above also hears about).
+    DisposableEffect(Unit) {
+        onDispose {
             app.ytFull = false
             app.ytPlaying = null
-            player?.close()
         }
     }
     LaunchedEffect(player, v.id) {
