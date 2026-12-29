@@ -123,9 +123,10 @@ class YouTubePcPlayer(
                 return true
             }
         })
-        // Flicker keeps the keyboard, even once the video's been clicked: keys that go to the browser
-        // don't reliably come back (Esc couldn't leave full screen). Flicker works the video instead.
-        client.addFocusHandler(object : CefFocusHandlerAdapter() {
+        // Linux: Flicker keeps the keyboard, even once the video's been clicked – keys that go to the
+        // browser there never arrive (Esc couldn't leave full screen) – and works the video itself.
+        // Windows: the video gets the keys once it's clicked, and passes Esc and F11 back (below).
+        if (PcSystem.isLinux) client.addFocusHandler(object : CefFocusHandlerAdapter() {
             override fun onSetFocus(browser: CefBrowser?, source: CefFocusHandler.FocusSource?): Boolean = true
 
             override fun onGotFocus(browser: CefBrowser?) {
@@ -142,7 +143,7 @@ class YouTubePcPlayer(
         // Any keys the web page does get: Esc and F11 still have to work.
         client.addKeyboardHandler(object : CefKeyboardHandlerAdapter() {
             override fun onPreKeyEvent(browser: CefBrowser?, e: CefKeyboardHandler.CefKeyEvent?, shortcut: BoolRef?): Boolean {
-                AppLog.info("DBG key ${e?.type} ${e?.windows_key_code} ${e?.native_key_code}")
+                if (System.getenv("FLICKER_CHECK_CLIP") != null) AppLog.info("Key on the video: ${e?.type} ${e?.windows_key_code}")
                 if (e == null || e.type != CefKeyboardHandler.CefKeyEvent.EventType.KEYEVENT_RAWKEYDOWN) return false
                 when (e.windows_key_code) {
                     27 -> SwingUtilities.invokeLater { onEscape() }
