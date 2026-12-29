@@ -144,6 +144,7 @@ jobs:
   # Flicker for Windows: built on a Windows machine (installers can only be made there).
   # A separate build, so a problem here never stops the TV app.
   windows:
+    needs: build
     runs-on: windows-latest
     env:
       # The same keys as the TV app (sync sign-in, film info, YouTube).
@@ -249,11 +250,9 @@ jobs:
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
             [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
-            $bmp.Save("$pwd\$name.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
             # Full screen: black in the very corner (the desktop, or a title bar, is never quite that).
             $c = $bmp.GetPixel(3, 3); $script:full = ($c.R + $c.G + $c.B) -lt 12
             Write-Host "${name}: full screen $script:full"
-            Write-Host "IMG $name $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\$name.jpg")))"
           }
           $wrong = ""
           $env:FLICKER_CHECK_CLIP = (Resolve-Path desktop/src/test/resources/clip.webm).Path
@@ -300,6 +299,7 @@ jobs:
   # Flicker for the Steam Deck (and other Linux PCs): one .AppImage file with Java and VLC inside.
   # A separate build, so a problem here never stops the TV or Windows apps.
   steamdeck:
+    needs: build
     runs-on: ubuntu-latest
     env:
       # The same keys as the TV app (sync sign-in, film info, YouTube).

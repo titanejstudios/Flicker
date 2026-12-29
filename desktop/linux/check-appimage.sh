@@ -13,8 +13,7 @@ openbox & sleep 1
 pulseaudio --start --exit-idle-time=-1 || true
 app=/work/Flicker-SteamDeck.AppImage
 log=$HOME/.tuner/flicker.log
-finish() { for p in "$out"/youtube*.png "$out"/[1-9]*.png; do [ -e "$p" ] || continue; echo "IMG $(basename $p) $(magick "$p" -quality 55 jpg:- | base64 -w0)"; done
-  cp "$log" "$out/flicker.log" 2>/dev/null || true; cp "$HOME/.tuner/video-check.png" "$out/" 2>/dev/null || true; chmod -R a+rwX "$out"; }
+finish() { cp "$log" "$out/flicker.log" 2>/dev/null || true; cp "$HOME/.tuner/video-check.png" "$out/" 2>/dev/null || true; chmod -R a+rwX "$out"; }
 trap finish EXIT
 
 # A test channel like the real ones: H.264 and AAC in a transport stream, over the web.
@@ -26,7 +25,7 @@ echo "== Video from the web"; "$app" --check-video "http://127.0.0.1:8123/test%2
 echo "== Video from a file"; "$app" --check-video "/tmp/test clip.ts"
 echo "== Again and again, in case it only goes wrong sometimes"
 bad=0
-for i in $(seq 1); do
+for i in $(seq 5); do
   "$app" --check-video "/tmp/test clip.ts" > "$out/again.txt" 2>&1 || { bad=$((bad + 1)); echo "Run $i went wrong:"; tail -15 "$out/again.txt"; }
 done
 echo "$bad of 5 went wrong"; [ "$bad" = 0 ] || exit 1
@@ -92,13 +91,13 @@ sleep 22; picture youtube-1-page
 # Full screen: black above the video at the very top of the screen, not a title bar.
 full() { local c; c="$(magick "$out/$1.png" -crop 4x4+600+4 +repage -resize 1x1! -depth 8 -format '%[hex:u.p{0,0}]' info:)"; echo "$1: the top is $c"; [ "${c:0:6}" = 000000 ] || trouble "$1 isn't full screen"; }
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Flicker$' | tail -1)" || true
-echo "$(date +%T) test key" >> "$log"; xdotool key F11; sleep 4; picture youtube-2-key; full youtube-2-key
-echo "$(date +%T) test key" >> "$log"; xdotool key Escape; sleep 4; picture youtube-3-back
+xdotool key F11; sleep 4; picture youtube-2-key; full youtube-2-key
+xdotool key Escape; sleep 4; picture youtube-3-back
 xdotool mousemove 286 990 click 1; sleep 4; picture youtube-4-button; full youtube-4-button
-xdotool mousemove 640 500 click 1; sleep 1; echo "$(date +%T) test key" >> "$log"; xdotool key F11; sleep 4; picture youtube-5-from-video
+xdotool mousemove 640 500 click 1; sleep 1; xdotool key F11; sleep 4; picture youtube-5-from-video
 [ "$(magick "$out/youtube-5-from-video.png" -crop 4x4+600+4 +repage -resize 1x1! -depth 8 -format '%[hex:u.p{0,0}]' info: | cut -c1-6)" != 000000 ] || trouble "F11 on the video didn't leave full screen"
-xdotool mousemove 500 500 click 1; sleep 1; echo "$(date +%T) test key" >> "$log"; xdotool key F11; sleep 4; picture youtube-6-full-from-video; full youtube-6-full-from-video
-xdotool mousemove 640 500 click 1; sleep 1; echo "$(date +%T) test key" >> "$log"; xdotool key Escape; sleep 4; picture youtube-7-esc-from-video
+xdotool mousemove 500 500 click 1; sleep 1; xdotool key F11; sleep 4; picture youtube-6-full-from-video; full youtube-6-full-from-video
+xdotool mousemove 640 500 click 1; sleep 1; xdotool key Escape; sleep 4; picture youtube-7-esc-from-video
 [ "$(magick "$out/youtube-7-esc-from-video.png" -crop 4x4+600+4 +repage -resize 1x1! -depth 8 -format '%[hex:u.p{0,0}]' info: | cut -c1-6)" != 000000 ] || trouble "Esc on the video didn't leave full screen"
 kill -0 $pid 2>/dev/null || trouble "Flicker closed by itself on YouTube's page"
 if grep -qE "  CRASH  |Crash:|Problem in the window|Exception in thread" "$log" "$out/output.txt"; then trouble "Something went wrong on YouTube's page"; fi
