@@ -98,6 +98,8 @@ xdotool mousemove 286 990 click 1; sleep 4; picture youtube-4-button; full youtu
 xdotool mousemove 640 500 click 1; sleep 1; xdotool key F11; sleep 4; picture youtube-5-from-video
 [ "$(magick "$out/youtube-5-from-video.png" -crop 4x4+600+4 +repage -resize 1x1! -depth 8 -format '%[hex:u.p{0,0}]' info: | cut -c1-6)" != 000000 ] || trouble "F11 on the video didn't leave full screen"
 xdotool mousemove 500 500 click 1; sleep 1; xdotool key F11; sleep 4; picture youtube-6-full-from-video; full youtube-6-full-from-video
+xdotool mousemove 640 500 click 1; sleep 1; xdotool key Escape; sleep 4; picture youtube-7-esc-from-video
+[ "$(magick "$out/youtube-7-esc-from-video.png" -crop 4x4+600+4 +repage -resize 1x1! -depth 8 -format '%[hex:u.p{0,0}]' info: | cut -c1-6)" != 000000 ] || trouble "Esc on the video didn't leave full screen"
 kill -0 $pid 2>/dev/null || trouble "Flicker closed by itself on YouTube's page"
 if grep -qE "  CRASH  |Crash:|Problem in the window|Exception in thread" "$log" "$out/output.txt"; then trouble "Something went wrong on YouTube's page"; fi
 for p in "$out"/youtube-*.png; do p="$(basename "$p" .png)"; n="$(colours $p)"; echo "$p: $n colours"; [ "$n" -gt 5 ] || trouble "The video isn't there in $p"; done

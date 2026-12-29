@@ -12,6 +12,7 @@ import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.callback.CefCallback
 import org.cef.handler.CefDisplayHandlerAdapter
+import org.cef.handler.CefFocusHandlerAdapter
 import org.cef.handler.CefKeyboardHandler
 import org.cef.handler.CefKeyboardHandlerAdapter
 import org.cef.handler.CefLifeSpanHandlerAdapter
@@ -121,6 +122,20 @@ class YouTubePcPlayer(
                 return true
             }
         })
+        // Clicked: Java lets go of the keyboard, or the two both think they've got it and the next key goes nowhere.
+        client.addFocusHandler(object : CefFocusHandlerAdapter() {
+            private var has = false
+            override fun onGotFocus(browser: CefBrowser?) {
+                if (has) return
+                has = true
+                java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().clearGlobalFocusOwner()
+                browser?.setFocus(true)
+            }
+
+            override fun onTakeFocus(browser: CefBrowser?, next: Boolean) {
+                has = false
+            }
+        })
         // The keys go to the web page: Esc and F11 still have to work.
         client.addKeyboardHandler(object : CefKeyboardHandlerAdapter() {
             override fun onPreKeyEvent(browser: CefBrowser?, e: CefKeyboardHandler.CefKeyEvent?, shortcut: BoolRef?): Boolean {
@@ -200,6 +215,12 @@ class YouTubePcPlayer(
     }
 
     private fun js(code: String) = runCatching { browser?.let { it.executeJavaScript(code, it.url, 0) } }
+
+    /** It's moved between the page and full screen: the keyboard goes with it. */
+    fun moved() {
+        browser?.setFocus(false)
+        browser?.setFocus(true)
+    }
 
     fun leaveFull() = js("if(document.fullscreenElement)document.exitFullscreen()")
 
