@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.ui.draganddrop.awtTransferable
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +56,8 @@ import kotlinx.coroutines.delay
 private var startInTray = false
 
 fun main(args: Array<String>) {
+    val check = args.indexOf("--check-video")
+    if (check >= 0 && check + 1 < args.size) kotlin.system.exitProcess(PcVideoCheck.run(args[check + 1]))
     PcSpeed.appStartedAt = System.currentTimeMillis()
     startInTray = "--tray" in args
     // Finding the TV on the Wi-Fi (multicast) fails on Windows when Java tries IPv6 first.
@@ -89,6 +93,13 @@ fun main(args: Array<String>) {
         Thread.getDefaultUncaughtExceptionHandler()?.uncaughtException(Thread.currentThread(), e)
     }
 }
+
+/** The Steam Deck's screen (1280×800) is smaller than Flicker's usual window: fill it instead. */
+private fun tooBigForScreen(config: Config): Boolean = screenRoom()?.let { config.windowW > it.width || config.windowH > it.height } == true
+
+/** The room on screen for a window (Linux only: Windows keeps its windows on screen by itself). */
+private fun screenRoom(): java.awt.Rectangle? = if (!PcSystem.isLinux) null
+else runCatching { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }.getOrNull()
 
 /** A problem that didn't close Flicker (shown at the top, with a button to copy the log). */
 val problemNow = androidx.compose.runtime.mutableStateOf<String?>(null)
@@ -137,13 +148,18 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
         if (PcLite.on(config.lite)) ImageCache.limit = 120
     }
     // The window as you left it (size, place, maximised).
+    val room = remember { screenRoom() }
     val windowState = rememberWindowState(
-        size = DpSize(config.windowW.coerceAtLeast(800).dp, config.windowH.coerceAtLeast(500).dp),
+        // Never bigger than the screen, even for a moment: some Linux desktops keep that height when it's maximised.
+        size = DpSize(
+            config.windowW.coerceAtMost(room?.width ?: Int.MAX_VALUE).coerceAtLeast(800).dp,
+            config.windowH.coerceAtMost(room?.height ?: Int.MAX_VALUE).coerceAtLeast(500).dp,
+        ),
         position = if (config.windowX >= 0 && config.windowY >= 0) androidx.compose.ui.window.WindowPosition(config.windowX.dp, config.windowY.dp)
         else androidx.compose.ui.window.WindowPosition.PlatformDefault,
-        placement = if (config.windowMaximised) WindowPlacement.Maximized else WindowPlacement.Floating,
+        placement = if (config.windowMaximised || tooBigForScreen(config)) WindowPlacement.Maximized else WindowPlacement.Floating,
     )
-    var shown by remember { mutableStateOf(!(startInTray && config.keepRunning)) }
+    var shown by remember { mutableStateOf(!(startInTray && config.keepRunning && PcSystem.hasTray)) }
     val scope = rememberCoroutineScope()
     val app = remember { AppState(config, player, scope) }
     val icon = remember {
@@ -229,7 +245,7 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
     LaunchedEffect(Unit) {
         app.notifier = { title, message -> trayState.sendNotification(androidx.compose.ui.window.Notification(title, message)) }
     }
-    if (config.keepRunning && icon != null) {
+    if (config.keepRunning && icon != null && PcSystem.hasTray) {
         Tray(
             state = trayState,
             icon = icon,
@@ -278,7 +294,7 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
     }
     Window(
         onCloseRequest = {
-            if (config.keepRunning && icon != null) {
+            if (config.keepRunning && icon != null && PcSystem.hasTray) {
                 app.endTimeshift()
                 rememberWindow()
                 config.save()
@@ -315,7 +331,8 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
     // Full screen on the other monitor.
     app.secondScreen?.let { r ->
         val ss = rememberWindowState(
-            placement = WindowPlacement.Floating,
+            // Linux keeps its own panel over a window that's only as big as the screen: ask for real full screen.
+            placement = if (PcSystem.isLinux && app.fullHere) WindowPlacement.Fullscreen else WindowPlacement.Floating,
             position = androidx.compose.ui.window.WindowPosition(r.x.dp, r.y.dp),
             size = DpSize(r.width.dp, r.height.dp),
         )
@@ -472,12 +489,17 @@ private fun Shell(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Un
 
 @Composable
 private fun NavRail(app: AppState) {
+    // A small screen (the Steam Deck's) or window: the pages sit closer together, so Settings isn't
+    // off the bottom – and they scroll if there still isn't room.
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.width(190.dp).fillMaxHeight()) {
+    val rowPadding = if (maxHeight < 860.dp) 6.dp else 10.dp
     Column(
         Modifier.width(190.dp).fillMaxHeight().background(InkBottom.copy(alpha = 0.6f)).padding(vertical = 18.dp, horizontal = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text("Flicker", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 10.dp, bottom = 14.dp))
         val kids = app.kids
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (p in Page.entries) {
             if (kids && (p == Page.Films || p == Page.Series || p == Page.YouTube || p == Page.Recordings || p == Page.Multi)) continue
             // Emby / Jellyfin / Silo: only once a Silo library's been ticked for them.
@@ -492,14 +514,14 @@ private fun NavRail(app: AppState) {
                         if (app.page == Page.Multi && p != Page.Multi) app.leaveMulti()
                         if (p == Page.Multi && app.page != Page.Multi) app.enterMulti()
                         app.page = p
-                    }.padding(horizontal = 12.dp, vertical = 10.dp),
+                    }.padding(horizontal = 12.dp, vertical = rowPadding),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(p.icon, color = if (sel) Color.White else Soft, fontSize = 16.sp, modifier = Modifier.width(28.dp))
                 Text(p.label, color = if (sel) Color.White else Soft, fontSize = 15.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
-        Spacer(Modifier.weight(1f))
+        }
         app.profile?.let { p ->
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { app.askWhoIsWatching = true }.padding(10.dp),
@@ -512,6 +534,7 @@ private fun NavRail(app: AppState) {
         }
         app.status?.let { Text("⟳ $it", color = Soft, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp)) }
         app.syncStatus?.let { Text(it, color = Soft, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp)) }
+    }
     }
 }
 

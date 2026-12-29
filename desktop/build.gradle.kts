@@ -114,6 +114,10 @@ compose.desktop {
             // VLC's engine (libvlc and its plugins), put in resources/windows/vlc by the GitHub build,
             // so nothing else needs installing. Without it, an installed VLC is used.
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
+            // The Steam Deck (Linux): made into one .AppImage file by linux/make-appimage.sh.
+            linux {
+                iconFile.set(project.file("src/main/resources/flicker.png"))
+            }
             windows {
                 iconFile.set(project.file("icons/flicker.ico"))
                 menuGroup = "Flicker"

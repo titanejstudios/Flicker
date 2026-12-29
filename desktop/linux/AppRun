@@ -1,0 +1,4 @@
+#!/bin/sh
+# Opens Flicker from inside its .AppImage file.
+here="$(dirname "$(readlink -f "$0")")"
+exec "$here/usr/bin/Flicker" "$@"

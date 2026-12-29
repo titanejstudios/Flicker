@@ -1791,6 +1791,16 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
 
     /** Adds (or removes) Flicker to the programs Windows starts when you sign in – in the tray, out of the way. */
     fun setStartWithWindows(on: Boolean) {
+        if (PcSystem.isLinux) {
+            if (on && PcSystem.appImage == null) return say("That only works in the downloaded Flicker")
+            val done = PcSystem.setAutostart(on)
+            if (done) {
+                config.startWithWindows = on
+                config.save()
+                listsVersion++
+            }
+            return say(if (!done) "Couldn't change that" else if (on) "Flicker will start with Desktop Mode (in the tray)".takeIf { PcSystem.isSteamDeck } ?: "Flicker will start when you sign in (in the tray)" else "Flicker won't start by itself")
+        }
         val exe = System.getProperty("jpackage.app-path")
         if (exe.isNullOrBlank()) return say("That only works in the installed Flicker")
         val key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -2638,7 +2648,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     )
 
     fun copyLog() {
-        val text = "Flicker for Windows ${Keys.VERSION} · ${System.getProperty("os.name")}\n\n" +
+        val text = "Flicker for ${PcSystem.name} ${Keys.VERSION} · ${System.getProperty("os.name")}\n\n" +
             runCatching { com.titanejstudios.tuner.data.AppLog.file.readText().takeLast(60_000) }.getOrDefault("")
         runCatching { java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(text), null) }
         say("Problem log copied – paste it into a message")
@@ -2818,7 +2828,13 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
             }
             stopWatching(save = true)
             config.save()
-            Updater.install(file)
+            val started = withContext(Dispatchers.IO) { runCatching { Updater.install(file) }.onFailure { com.titanejstudios.tuner.data.AppLog.warn("Couldn't put the update in place", it) }.isSuccess }
+            if (!started) {
+                updateProgress = null
+                return@launch say("Couldn't put the update in place – try again later")
+            }
+            // VLC shut down properly first (left running, it can crash as Flicker closes on Linux).
+            if (PcSystem.isLinux) runCatching { player.release() }
             kotlin.system.exitProcess(0)
         }
     }
@@ -3152,7 +3168,7 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     /** Plays a Plex film or episode (asks the server for the file if the list didn't say). */
     // ---------------- Emby and Jellyfin ----------------
 
-    val media = com.titanejstudios.tuner.integrations.MediaServer(config.mediaDeviceId, "Flicker on " + (System.getenv("COMPUTERNAME") ?: "PC"), Keys.VERSION, tv = false)
+    val media = com.titanejstudios.tuner.integrations.MediaServer(config.mediaDeviceId, "Flicker on " + (System.getenv("COMPUTERNAME") ?: if (PcSystem.isLinux) PcSystem.name else "PC"), Keys.VERSION, tv = false)
     /** This PC's sign-ins, whoever they're for. */
     private var mediaAccounts by mutableStateOf(com.titanejstudios.tuner.integrations.MediaServer.serversFromJson(config.mediaServersJson) { null })
 

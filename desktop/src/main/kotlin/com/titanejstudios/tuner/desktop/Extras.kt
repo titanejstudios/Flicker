@@ -113,11 +113,11 @@ class Recorder(private val main: Player) {
     }
 }
 
-/** New versions of Flicker for Windows from the GitHub releases (the same ones as the TV's). */
+/** New versions of Flicker for Windows and the Steam Deck from the GitHub releases (the same ones as the TV's). */
 object Updater {
     const val REPO = "titanejstudios/Flicker"
 
-    class Release(val version: String, val msiUrl: String, val notes: String?)
+    class Release(val version: String, val fileUrl: String, val notes: String?)
 
     private fun parts(v: String) = v.trim().removePrefix("v").split('.', '-').mapNotNull { it.toIntOrNull() }
 
@@ -133,7 +133,11 @@ object Updater {
         return false
     }
 
-    /** The latest release with a Windows installer, or null. Blocking. */
+    /** Windows takes the installer, Linux (the Steam Deck) the .AppImage. */
+    fun isForThisComputer(fileName: String, linux: Boolean = PcSystem.isLinux): Boolean =
+        fileName.endsWith(if (linux) ".AppImage" else ".msi", ignoreCase = true)
+
+    /** The latest release with a file for this kind of computer, or null. Blocking. */
     fun latest(): Release? {
         val c = URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection
         try {
@@ -146,7 +150,7 @@ object Updater {
             val assets = o.optJSONArray("assets") ?: return null
             for (i in 0 until assets.length()) {
                 val a = assets.optJSONObject(i) ?: continue
-                if (a.optString("name").endsWith(".msi", ignoreCase = true)) {
+                if (isForThisComputer(a.optString("name"))) {
                     return Release(o.optString("tag_name").removePrefix("v"), a.optString("browser_download_url"), o.optString("body").ifBlank { null })
                 }
             }
@@ -158,8 +162,10 @@ object Updater {
 
     /** Downloads the installer ([progress] 0–1). Blocking. */
     fun download(r: Release, progress: (Float) -> Unit): File {
-        val out = File(System.getProperty("java.io.tmpdir"), "Flicker-${r.version}.msi")
-        var url = r.msiUrl
+        // Linux: next to the one that's running, so it can take its place in one go.
+        val out = if (PcSystem.isLinux) File((PcSystem.appImage ?: throw IllegalStateException("Not opened from an AppImage")).absoluteFile.parentFile, ".Flicker-${r.version}.part")
+        else File(System.getProperty("java.io.tmpdir"), "Flicker-${r.version}.msi")
+        var url = r.fileUrl
         // GitHub sends downloads on to another address.
         repeat(5) {
             val c = URL(url).openConnection() as HttpURLConnection
@@ -189,6 +195,11 @@ object Updater {
                 }
             }
             c.disconnect()
+            // Cut short: never put half a file in place of a working Flicker.
+            if (total > 0 && out.length() != total) {
+                out.delete()
+                throw IllegalStateException("The download was cut short")
+            }
             return out
         }
         throw IllegalStateException("Too many redirects")
@@ -199,6 +210,7 @@ object Updater {
      * opens the new Flicker once the installer has finished.
      */
     fun install(file: File) {
+        if (PcSystem.isLinux) return installAppImage(file, PcSystem.appImage ?: throw IllegalStateException("Not opened from an AppImage"))
         val exe = System.getProperty("jpackage.app-path")
         val script = File(System.getProperty("java.io.tmpdir"), "flicker-update.cmd")
         script.writeText(
@@ -213,5 +225,20 @@ object Updater {
         )
         // "start" takes the window's title first, in quotes.
         ProcessBuilder("cmd", "/c", "start", "\"Flicker update\"", "/min", "cmd", "/c", script.absolutePath).start()
+    }
+
+    /** Puts the new .AppImage where the old one was (same name, so Steam shortcuts still work), then opens it. */
+    private fun installAppImage(file: File, current: File) {
+        replaceAppImage(file, current)
+        // The path is handed over separately, so spaces or quotes in it can't matter.
+        PcSystem.start("setsid", "sh", "-c", "sleep 3; exec \"\$1\"", "sh", current.absolutePath)
+    }
+
+    fun replaceAppImage(file: File, current: File) {
+        check(file.setExecutable(true, false)) { "Couldn't make the new Flicker openable" }
+        java.nio.file.Files.move(
+            file.toPath(), current.toPath(),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+        )
     }
 }

@@ -102,7 +102,7 @@ fun clock(ms: Long): String {
 
 /** Opens a web page in the PC's browser. */
 fun openInBrowser(url: String) {
-    runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)) }
+    PcSystem.open(url)
 }
 
 @Composable
@@ -121,6 +121,16 @@ fun Pill(text: String, selected: Boolean = false, modifier: Modifier = Modifier,
         }
         if (words.isNotEmpty()) Text(words, color = c, fontSize = 14.sp, maxLines = 1)
     }
+}
+
+/** A row of buttons that carries on underneath when it runs out of width. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun WrapRow(gap: androidx.compose.ui.unit.Dp = 0.dp, content: @Composable () -> Unit) {
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(gap),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+    ) { content() }
 }
 
 /** Flicker's typeface (Manrope, SIL Open Font Licence – docs/licences). */
@@ -206,7 +216,7 @@ fun VideoBox(app: AppState, modifier: Modifier, inMini: Boolean = false) {
         }
         else if (!player.ready) Text("Starting the video player…", color = Soft, fontSize = 15.sp)
         else Text(
-            "Flicker couldn't start its video player.\nInstall VLC (64-bit) from videolan.org, then open Flicker again.",
+            if (PcSystem.isLinux) "Flicker couldn't start its video player.\nCopy the log in Settings to see why." else "Flicker couldn't start its video player.\nInstall VLC (64-bit) from videolan.org, then open Flicker again.",
             color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(24.dp),
         )
     }
