@@ -123,38 +123,23 @@ class YouTubePcPlayer(
                 return true
             }
         })
+        // Flicker keeps the keyboard, even once the video's been clicked: keys that go to the browser
+        // don't reliably come back (Esc couldn't leave full screen). Flicker works the video instead.
         client.addFocusHandler(object : CefFocusHandlerAdapter() {
-            private var has = false
-
-            // Linux: Flicker keeps the keyboard (keys sent to the browser there never arrive), and works the video itself.
-            override fun onSetFocus(browser: CefBrowser?, source: CefFocusHandler.FocusSource?): Boolean = PcSystem.isLinux
+            override fun onSetFocus(browser: CefBrowser?, source: CefFocusHandler.FocusSource?): Boolean = true
 
             override fun onGotFocus(browser: CefBrowser?) {
-                AppLog.info("DBG got focus")
-                if (PcSystem.isLinux) {
-                    browser?.setFocus(false)
-                    SwingUtilities.invokeLater {
-                        val w = SwingUtilities.getWindowAncestor(panel) ?: return@invokeLater
-                        val to = w.mostRecentFocusOwner ?: w
-                        AppLog.info("DBG back to $to")
-                        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().clearGlobalFocusOwner()
-                        w.requestFocus()
-                        to.requestFocus()
-                    }
-                    return
+                browser?.setFocus(false)
+                SwingUtilities.invokeLater {
+                    val w = SwingUtilities.getWindowAncestor(panel) ?: return@invokeLater
+                    val to = w.mostRecentFocusOwner ?: w
+                    java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().clearGlobalFocusOwner()
+                    w.requestFocus()
+                    to.requestFocus()
                 }
-                // Java lets go of the keyboard, or the two both think they've got it.
-                if (has) return
-                has = true
-                java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().clearGlobalFocusOwner()
-                browser?.setFocus(true)
-            }
-
-            override fun onTakeFocus(browser: CefBrowser?, next: Boolean) {
-                has = false
             }
         })
-        // The keys go to the web page: Esc and F11 still have to work.
+        // Any keys the web page does get: Esc and F11 still have to work.
         client.addKeyboardHandler(object : CefKeyboardHandlerAdapter() {
             override fun onPreKeyEvent(browser: CefBrowser?, e: CefKeyboardHandler.CefKeyEvent?, shortcut: BoolRef?): Boolean {
                 AppLog.info("DBG key ${e?.type} ${e?.windows_key_code} ${e?.native_key_code}")
