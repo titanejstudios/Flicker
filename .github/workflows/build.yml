@@ -243,6 +243,28 @@ jobs:
           Get-Content $log -Tail 25
           if (-not $done) { Stop-Process -Id $p.Id -Force; throw "The built-in browser got stuck" }
           if (-not (Select-String -Path $log -Pattern "Browser check: OK" -Quiet)) { throw "The built-in browser didn't play" }
+          # Then in Flicker itself: the page, full screen (F11) and back (Esc).
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Picture($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+            $bmp.Save("$pwd\$name.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            Write-Host "IMG $name $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\$name.jpg")))"
+          }
+          $env:FLICKER_CHECK_CLIP = (Resolve-Path desktop/src/test/resources/clip.webm).Path
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList "--youtube check" -PassThru
+          Start-Sleep -Seconds 25
+          Picture "win-1-page"
+          $shell = New-Object -ComObject WScript.Shell
+          $shell.AppActivate("Flicker") | Out-Null; Start-Sleep -Seconds 1
+          [System.Windows.Forms.SendKeys]::SendWait("{F11}"); Start-Sleep -Seconds 5
+          Picture "win-2-full"
+          [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep -Seconds 5
+          Picture "win-3-back"
+          Get-Content $log -Tail 15
+          if ($p.HasExited) { throw "Flicker closed by itself on YouTube's page" }
+          Stop-Process -Id $p.Id -Force
 
       - name: Keep the installer (download from this run's Artifacts)
         uses: actions/upload-artifact@v5

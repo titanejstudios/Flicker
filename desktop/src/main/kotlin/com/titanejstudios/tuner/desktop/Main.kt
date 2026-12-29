@@ -212,14 +212,6 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
         exitApplication()
     }
     LaunchedEffect(player.ready) { if (player.ready) controlsBar.install() }
-    // YouTube full screen: this window fills the screen (the browser can't move to another one).
-    val beforeFull = remember { arrayOf(windowState.placement) }
-    LaunchedEffect(app.ytFull) {
-        if (app.ytFull) {
-            beforeFull[0] = windowState.placement
-            windowState.placement = WindowPlacement.Fullscreen
-        } else if (windowState.placement == WindowPlacement.Fullscreen) windowState.placement = beforeFull[0]
-    }
     LaunchedEffect(Unit) {
         player.onFinished { app.finished() }
         player.onFailed { app.wontPlay() }
@@ -378,6 +370,29 @@ private fun androidx.compose.ui.window.ApplicationScope.FlickerApp() {
             }
         }
     }
+    // YouTube full screen: its player moves to a borderless window over the whole screen, and back again.
+    val ytPlayer = app.ytPlayer
+    if (app.ytFull && ytPlayer != null) {
+        val r = remember {
+            mainWindowRef[0]?.graphicsConfiguration?.bounds
+                ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.bounds
+        }
+        Window(
+            onCloseRequest = { app.ytFull = false },
+            state = rememberWindowState(
+                placement = if (PcSystem.isLinux) WindowPlacement.Fullscreen else WindowPlacement.Floating,
+                position = androidx.compose.ui.window.WindowPosition(r.x.dp, r.y.dp),
+                size = DpSize(r.width.dp, r.height.dp),
+            ),
+            title = "Flicker – YouTube",
+            icon = icon,
+            undecorated = true,
+            alwaysOnTop = true,
+            onKeyEvent = onKey,
+        ) {
+            androidx.compose.ui.awt.SwingPanel(background = Color.Black, factory = { ytPlayer.panel }, modifier = Modifier.fillMaxSize())
+        }
+    }
     // The mini player: a small window that stays on top of everything.
     if (app.mini) {
         val miniState = rememberWindowState(
@@ -418,7 +433,7 @@ private fun Shell(app: AppState, fullScreen: Boolean, toggleFullScreen: () -> Un
             .dropFiles(app).noticeActivity(app)
     ) {
         Row(Modifier.fillMaxSize()) {
-            if (!fullScreen && !app.ytFull) NavRail(app)
+            if (!fullScreen) NavRail(app)
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 when {
                     app.watching != null && !app.mini -> PlayerPage(app, fullScreen, toggleFullScreen)

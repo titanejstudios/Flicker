@@ -1689,6 +1689,8 @@ class AppState(val config: Config, val player: Player, private val scope: Corout
     // ---------------- YouTube, playing inside Flicker (YouTubePlayerPage) ----------------
 
     var ytPlaying by mutableStateOf<com.titanejstudios.tuner.integrations.YouTube.Video?>(null)
+    /** What it's playing in, once that's ready (it moves between the page and full screen). */
+    var ytPlayer by mutableStateOf<YouTubePcPlayer?>(null)
     /** It has the whole screen. */
     var ytFull by mutableStateOf(false)
 

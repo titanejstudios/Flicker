@@ -62,8 +62,10 @@ fun YouTubePlayerPage(app: AppState, v: YouTube.Video, recommended: List<YouTube
     val current by rememberUpdatedState(v)
     fun save() { player?.let { app.noteYouTube(current, it.position, it.length) } }
     DisposableEffect(player) {
+        app.ytPlayer = player
         onDispose {
             save()
+            app.ytPlayer = null
             player?.close()
         }
     }
@@ -113,16 +115,15 @@ fun YouTubePlayerPage(app: AppState, v: YouTube.Video, recommended: List<YouTube
         if (left == 0) go(next)
     }
 
-    Row(Modifier.fillMaxSize().background(if (app.ytFull) Color.Black else Color.Transparent)) {
-        Column(Modifier.weight(1f).fillMaxHeight().padding(if (app.ytFull) 0.dp else 16.dp)) {
-            if (!app.ytFull) {
-                Pill("← Back to YouTube") { app.ytPlaying = null }
-                Spacer(Modifier.height(10.dp))
-            }
+    Row(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).fillMaxHeight().padding(16.dp)) {
+            Pill("← Back to YouTube") { app.ytPlaying = null }
+            Spacer(Modifier.height(10.dp))
             Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black), contentAlignment = Alignment.Center) {
                 val error = player?.error
                 when {
                     error != null -> Problem(YouTubePcPlayer.reason(error), v)
+                    player != null && app.ytFull -> Text("Playing full screen – Esc to come back", color = Soft, fontSize = 15.sp)
                     player != null -> SwingPanel(background = Color.Black, factory = { player.panel }, modifier = Modifier.fillMaxSize())
                     state is YouTubeBrowser.State.Failed -> Problem(state.why, v) { YouTubeBrowser.prepare() }
                     else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -132,23 +133,21 @@ fun YouTubePlayerPage(app: AppState, v: YouTube.Video, recommended: List<YouTube
                     }
                 }
             }
-            if (!app.ytFull) {
-                Text(v.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
-                Text(listOf(v.channel, YouTube.age(v.publishedAt)).filter { it.isNotBlank() }.joinToString(" · "), color = Soft, fontSize = 13.sp)
-                Spacer(Modifier.height(8.dp))
-                WrapRow(8.dp) {
-                    Pill("⛶ Full screen (F11)", selected = true) { app.ytFull = true }
-                    Pill("ℹ About this video") { onAbout() }
-                    Pill(if (app.config.ytAutoplay) "Autoplay: on" else "Autoplay: off", selected = app.config.ytAutoplay) {
-                        app.config.ytAutoplay = !app.config.ytAutoplay
-                        app.listsVersion++
-                        app.saveSoon()
-                    }
-                    Pill("Open in my browser") { openInBrowser("https://www.youtube.com/watch?v=${v.id}") }
+            Text(v.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
+            Text(listOf(v.channel, YouTube.age(v.publishedAt)).filter { it.isNotBlank() }.joinToString(" · "), color = Soft, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            WrapRow(8.dp) {
+                Pill("⛶ Full screen (F11)", selected = true) { app.ytFull = true }
+                Pill("ℹ About this video") { onAbout() }
+                Pill(if (app.config.ytAutoplay) "Autoplay: on" else "Autoplay: off", selected = app.config.ytAutoplay) {
+                    app.config.ytAutoplay = !app.config.ytAutoplay
+                    app.listsVersion++
+                    app.saveSoon()
                 }
+                Pill("Open in my browser") { openInBrowser("https://www.youtube.com/watch?v=${v.id}") }
             }
         }
-        if (!app.ytFull) LazyColumn(Modifier.width(300.dp).fillMaxHeight().padding(top = 16.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(Modifier.width(300.dp).fillMaxHeight().padding(top = 16.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (ended && next != null) item(key = "next") {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (left > 0) "Up next in $left" else "Up next", color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold)

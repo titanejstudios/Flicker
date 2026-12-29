@@ -84,16 +84,19 @@ echo "Flicker opened, played a channel full screen and kept running ✓"
 
 echo "== YouTube's page in Flicker, with that same video"
 pkill Flicker || true; sleep 4
+# A second screen, as Java only does real full screen where the RANDR part is there (always 1280x1024 here).
+Xvfb :10 -screen 0 1280x1024x24 & sleep 2
+export DISPLAY=:10; openbox & sleep 1
 FLICKER_CHECK_CLIP=/tmp/clip.webm "$app" --youtube check > "$out/output.txt" 2>&1 & pid=$!
 sleep 22; picture youtube-1-page
-# Full screen: the top left corner is the video's (black or red), not Flicker's window or menu.
-full() { local c; c="$(magick "$out/$1.png" -crop 4x4+600+4 +repage -resize 1x1! txt:- | tail -1)"; echo "$1: $c"; }
+# Full screen: black above the video at the very top of the screen, not a title bar.
+full() { local c; c="$(magick "$out/$1.png" -crop 4x4+600+4 +repage -resize 1x1! -depth 8 -format '%[hex:u.p{0,0}]' info:)"; echo "$1: the top is $c"; [ "${c:0:6}" = 000000 ] || trouble "$1 isn't full screen"; }
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --name '^Flicker$' | tail -1)" || true
 xdotool key F11; sleep 4; picture youtube-2-key; full youtube-2-key
 xdotool key Escape; sleep 4; picture youtube-3-back
-xdotool mousemove 286 766 click 1; sleep 4; picture youtube-4-button; full youtube-4-button
-xdotool mousemove 640 300 click 1; sleep 1; xdotool key F11; sleep 4; picture youtube-5-from-video
-xdotool mousemove 500 300 click 1; sleep 1; xdotool key F11; sleep 4; picture youtube-6-full-from-video; full youtube-6-full-from-video
+xdotool mousemove 286 990 click 1; sleep 4; picture youtube-4-button; full youtube-4-button
+xdotool mousemove 640 500 click 1; sleep 1; xdotool key F11; sleep 4; picture youtube-5-from-video
+xdotool mousemove 500 500 click 1; sleep 1; xdotool key F11; sleep 4; picture youtube-6-full-from-video; full youtube-6-full-from-video
 kill -0 $pid 2>/dev/null || trouble "Flicker closed by itself on YouTube's page"
 if grep -qE "  CRASH  |Crash:|Problem in the window|Exception in thread" "$log" "$out/output.txt"; then trouble "Something went wrong on YouTube's page"; fi
 for p in "$out"/youtube-*.png; do p="$(basename "$p" .png)"; n="$(colours $p)"; echo "$p: $n colours"; [ "$n" -gt 5 ] || trouble "The video isn't there in $p"; done
