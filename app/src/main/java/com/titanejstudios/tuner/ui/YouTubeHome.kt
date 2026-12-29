@@ -6,6 +6,8 @@ import com.titanejstudios.tuner.openYouTubeChannel
 import com.titanejstudios.tuner.openYouTubeLater
 import com.titanejstudios.tuner.openYouTubeVideo
 import com.titanejstudios.tuner.openYouTubeSubscription
+import com.titanejstudios.tuner.likeYouTube
+import com.titanejstudios.tuner.subscribeYouTube
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -106,6 +108,11 @@ fun YouTubeScreen(vm: TunerViewModel) {
                         }
                     }
                     when {
+                        // A sign-in from before liking and subscribing: once more, to allow them.
+                        yt.signedIn && yt.canChange == false && !kids && code == null -> {
+                            item(key = "allow") { PillButton("👍 Allow likes & subscribing", { yt.signIn() }, compact = true) }
+                            item(key = "out") { PillButton("Sign out", { yt.signOut() }, compact = true) }
+                        }
                         yt.signedIn -> item(key = "out") { PillButton("Sign out", { yt.signOut() }, compact = true) }
                         yt.canSignIn && code == null -> item(key = "in") { PillButton("Sign in to YouTube", { yt.signIn() }, compact = true) }
                         else -> Unit
@@ -209,6 +216,7 @@ fun YouTubeScreen(vm: TunerViewModel) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = side)) {
                             item { PillButton("Play in: " + vm.ytPlayInLabel, { vm.cycleYtPlayIn() }, compact = true) }
                             item { PillButton("Quality: " + qualityLabel(yt.quality), { yt.cycleQuality() }, compact = true) }
+                            item { PillButton(if (yt.autoplay) "Autoplay: on" else "Autoplay: off", { yt.toggleAutoplay() }, selected = yt.autoplay, compact = true) }
                             item { PillButton(if (yt.skipSponsors) "Skip sponsors: on" else "Skip sponsors: off", { yt.toggleSkipSponsors() }, selected = yt.skipSponsors, compact = true) }
                             item { PillButton(if (vm.ytCaptions) "CC Subtitles: on" else "CC Subtitles: off", { vm.toggleYouTubeCaptions() }, selected = vm.ytCaptions, compact = true) }
                         }
@@ -230,6 +238,10 @@ fun YouTubeScreen(vm: TunerViewModel) {
                 // The channels you watch most, straight to their videos.
                 if (yt.signedIn && yt.subs.isNotEmpty() && yt.knowsFavourites) item(key = "h-yours") { ChannelBubbles(vm, side, "Your channels", max = 20) }
                 if (yt.recommended.isNotEmpty()) item(key = "h-recs") { VideoRow(vm, "Recommended for you", yt.recommended, side, cardW, narrow, recommended = true) }
+                yt.because.forEach { b ->
+                    val videos = b.videos.filter { yt.keep(it) && it.id !in watchedIds }
+                    if (videos.size >= 3) item(key = "h-bec" + b.of.id) { VideoRow(vm, "Because you watched ${b.of.title.take(50).trim()}${if (b.of.title.length > 50) "…" else ""}", videos, side, cardW, narrow, recommended = true) }
+                }
                 if (yt.signedIn && yt.feed.isNotEmpty()) item(key = "h-feed") {
                     VideoRow(vm, "New from your subscriptions", yt.feed.take(20), side, cardW, narrow) {
                         PillButton("See all", { yt.tab = "subs" }, compact = true)
@@ -463,6 +475,7 @@ fun YouTubeVideoScreen(vm: TunerViewModel) {
     val cardW = if (narrow) 210.dp else 290.dp
     val playFocus = remember { FocusRequester() }
     var full by remember(v.id) { mutableStateOf(false) }
+    var allComments by remember(v.id) { mutableStateOf(false) }
     LaunchedEffect(v.id) {
         delay(80)
         runCatching { playFocus.requestFocus() }
@@ -497,6 +510,11 @@ fun YouTubeVideoScreen(vm: TunerViewModel) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item { PillButton(if (resume > 0f) "▶ Carry on from ${clock((resume * 1000).toLong())}" else "▶ Play", { vm.playYouTube(v, queue) }, Modifier.focusRequester(playFocus)) }
                         item { PillButton(if (yt.isLater(v.id)) "🕘 In Watch later" else "🕘 Watch later", { vm.toggleYouTubeLater(v) }, selected = yt.isLater(v.id)) }
+                        if (yt.canSignIn && !vm.activeProfile.kids) {
+                            val rated = yt.ratedVideo?.takeIf { it.video == v.id }
+                            item { PillButton(if (rated?.liked == true) "👍 Liked" else "👍 Like", { vm.likeYouTube(v) }, selected = rated?.liked == true) }
+                            if (v.channelId != null) item { PillButton(if (rated?.subscribed == true) "✓ Subscribed" else "➕ Subscribe", { vm.subscribeYouTube(v) }, selected = rated?.subscribed == true) }
+                        }
                         if (v.channel.isNotBlank()) item { PillButton("📺 ${v.channel.take(24)}", { vm.openYouTubeChannel(v) }) }
                         if (vm.isPhone && vm.link.linked) item { PillButton("📺 Watch on TV", { vm.sendYouTubeToTv(v) }) }
                         if (!vm.activeProfile.kids) item { PillButton("Open in YouTube app", { vm.watchInYouTubeApp(v.id) }) }
@@ -543,6 +561,16 @@ fun YouTubeVideoScreen(vm: TunerViewModel) {
             Row(Modifier.padding(horizontal = side), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PillButton(if (yt.loadingRelated) "Looking…" else "🔍 Find more like this", { yt.loadRelated(vm.activeProfile.kids) }, compact = true)
                 if (yt.relatedNone) Text("Nothing similar found", color = TunerColors.TextSecondary, fontSize = 14.sp)
+            }
+        }
+        // Top comments (never for kids: they aren't even fetched).
+        val comments = if (vm.activeProfile.kids) null else yt.comments
+        if (comments != null) {
+            item(key = "c-title") { SectionTitle(if (comments.isEmpty()) "No comments (or they're turned off)" else "Top comments", side) }
+            val shown = comments.take(if (allComments) comments.size else 5)
+            items(shown.size, key = { "c$it" }) { i -> CommentCard(shown[i], Modifier.padding(horizontal = side)) }
+            if (comments.size > shown.size) item(key = "c-more") {
+                Row(Modifier.padding(horizontal = side)) { PillButton("Show ${comments.size - shown.size} more comments", { allComments = true }, compact = true) }
             }
         }
     }

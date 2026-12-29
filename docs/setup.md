@@ -21,9 +21,9 @@ In the same Google Cloud project as Google Drive sync:
 
 1. **APIs & Services › Library**: search for **YouTube Data API v3** and press **Enable**.
 2. **APIs & Services › Credentials › Create credentials › API key**. Edit the key: under **API restrictions** pick **Restrict key › YouTube Data API v3**, and **Save**. Copy the key into a GitHub secret called `YOUTUBE_KEY` (or `youtube_key=…` in `keys.properties`). This is for searching.
-3. **Google Auth Platform › Data access › Add or remove scopes**: add `.../auth/youtube.readonly` and **Save**. It's a "sensitive" permission, so Google shows "Google hasn't verified this app" when you sign in – press **Advanced › Go to Flicker** (fine for your own family; up to 100 people can sign in like this).
+3. **Google Auth Platform › Data access › Add or remove scopes**: add `.../auth/youtube` (seeing your subscriptions, and liking and subscribing from Flicker) and `.../auth/youtube.readonly`, then **Save**. It's a "sensitive" permission, so Google shows "Google hasn't verified this app" when you sign in – press **Advanced › Go to Flicker** (fine for your own family; up to 100 people can sign in like this).
 
-Searches use about 100 of the project's 10,000 free daily units each (roughly 100 searches a day); playing videos uses none, and the subscriptions row uses about one unit per channel every few hours.
+Searches use about 100 of the project's 10,000 free daily units each (roughly 100 searches a day); playing videos uses next to none, and the subscriptions row uses about one unit per channel every few hours. Related videos in the player (▼) are a search too, done when you move down to them and remembered for that video; *Up next* and *Because you watched* do at most 15 searches a day on each device. A like or subscribe is 50 units.
 
 ## IMDb ratings (optional)
 

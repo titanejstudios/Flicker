@@ -71,3 +71,25 @@ fun TunerViewModel.openYouTubeSubscription(c: com.titanejstudios.tuner.integrati
     youtube.openChannel(c.id, c.title, activeProfile.kids)
     navigate(Screen.YouTubeList)
 }
+
+/** 👍 this video, or take the like off (your own YouTube account). */
+fun TunerViewModel.likeYouTube(v: com.titanejstudios.tuner.integrations.YouTube.Video) =
+    youtube.toggleLike(v, { showNotice(it) }) { askForYouTubeChanges() }
+
+/** Subscribe to this video's channel, or stop. */
+fun TunerViewModel.subscribeYouTube(v: com.titanejstudios.tuner.integrations.YouTube.Video) =
+    youtube.toggleSubscribe(v, { showNotice(it) }) { askForYouTubeChanges() }
+
+/**
+ * Liking and subscribing need a sign-in that allows them. While a video plays it's only said; from
+ * a video's page, YouTube's sign-in opens.
+ */
+private fun TunerViewModel.askForYouTubeChanges() {
+    if (screen == Screen.YouTubePlayer) {
+        showNotice("To like and subscribe, sign in once more: YouTube › " + if (youtube.signedIn) "Allow likes" else "Sign in to YouTube")
+        return
+    }
+    navigate(Screen.YouTube)
+    showNotice("Sign in to YouTube and allow Flicker to manage your account – that's what liking and subscribing need")
+    youtube.signIn()
+}

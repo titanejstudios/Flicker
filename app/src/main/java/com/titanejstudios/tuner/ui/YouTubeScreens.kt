@@ -7,6 +7,8 @@ import com.titanejstudios.tuner.toggleYouTubeLater
 import com.titanejstudios.tuner.openYouTubeChannel
 import com.titanejstudios.tuner.openYouTubePlaylist
 import com.titanejstudios.tuner.openYouTubeVideo
+import com.titanejstudios.tuner.likeYouTube
+import com.titanejstudios.tuner.subscribeYouTube
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.foundation.background
@@ -136,6 +138,31 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
     // ▼ (or the ⋯ button on a phone): the options row along the bottom.
     var optionsOpen by remember { mutableStateOf(false) }
     val optionsFocus = remember { FocusRequester() }
+    // ▼ again: into the rows of videos under the buttons.
+    var browsing by remember(video.id) { mutableStateOf(false) }
+    var inRows by remember { mutableStateOf(false) }
+    val rowsRestorer = rememberFocusRestorer()
+    // The hold-OK menu closed: back on the video it was for (or the buttons, if that's gone).
+    var menuWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.ytMenu != null) {
+        if (menuWasOpen && vm.ytMenu == null && optionsOpen) {
+            delay(40)
+            rowsRestorer.restore()
+            delay(150)
+            if (!inRows) {
+                browsing = false
+                runCatching { optionsFocus.requestFocus() }
+            }
+        }
+        menuWasOpen = vm.ytMenu != null
+    }
+    // Another video picked from the rows: back to just the picture, with the remote on the player.
+    LaunchedEffect(video.id) {
+        optionsOpen = false
+        delay(80)
+        runCatching { focus.requestFocus() }
+        if (!vm.youTubeApprovedOnly) vm.youtube.loadRating(video, vm.activeProfile.kids)
+    }
     var speed by remember(video.id) { mutableFloatStateOf(1f) }
     fun changeSpeed(x: Float) {
         speed = x
@@ -430,6 +457,7 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
                 delay(60)
                 runCatching { optionsFocus.requestFocus() }
             }
+            androidx.compose.runtime.DisposableEffect(Unit) { onDispose { browsing = false } }
         }
         if (ended && failed == null) UpNext(vm, video)
         if (failed == null && !ended && (showBar || !playing || optionsOpen || pendingSeek != null)) {
@@ -438,9 +466,9 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
                     .padding(horizontal = if (vm.isPhone) 20.dp else 48.dp, vertical = if (vm.isPhone) 16.dp else 28.dp),
             ) {
-                Text(video.title, color = Color.White, fontSize = if (vm.isPhone) 17.sp else 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (video.channel.isNotBlank()) Text(video.channel, color = Color(0xFFCCCCCC), fontSize = 14.sp)
-                chapterAt(position).takeIf { it >= 0 }?.let { i ->
+                Text(video.title, color = Color.White, fontSize = if (vm.isPhone) 17.sp else 22.sp, fontWeight = FontWeight.Bold, maxLines = if (browsing) 1 else 2, overflow = TextOverflow.Ellipsis)
+                if (video.channel.isNotBlank() && !browsing) Text(video.channel, color = Color(0xFFCCCCCC), fontSize = 14.sp)
+                chapterAt(position).takeIf { it >= 0 && !browsing }?.let { i ->
                     Text("Chapter ${i + 1} of ${chapters.size}: ${chapters[i].title}", color = Color(0xFFFFD54F), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(8.dp))
@@ -472,6 +500,13 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
                             item { PillButton("⏮ Chapter", { chapterJump(-1) }, compact = true) }
                             item { PillButton("⏭ Chapter", { chapterJump(1) }, compact = true) }
                         }
+                        if (vm.isPhone) item { PillButton(if (optionsOpen) "▲ Hide videos" else "▼ More videos", { optionsOpen = !optionsOpen; poke() }, selected = optionsOpen, compact = true) }
+                        if (vm.youtube.signedIn && !vm.activeProfile.kids) {
+                            val rated = vm.youtube.ratedVideo?.takeIf { it.video == video.id }
+                            item { PillButton(if (rated?.liked == true) "👍 Liked" else "👍 Like", { vm.likeYouTube(video) }, selected = rated?.liked == true, compact = true) }
+                            if (video.channelId != null) item { PillButton(if (rated?.subscribed == true) "✓ Subscribed" else "➕ Subscribe", { vm.subscribeYouTube(video) }, selected = rated?.subscribed == true, compact = true) }
+                        }
+                        item { PillButton(if (vm.youtube.autoplay) "Autoplay: on" else "Autoplay: off", { vm.youtube.toggleAutoplay() }, selected = vm.youtube.autoplay, compact = true) }
                         item { PillButton(if (vm.youtube.isLater(video.id)) "🕘 In Watch later" else "🕘 Watch later", { vm.toggleYouTubeLater(video) }, selected = vm.youtube.isLater(video.id), compact = true) }
                         item { PillButton(if (vm.youtube.skipSponsors) "Skip sponsors: on" else "Skip sponsors: off", { vm.youtube.toggleSkipSponsors() }, selected = vm.youtube.skipSponsors, compact = true) }
                         item { PillButton(if (captions) "CC Subtitles: on" else "CC Subtitles: off", { toggleCaptions() }, selected = captions, compact = true) }
@@ -492,14 +527,24 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
                         if (!vm.activeProfile.kids) item { PillButton("Open in YouTube app", { vm.watchInYouTubeApp(video.id) }, compact = true) }
                     }
                 }
+                if (optionsOpen) PlayerMoreVideos(vm, video, browsing, rowsRestorer, onBrowsing = {
+                    inRows = it
+                    // (Stays open behind the hold-OK menu.)
+                    if (vm.ytMenu == null) browsing = it
+                }) { v, row ->
+                    if (!vm.playYouTubeUpNext(v, row)) vm.back()
+                }
                 Text(
                     if (vm.isPhone) "Tap to pause · double-tap a side to skip 10 s"
-                    else if (optionsOpen) "BACK hides the options"
-                    else "OK play/pause  ·  ◀ ▶ 10 s" + (if (chapters.isNotEmpty()) "  ·  CH+/− chapters" else "") + "  ·  ▼ options  ·  BACK close",
+                    else if (browsing) "OK plays it  ·  hold OK for Play next, Watch later…  ·  BACK hides this"
+                    else if (optionsOpen) "▼ more videos  ·  BACK hides the options"
+                    else "OK play/pause  ·  ◀ ▶ 10 s" + (if (chapters.isNotEmpty()) "  ·  CH+/− chapters" else "") + "  ·  ▼ options and more videos  ·  BACK close",
                     color = Color(0xFF9A9A9A), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }
+        // Hold OK on one of the rows' videos.
+        YouTubeVideoMenu(vm)
     }
 }
 
@@ -552,7 +597,7 @@ private fun UpNext(vm: TunerViewModel, video: YouTube.Video) {
     var options by remember(video.id) { mutableStateOf<List<YouTube.Video>?>(if (queued != null) listOf(queued) else null) }
     LaunchedEffect(video.id) {
         if (options == null) {
-            options = if (vm.youTubeApprovedOnly) emptyList() else vm.youtube.upNextFor(video)
+            options = if (vm.youTubeApprovedOnly) emptyList() else vm.youtube.upNextFor(video, vm.activeProfile.kids)
             if (options.isNullOrEmpty()) vm.back()
         }
     }
@@ -563,7 +608,7 @@ private fun UpNext(vm: TunerViewModel, video: YouTube.Video) {
         return
     }
     val next = list.firstOrNull() ?: return
-    var counting by remember(next.id) { mutableStateOf(true) }
+    var counting by remember(next.id) { mutableStateOf(vm.youtube.autoplay) }
     var left by remember(next.id) { androidx.compose.runtime.mutableIntStateOf(10) }
     val playFocus = remember { FocusRequester() }
     fun play(v: YouTube.Video) {
@@ -599,6 +644,10 @@ private fun UpNext(vm: TunerViewModel, video: YouTube.Video) {
                         PillButton(if (counting) "▶ Play now ($left)" else "▶ Play", { play(next) }, Modifier.focusRequester(playFocus))
                         if (counting) PillButton("Cancel", {
                             counting = false
+                        })
+                        PillButton(if (vm.youtube.autoplay) "Autoplay: on" else "Autoplay: off", {
+                            vm.youtube.toggleAutoplay()
+                            if (!vm.youtube.autoplay) counting = false
                         })
                         PillButton("Back", { vm.back() })
                     }
