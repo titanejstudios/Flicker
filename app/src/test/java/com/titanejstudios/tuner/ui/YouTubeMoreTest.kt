@@ -82,7 +82,8 @@ class YouTubeMoreTest {
         compose.onNode(isFocused()).assert(hasText(text, substring = true).or(hasAnyDescendant(hasText(text, substring = true))))
 
     private fun androidx.compose.ui.test.SemanticsNodeInteraction.assert(m: androidx.compose.ui.test.SemanticsMatcher) {
-        assertTrue("The highlight isn't on ${m.description}", m.matches(fetchSemanticsNode()))
+        val on = compose.onAllNodes(isFocused()).fetchSemanticsNodes().map { n -> fun words(x: androidx.compose.ui.semantics.SemanticsNode): String = x.config.toString() + x.children.joinToString { words(it) }; words(n) }
+        assertTrue("The highlight isn't on ${m.description}, but on $on; browsing $browsing", m.matches(fetchSemanticsNode()))
     }
 
     @Test
