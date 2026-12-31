@@ -102,10 +102,4 @@ class YouTubeLikeTest {
         assertEquals(listOf("10", null), YouTube.fromJson(YouTube.toJson(listOf(v("a", kind = "10"), v("b")))).map { it.kind })
         assertEquals("10", v("a", kind = "10").with(5, null).withViews(3).kind)
     }
-
-    @Test
-    fun deezerForReal() {
-        assertEquals("", listOf("Avril Lavigne", "YUNGBLUD & Avril Lavigne", "a-ha", "Adele", "Stormzy", "UK Finance Simplified", "Relaxing music for sleep")
-            .joinToString("\n") { a -> "DEEZER $a -> " + runCatching { YouTubeLike.similarArtists(a) } })
-    }
 }

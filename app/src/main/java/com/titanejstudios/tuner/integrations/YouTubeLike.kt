@@ -219,7 +219,8 @@ object YouTubeLike {
     fun find(v: YouTube.Video, apiKey: String?, access: String?, strict: Boolean): Like {
         val about = runCatching { YouTube.about(v.id, apiKey, access) }.getOrNull()
         val of = v.withKind(about?.kind ?: v.kind)
-        val song = if (of.kind == MUSIC) song(of.title, of.channel) else null
+        // (A concert or an hour of "relaxing music" isn't a song.)
+        val song = if (of.kind == MUSIC && of.seconds <= 900) song(of.title, of.channel) else null
         if (song != null) {
             // (Deezer not answering isn't the same as it not being a song.)
             val asked = runCatching { similarArtists(song.artist) }
