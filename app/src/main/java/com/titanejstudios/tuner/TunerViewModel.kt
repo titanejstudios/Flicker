@@ -486,6 +486,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var searchYouTube by mutableStateOf<List<com.titanejstudios.tuner.integrations.YouTube.Video>>(emptyList()); internal set
     internal var searchYouTubeJob: Job? = null
     internal var searchPlexJob: Job? = null
+    /** Plex or Silo is still being asked. */
+    var searchWaiting by mutableStateOf<Set<String>>(emptySet()); internal set
+    /** Places this search couldn't ask ("Plex", "Silo"): what they have is missing from it. */
+    var searchMissed by mutableStateOf<Set<String>>(emptySet()); internal set
     private val startOverOffered = HashSet<String>()
     private var liveSinceId: String? = null
     private var liveSince = 0L

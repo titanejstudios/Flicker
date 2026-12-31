@@ -147,4 +147,17 @@ class OwnPlacesTest {
         assertFalse(listed.has("Desperate Housewives", null, false))
         assertFalse(listed.has("Desperate Housewives", "2024", true))
     }
+
+    @Test
+    fun anEmptySearchSaysWhy() {
+        fun said(child: String? = "Jack", libraries: Boolean = true, waiting: Boolean = false, missed: Set<String> = emptySet(), youTube: Boolean = false) =
+            SearchPlaces.nothing(child, libraries, waiting, missed, youTube)
+        assertEquals("Not in the libraries ticked for Jack", said())
+        assertEquals("Not in the libraries ticked for Jack – only on YouTube", said(youTube = true))
+        assertTrue(said(libraries = false).startsWith("No film or TV libraries are ticked for Jack yet"))
+        assertEquals("Couldn't reach Plex or Silo just now, so anything there isn't shown", said(missed = setOf("Silo", "Plex"), youTube = true))
+        assertTrue(said(waiting = true, missed = setOf("Plex")).startsWith("Still looking"))
+        assertEquals("Nothing found", said(child = null, libraries = false))
+        assertEquals("Only on YouTube", said(child = null, libraries = false, youTube = true))
+    }
 }

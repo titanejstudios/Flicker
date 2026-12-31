@@ -64,6 +64,7 @@ import com.titanejstudios.tuner.data.Channel
 import com.titanejstudios.tuner.data.Programme
 import com.titanejstudios.tuner.openSeriesBest
 import com.titanejstudios.tuner.openSiloInfo
+import com.titanejstudios.tuner.serversShown
 import com.titanejstudios.tuner.serverLabel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -217,7 +218,18 @@ fun SearchScreen(vm: TunerViewModel) {
         if (vm.searchQuery.trim().length >= 2 && results.channels.isEmpty() && results.programmes.isEmpty() &&
             results.films.isEmpty() && results.seriesFound.isEmpty() && plexFound.isEmpty() && vm.searchMedia.isEmpty()
         ) {
-            Text(if (vm.activeProfile.kids && vm.media.kidsBusy) "Still looking through your films and shows…" else if (vm.searchYouTube.isEmpty()) "Nothing found" else "Only on YouTube", color = TunerColors.TextSecondary, fontSize = 18.sp)
+            Text(
+                com.titanejstudios.tuner.data.SearchPlaces.nothing(
+                    child = vm.activeProfile.name.takeIf { vm.activeProfile.kids },
+                    libraries = vm.kidsHavePlex || vm.serversShown.isNotEmpty(),
+                    waiting = vm.searchWaiting.isNotEmpty() || vm.activeProfile.kids && vm.media.kidsBusy,
+                    missed = vm.searchMissed, youTube = vm.searchYouTube.isNotEmpty(),
+                ),
+                color = TunerColors.TextSecondary, fontSize = 18.sp,
+            )
+        } else if (vm.searchQuery.trim().length >= 2 && vm.searchMissed.isNotEmpty() && plexFound.isEmpty() && vm.searchMedia.isEmpty()) {
+            // (Something was found, but not everywhere with films could be asked.)
+            Text(com.titanejstudios.tuner.data.SearchPlaces.missing(vm.searchMissed), color = TunerColors.TextSecondary, fontSize = 15.sp)
         }
 
         LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.onFocusChanged { inList = it.hasFocus }) {
