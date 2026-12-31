@@ -463,7 +463,8 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
         if (failed == null && !ended && (showBar || !playing || optionsOpen || pendingSeek != null)) {
             Column(
                 Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
+                    // Solid at the bottom, or YouTube's subtitles show through the words there.
+                    .background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to Color(0xB3000000), (if (browsing) 0.7f else 0.8f) to Color.Black))
                     .padding(horizontal = if (vm.isPhone) 20.dp else 48.dp, vertical = if (vm.isPhone) 16.dp else 28.dp),
             ) {
                 Text(video.title, color = Color.White, fontSize = if (vm.isPhone) 17.sp else 22.sp, fontWeight = FontWeight.Bold, maxLines = if (browsing) 1 else 2, overflow = TextOverflow.Ellipsis)
@@ -915,10 +916,10 @@ internal fun VideoCard(
                     }
                 }
             }
-            Text(v.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+            Text(v.title, color = if (focused) TunerColors.wordsOn(TunerColors.Accent) else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
             Text(
                 listOf(v.channel, YouTube.viewsLabel(v.views), YouTube.age(v.publishedAt)).filter { it.isNotBlank() }.joinToString("  ·  "),
-                color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (focused) TunerColors.wordsOn(TunerColors.Accent) else TunerColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
             )
         }
@@ -941,7 +942,7 @@ internal fun PlaylistCard(vm: TunerViewModel, p: YouTube.Playlist, narrow: Boole
                     modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xCC000000)).padding(horizontal = 6.dp, vertical = 1.dp),
                 )
             }
-            Text(p.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp))
+            Text(p.title, color = if (focused) TunerColors.wordsOn(TunerColors.Accent) else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp))
         }
     }
 }

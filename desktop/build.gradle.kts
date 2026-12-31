@@ -16,7 +16,7 @@ val sharedFiles = listOf(
     "data/Models.kt", "data/M3uParser.kt", "data/XtreamClient.kt", "data/Http.kt", "data/XmltvParser.kt",
     "data/Catchup.kt", "data/ChannelMerge.kt", "data/Sports.kt", "data/WhatsOn.kt", "data/HomeFeed.kt",
     "data/Languages.kt", "data/FilmName.kt", "data/SubtitleText.kt", "data/SmartCategories.kt", "data/Taste.kt", "data/Recommend.kt", "data/SportFollow.kt",
-    "data/Watchlist.kt", "data/SyncMerge.kt", "integrations/Plex.kt", "integrations/Tmdb.kt", "integrations/YouTube.kt", "integrations/GoogleDrive.kt", "integrations/Espn.kt", "integrations/OpenSubtitles.kt",
+    "data/Watchlist.kt", "data/SyncMerge.kt", "integrations/Plex.kt", "integrations/Tmdb.kt", "integrations/YouTube.kt", "integrations/YouTubeLike.kt", "integrations/GoogleDrive.kt", "integrations/Espn.kt", "integrations/OpenSubtitles.kt",
     "data/PlainText.kt", "data/Fuzzy.kt", "data/ChannelSearch.kt", "data/SyncCrypto.kt", "integrations/Trakt.kt", "data/PlexPrivate.kt", "data/SpeedTest.kt", "data/Scrub.kt", "data/PlexQuality.kt", "integrations/MediaServer.kt", "integrations/SiloApi.kt", "integrations/SiloTitles.kt", "integrations/MediaWho.kt", "integrations/KidsSilo.kt", "data/OwnPlaces.kt", "data/SearchPlaces.kt", "data/ShowCopies.kt", "data/NextUp.kt", "data/StreamReason.kt",
     "ui/Glyphs.kt", "data/CatIndex.kt", "integrations/NetflixTop10.kt", "data/Spoilers.kt", "data/WatchFor.kt", "data/ChannelQuality.kt", "data/Ratings.kt", "data/StreamProbe.kt", "features/FixturesFeature.kt",
 )

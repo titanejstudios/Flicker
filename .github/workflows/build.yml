@@ -95,6 +95,9 @@ jobs:
           done
           exit 1
 
+      - name: TEMP pictures
+        if: always()
+        run: for p in yt_more_open yt_more_last; do echo "IMG $p $(base64 -w0 app/build/outputs/roborazzi/$p.png)"; done
       - name: Build the APK
         run: gradle --no-daemon assembleRelease
 

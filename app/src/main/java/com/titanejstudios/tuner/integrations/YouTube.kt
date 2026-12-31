@@ -29,9 +29,12 @@ object YouTube {
         val live: String? = null,
         /** Views (0 = not known). */
         val views: Long = 0L,
+        /** YouTube's category ("10" is music), or null when it's not known. */
+        val kind: String? = null,
     ) {
-        fun with(seconds: Int, live: String?) = Video(id, title, channel, thumb, publishedAt, channelId, seconds, live, views)
-        fun withViews(n: Long) = Video(id, title, channel, thumb, publishedAt, channelId, seconds, live, n)
+        fun with(seconds: Int, live: String?) = Video(id, title, channel, thumb, publishedAt, channelId, seconds, live, views, kind)
+        fun withViews(n: Long) = Video(id, title, channel, thumb, publishedAt, channelId, seconds, live, n, kind)
+        fun withKind(k: String?) = if (k == kind) this else Video(id, title, channel, thumb, publishedAt, channelId, seconds, live, views, k)
     }
 
     /** One video's page: its description, views and likes. */
@@ -175,7 +178,7 @@ object YouTube {
      * Videos matching [query] (only ones allowed to play in other apps). 100 of the 10,000 daily units.
      * [filter]: "" any, "long" over 20 minutes, "live" live now, "week" from the last 7 days.
      */
-    fun search(query: String, apiKey: String?, access: String?, strict: Boolean = false, filter: String = "", channelId: String? = null, order: String? = null): List<Video> {
+    fun search(query: String, apiKey: String?, access: String?, strict: Boolean = false, filter: String = "", channelId: String? = null, order: String? = null, category: String? = null, max: Int = 30): List<Video> {
         val q = URLEncoder.encode(query, "UTF-8")
         val safe = if (strict) "strict" else "moderate"
         val extra = when (filter) {
@@ -183,8 +186,8 @@ object YouTube {
             "live" -> "&eventType=live"
             "week" -> "&publishedAfter=" + URLEncoder.encode(isoTime(System.currentTimeMillis() - 7 * 86_400_000L), "UTF-8")
             else -> ""
-        } + (channelId?.let { "&channelId=$it" } ?: "") + (order?.let { "&order=$it" } ?: "")
-        val o = get("$API/search?part=snippet&type=video&videoEmbeddable=true&safeSearch=$safe&maxResults=30&q=$q$extra", apiKey, access)
+        } + (channelId?.let { "&channelId=$it" } ?: "") + (order?.let { "&order=$it" } ?: "") + (category?.let { "&videoCategoryId=$it" } ?: "")
+        val o = get("$API/search?part=snippet&type=video&videoEmbeddable=true&safeSearch=$safe&maxResults=$max&q=$q$extra", apiKey, access)
         val items = o.optJSONArray("items") ?: return emptyList()
         val found = (0 until items.length()).mapNotNull { i ->
             val it = items.optJSONObject(i) ?: return@mapNotNull null
@@ -194,6 +197,31 @@ object YouTube {
         return withoutShorts(found.distinctBy { it.id }, apiKey, access)
     }
 
+    /** What a video's about: its category, its uploader's tags, and its topics ("Pop music"). */
+    class About(val kind: String?, val tags: List<String>, val topics: List<String>)
+
+    /** 1 unit. */
+    fun about(id: String, apiKey: String?, access: String?): About? {
+        val it = get("$API/videos?part=snippet,topicDetails&id=$id", apiKey, access).optJSONArray("items")?.optJSONObject(0) ?: return null
+        val sn = it.optJSONObject("snippet")
+        fun list(a: JSONArray?) = if (a == null) emptyList() else (0 until a.length()).map { i -> a.optString(i) }.filter { s -> s.isNotBlank() }
+        return About(
+            sn?.optString("categoryId")?.takeIf { c -> c.isNotBlank() }, list(sn?.optJSONArray("tags")),
+            // Wikipedia pages: ".../wiki/Pop_music".
+            list(it.optJSONObject("topicDetails")?.optJSONArray("topicCategories")).map { u -> u.substringAfterLast('/').replace('_', ' ') },
+        )
+    }
+
+    /** [list] with the kinds that aren't known yet filled in (1 unit per 50; as it was if YouTube can't say). */
+    fun withKinds(list: List<Video>, apiKey: String?, access: String?): List<Video> {
+        val kinds = HashMap<String, String>()
+        for (batch in list.filter { it.kind == null }.chunked(50)) {
+            val items = runCatching { get("$API/videos?part=snippet&id=" + batch.joinToString(",") { it.id }, apiKey, access) }.getOrNull()?.optJSONArray("items") ?: continue
+            for (i in 0 until items.length()) items.optJSONObject(i)?.let { o -> o.optJSONObject("snippet")?.optString("categoryId")?.takeIf { it.isNotBlank() }?.let { kinds[o.optString("id")] = it } }
+        }
+        return if (kinds.isEmpty()) list else list.map { v -> kinds[v.id]?.let { v.withKind(it) } ?: v }
+    }
+
     /**
      * Drops YouTube Shorts: upright videos of 3 minutes or less (and anything titled #shorts).
      * One unit per 50 videos. If YouTube can't say, everything's kept.
@@ -201,7 +229,7 @@ object YouTube {
     fun withoutShorts(list: List<Video>, apiKey: String?, access: String?): List<Video> {
         val tagged = list.filterNot { "#short" in it.title.lowercase() }
         val shorts = HashSet<String>()
-        val info = HashMap<String, Pair<Int, String?>>()
+        val info = HashMap<String, Triple<Int, String?, String?>>()
         for (batch in tagged.chunked(50)) {
             val o = runCatching {
                 get("$API/videos?part=contentDetails,player,snippet&maxWidth=480&id=" + batch.joinToString(",") { it.id }, apiKey, access)
@@ -215,11 +243,11 @@ object YouTube {
                 val h = player?.optInt("embedHeight") ?: 0
                 if (seconds in 1..180 && h > w && w > 0) shorts += v.optString("id")
                 val live = v.optJSONObject("snippet")?.optString("liveBroadcastContent")?.takeIf { it == "live" || it == "upcoming" }
-                info[v.optString("id")] = seconds to live
+                info[v.optString("id")] = Triple(seconds, live, v.optJSONObject("snippet")?.optString("categoryId")?.takeIf { it.isNotBlank() })
             }
         }
         // Lengths and LIVE badges for the tiles, while we're asking.
-        return tagged.filterNot { it.id in shorts }.map { v -> info[v.id]?.let { (sec, live) -> v.with(sec, live) } ?: v }
+        return tagged.filterNot { it.id in shorts }.map { v -> info[v.id]?.let { (sec, live, kind) -> v.with(sec, live).withKind(kind ?: v.kind) } ?: v }
     }
 
     /** Videos you've liked (signed in). 1 unit. */
@@ -537,7 +565,7 @@ object YouTube {
 
     fun videoJson(v: Video): JSONObject =
         JSONObject().put("id", v.id).put("t", v.title).put("c", v.channel).put("img", v.thumb).put("at", v.publishedAt).put("cid", v.channelId)
-            .put("s", v.seconds).put("live", v.live).put("vw", v.views)
+            .put("s", v.seconds).put("live", v.live).put("vw", v.views).put("k", v.kind)
 
     fun videoFromJson(o: JSONObject): Video = Video(
         o.getString("id"), o.optString("t"), o.optString("c"),
@@ -546,6 +574,7 @@ object YouTube {
         o.optInt("s"),
         o.optString("live").takeIf { it == "live" || it == "upcoming" },
         o.optLong("vw"),
+        o.optString("k").takeIf { it.isNotBlank() && it != "null" },
     )
 
     fun channelsToJson(list: List<Channel>): String {
