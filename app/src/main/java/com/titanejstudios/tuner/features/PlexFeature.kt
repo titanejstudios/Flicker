@@ -243,6 +243,42 @@ class PlexFeature(private val store: Store, private val scope: CoroutineScope) {
         }
     }
 
+    /** What a search found, and whether part (or all) of Plex couldn't be asked. */
+    class Found(val entries: List<Plex.Entry>, val missed: Boolean)
+
+    private var lookedAgainAt = 0L
+
+    /**
+     * Search's look through Plex (for a child, only the kids' libraries). Finds the servers first if
+     * they aren't known yet, and once more if none of them answers: an address may have changed.
+     */
+    suspend fun find(q: String, kids: Boolean): Found = withContext(Dispatchers.IO) {
+        val token = activeToken() ?: return@withContext Found(emptyList(), false)
+        fun look(): List<Plex.Server> {
+            // (Not for every letter typed while Plex is away.)
+            if (System.currentTimeMillis() - lookedAgainAt < 30_000L) return emptyList()
+            lookedAgainAt = System.currentTimeMillis()
+            val found = runCatching { client().servers(token) }.onFailure { AppLog.warn("Plex: search couldn't find your servers", it) }.getOrDefault(emptyList())
+            // (Unless the profile's changed to another Plex user meanwhile.)
+            if (found.isNotEmpty() && token == activeToken()) servers = found
+            return found
+        }
+        fun ask(from: List<Plex.Server>): Pair<List<Plex.Entry>, Int> {
+            var failed = 0
+            val l = client().search(from, q, onFail = { failed++ }, only = kidsOnly(kids))
+            return l to failed
+        }
+        val from = servers.ifEmpty { look() }
+        if (from.isEmpty()) return@withContext Found(emptyList(), true)
+        var (l, failed) = ask(from)
+        if (failed == from.size) look().takeIf { it.isNotEmpty() }?.let { again ->
+            val r = ask(again)
+            l = r.first
+            failed = r.second
+        }
+        Found(l, failed > 0)
+    }
+
     /** Films (or [shows]) on your Plex matching [q], for the Films & TV search – kids' libraries only if [kidsOnly]. */
     suspend fun searchTitles(q: String, shows: Boolean, kidsOnly: Boolean): List<Plex.Entry> = withContext(Dispatchers.IO) {
         runCatching {

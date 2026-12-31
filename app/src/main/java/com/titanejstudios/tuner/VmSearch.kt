@@ -149,8 +149,12 @@ internal fun TunerViewModel.updateSearch(query: String) {
         // Two letters at least, but a channel number can be a single digit.
         if (q.length < 2 && !(q.isNotEmpty() && q.all { it.isDigit() })) {
             searchResults = SearchResults(emptyList(), emptyList())
+            searchPlexJob?.cancel()
+            searchMediaJob?.cancel()
             searchPlex = emptyList()
             searchMedia = emptyList()
+            searchWaiting = emptySet()
+            searchMissed = emptySet()
             searchYouTube = emptyList()
             return@launch
         }
@@ -165,27 +169,35 @@ internal fun TunerViewModel.updateSearch(query: String) {
         // Emby and Jellyfin, alongside (on the network: a moment later, like Plex).
         searchMediaJob?.cancel()
         searchMedia = emptyList()
+        searchPlexJob?.cancel()
+        searchPlex = emptyList()
+        searchWaiting = emptySet()
+        searchMissed = emptySet()
         if (serversShown.isNotEmpty()) {
+            val place = if (activeProfile.kids) "Silo" else "Your server"
+            searchWaiting = searchWaiting + place
             searchMediaJob = viewModelScope.launch {
                 // Kids: only what's in the Silo libraries ticked for them.
                 if (activeProfile.kids) {
                     val theirs = media.kidsSearch(q)
                     searchMedia = theirs.take(100)
                     searchMedia = (theirs + media.kidsSearchAtServer(q)).distinctBy { it.serverId + "|" + it.id }.take(100)
+                    if (media.kidsIncomplete) searchMissed = searchMissed + place
+                    searchWaiting = searchWaiting - place
                     return@launch
                 }
                 searchMedia = withContext(Dispatchers.IO) { media.searchNow(q) }.take(40)
+                searchWaiting = searchWaiting - place
             }
         }
         // Plex is searched alongside (it's on the network, so its results can arrive a moment later).
-        searchPlexJob?.cancel()
-        searchPlex = emptyList()
         if (plexLinked && (!activeProfile.kids || kidsHavePlex)) {
+            searchWaiting = searchWaiting + "Plex"
             searchPlexJob = viewModelScope.launch {
-                val found = withContext(Dispatchers.IO) {
-                    runCatching { Plex(store.plexClientId).search(plexFeature.servers, q, only = plexFeature.kidsOnly(activeProfile.kids)) }.getOrDefault(emptyList())
-                }
-                searchPlex = if (activeProfile.kids) found else found.take(40)
+                val found = plexFeature.find(q, activeProfile.kids)
+                searchPlex = if (activeProfile.kids) found.entries else found.entries.take(40)
+                if (found.missed) searchMissed = searchMissed + "Plex"
+                searchWaiting = searchWaiting - "Plex"
             }
         }
         // Your IPTV films and series: loaded from what's saved on the device if Films & TV hasn't

@@ -394,6 +394,9 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
             try { readKidsNow(again) } finally { kidsBusy = false }
         }.await()
 
+    /** Some of their libraries couldn't be read, so a search may be missing things. */
+    val kidsIncomplete: Boolean get() = kidsRead?.takeIf { it.chosen == profile.siloLibraries }?.read?.complete == false
+
     /** Their libraries are being read, so a search may not have everything yet. */
     var kidsBusy by mutableStateOf(false); private set
 

@@ -8,6 +8,22 @@ import com.titanejstudios.tuner.integrations.SiloTitles
  * only what none of the others has. Shared with the Windows app.
  */
 object SearchPlaces {
+    /** "Couldn't reach Plex, so anything there isn't shown". */
+    fun missing(places: Set<String>): String = "Couldn't reach ${places.sorted().joinToString(" or ")} just now, so anything there isn't shown"
+
+    /**
+     * What to say when a search found nothing. [child]: whose profile it is, if it's a child's, who's
+     * only shown what's in the [libraries] ticked for them. [missed]: places that couldn't be asked.
+     */
+    fun nothing(child: String?, libraries: Boolean, waiting: Boolean, missed: Set<String>, youTube: Boolean): String = when {
+        waiting -> if (child != null) "Still looking through your films and shows…" else "Still looking…"
+        missed.isNotEmpty() -> missing(missed)
+        child != null && !libraries -> "No film or TV libraries are ticked for $child yet – a grown-up can tick them in Settings › Profiles › $child"
+        child != null -> "Not in the libraries ticked for $child" + if (youTube) " – only on YouTube" else ""
+        youTube -> "Only on YouTube"
+        else -> "Nothing found"
+    }
+
     /** What's been listed so far: a film or show goes under the first place that has it. */
     class Listed {
         private val years = HashMap<String, ArrayList<Int?>>()
