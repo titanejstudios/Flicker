@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.integrations.YouTube
+import com.titanejstudios.tuner.integrations.YouTubeLike
 import com.titanejstudios.tuner.openYouTubeMenu
 import kotlinx.coroutines.delay
 
@@ -69,6 +70,9 @@ internal fun PlayerMoreVideos(
     }
     // On a phone there's no "moving down": opening the rows is asking for them.
     val wanted = browsing || vm.isPhone
+    // What sort of video this is: your recommendations are kept to the same sort while it plays.
+    var of by remember(video.id) { mutableStateOf(video) }
+    LaunchedEffect(video.id) { if (!pickedOnly) of = yt.withKind(video) }
     LaunchedEffect(video.id, wanted) {
         if (wanted && related == null) related = yt.relatedTo(video, kids)
     }
@@ -76,9 +80,9 @@ internal fun PlayerMoreVideos(
     fun fit(l: List<YouTube.Video>) = l.filter { it.id != video.id && yt.keep(it) }
     val rows = buildList {
         related?.let { add(MoreRow("Related videos", fit(it))) }
-        add(MoreRow("More from ${video.channel}", fit(channel)))
+        add(MoreRow("More from ${video.channel}", YouTubeLike.withoutSameSong(fit(channel), of)))
         if (pickedOnly) add(MoreRow("More to watch", fit(yt.approvedFeed)))
-        else add(MoreRow("Recommended for you", fit(yt.recommended).filter { it.id !in seen }))
+        else add(MoreRow("Recommended for you", YouTubeLike.sameKind(fit(yt.recommended), of).filter { it.id !in seen }))
     }.filter { it.videos.isNotEmpty() }
     MoreVideos(rows, finding = related == null, browsing, tall = !vm.isPhone, restorer, onBrowsing, onPlay) { vm.openYouTubeMenu(it, true) }
 }
@@ -154,6 +158,8 @@ internal fun MoreVideos(
 @Composable
 private fun MoreCard(v: YouTube.Video, width: Dp, modifier: Modifier, onMenu: () -> Unit, onPlay: () -> Unit) {
     FocusSurface(onClick = onPlay, onLongClick = onMenu, baseColor = TunerColors.Panel, modifier = modifier.width(width)) { focused ->
+        // (White washes out on a pale highlight.)
+        val ink = if (focused) TunerColors.wordsOn(TunerColors.Accent) else Color.White
         Column(Modifier.fillMaxWidth().padding(if (focused) 4.dp else 0.dp)) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF0B0E12))) {
                 if (v.thumb != null) AsyncImage(model = v.thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -164,8 +170,8 @@ private fun MoreCard(v: YouTube.Video, width: Dp, modifier: Modifier, onMenu: ()
                         .background(if (v.live == "live") Color(0xFFE5243B) else Color(0xCC000000)).padding(horizontal = 5.dp, vertical = 1.dp),
                 )
             }
-            Text(v.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
-            Text(v.channel, color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp))
+            Text(v.title, color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+            Text(v.channel, color = if (focused) ink else TunerColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp))
         }
     }
 }
@@ -179,9 +185,9 @@ internal fun CommentCard(c: YouTube.Comment, modifier: Modifier = Modifier) {
             Text(
                 listOf(c.author, YouTube.age(c.at), if (c.likes > 0) "👍 " + YouTube.viewsLabel(c.likes).removeSuffix(" views") else "", if (c.replies > 0) "${c.replies} ${if (c.replies == 1) "reply" else "replies"}" else "")
                     .filter { it.isNotBlank() }.joinToString("  ·  "),
-                color = if (focused) Color.White else TunerColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (focused) TunerColors.wordsOn(TunerColors.Accent) else TunerColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Text(c.text, color = Color.White, fontSize = 14.sp, maxLines = if (full) 40 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+            Text(c.text, color = if (focused) TunerColors.wordsOn(TunerColors.Accent) else Color.White, fontSize = 14.sp, maxLines = if (full) 40 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
         }
     }
 }

@@ -552,9 +552,7 @@ private fun YouTubeVideoPage(
                     looking = true
                     scope.launch {
                         val a = if (key == null) access() else null
-                        val words = YouTube.keyWords(v.title)
-                        like = withContext(Dispatchers.IO) { runCatching { YouTube.search(words, key, a, strict = app.kids) }.getOrDefault(emptyList()) }
-                            .filter { it.id != v.id && it.channelId != v.channelId }.take(20)
+                        like = withContext(Dispatchers.IO) { runCatching { com.titanejstudios.tuner.integrations.YouTubeLike.find(v, key, a, strict = app.kids).videos }.getOrDefault(emptyList()) }
                         looking = false
                     }
                 }

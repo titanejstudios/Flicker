@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.titanejstudios.tuner.integrations.YouTube
+import com.titanejstudios.tuner.integrations.YouTubeLike
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -96,12 +97,24 @@ fun YouTubePlayerPage(app: AppState, v: YouTube.Video, recommended: List<YouTube
         val a = if (key == null) access() else null
         channel = withContext(Dispatchers.IO) { runCatching { YouTube.uploads(listOf(cid), 12, key, a) }.getOrDefault(emptyList()) }.filter { it.id != v.id }
     }
+    // What sort of video this is: recommendations beside it are kept to the same sort.
+    var of by remember(v.id) { mutableStateOf(v) }
+    var recs by remember(v.id) { mutableStateOf<List<YouTube.Video>>(emptyList()) }
+    LaunchedEffect(v.id, recommended) {
+        val a = if (key == null) access() else null
+        val all = withContext(Dispatchers.IO) { YouTube.withKinds(listOf(of) + recommended.take(49), key, a) }
+        of = all.first()
+        recs = YouTubeLike.sameKind(all.drop(1), of).filter { it.id !in watchedIds && it.id != v.id }
+    }
     fun go(next: YouTube.Video) {
         save()
         app.ytPlaying = next
     }
     // The end: the next one, after a few seconds to change your mind.
-    val next = YouTube.upNextMix(channel.filter { it.id !in watchedIds }, related.orEmpty().filter { it.id !in watchedIds }, recommended.filter { it.id !in watchedIds && it.id != v.id }).firstOrNull()
+    val next = YouTube.upNextMix(
+        YouTubeLike.withoutSameSong(channel, of).filter { it.id !in watchedIds }, related.orEmpty().filter { it.id !in watchedIds },
+        recs.ifEmpty { recommended.filter { it.id !in watchedIds && it.id != v.id } },
+    ).firstOrNull()
     val ended = player?.ended == true
     var left by remember(v.id) { mutableIntStateOf(-1) }
     LaunchedEffect(ended, next?.id) {
@@ -170,19 +183,18 @@ fun YouTubePlayerPage(app: AppState, v: YouTube.Video, recommended: List<YouTube
                         looking = true
                         scope.launch {
                             val a = if (key == null) access() else null
-                            related = withContext(Dispatchers.IO) { runCatching { YouTube.search(YouTube.keyWords(v.title), key, a, strict = app.kids) }.getOrDefault(emptyList()) }
-                                .filter { it.id != v.id && (v.channelId == null || it.channelId != v.channelId) }.take(20)
+                            related = withContext(Dispatchers.IO) { runCatching { YouTubeLike.find(of, key, a, strict = app.kids).videos }.getOrDefault(emptyList()) }
                             looking = false
                         }
                     }
                 } else if (r.isEmpty()) Text("Nothing similar found", color = Soft, fontSize = 13.sp)
             }
             items(related.orEmpty(), key = { "r" + it.id }) { SideVideo(it) { go(it) } }
-            if (channel.isNotEmpty()) item(key = "ch-t") { Text("More from ${v.channel}", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            items(channel, key = { "c" + it.id }) { SideVideo(it) { go(it) } }
-            val recs = recommended.filter { it.id !in watchedIds && it.id != v.id }.take(20)
+            val theirs = YouTubeLike.withoutSameSong(channel, of)
+            if (theirs.isNotEmpty()) item(key = "ch-t") { Text("More from ${v.channel}", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            items(theirs, key = { "c" + it.id }) { SideVideo(it) { go(it) } }
             if (recs.isNotEmpty()) item(key = "rec-t") { Text("Recommended for you", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
-            items(recs, key = { "p" + it.id }) { SideVideo(it) { go(it) } }
+            items(recs.take(20), key = { "p" + it.id }) { SideVideo(it) { go(it) } }
         }
     }
 }

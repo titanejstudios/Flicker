@@ -897,7 +897,10 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         fun ok(l: List<YouTube.Video>) = l.filter { it.id != v.id && it.id !in watched && keep(it) }
         // A search costs a lot of the day's YouTube allowance: only so many a day by themselves.
         val like = cachedRelated(v.id, kids) ?: if (searchByItself()) relatedTo(v, kids) else emptyList()
-        YouTube.upNextMix(ok(fromChannel), ok(like), ok(recommended))
+        val of = v.withKind(kindOf(v))
+        val alike = com.titanejstudios.tuner.integrations.YouTubeLike
+        // The same kind of thing first, but anything of yours rather than stopping.
+        YouTube.upNextMix(alike.withoutSameSong(ok(fromChannel), of), ok(like), ok(alike.sameKind(recommended, of)).ifEmpty { ok(recommended) })
     }
 
     // ---------------- Videos like this one (the player's ▼ rows, Up next, a video's page) ----------------
@@ -909,18 +912,43 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
 
     fun cachedRelated(id: String, kids: Boolean): List<YouTube.Video>? = synchronized(relatedFound) { relatedFound[(if (kids) "k|" else "") + id] }
 
+    /** What kind of video each one played is, once it's been looked up. */
+    private val kinds = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun kindOf(v: YouTube.Video): String? = v.kind ?: kinds[v.id]
+
     /**
-     * Videos like [v], from other channels. YouTube stopped giving apps its own related list, so this
-     * is a search on the words in its title: 100 of the day's 10,000 units, remembered per video.
+     * [v] with its kind (so what's offered can be the same sort of thing), and the recommendations'
+     * kinds too if they were saved without: a unit each, once.
+     */
+    suspend fun withKind(v: YouTube.Video): YouTube.Video {
+        val old = recommended
+        if (canSearch && (kindOf(v) == null || old.any { it.kind == null })) {
+            val forProfile = pid
+            val all = withContext(Dispatchers.IO) {
+                YouTube.withKinds(listOf(v.withKind(kindOf(v))) + old, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null)
+            }
+            all.first().kind?.let { kinds[v.id] = it }
+            if (forProfile == pid && recommended === old) {
+                recommended = all.drop(1)
+                store.saveYtRecs(forProfile, YouTube.toJson(recommended))
+            }
+        }
+        return v.withKind(kindOf(v))
+    }
+
+    /**
+     * Videos like [v]: for a song, similar artists; else its subject (see YouTubeLike). One search,
+     * 100 of the day's 10,000 units, remembered per video.
      */
     suspend fun relatedTo(v: YouTube.Video, kids: Boolean): List<YouTube.Video> {
         cachedRelated(v.id, kids)?.let { return it }
-        val words = YouTube.keyWords(v.title)
-        if (words.isBlank() || !canSearch) return emptyList()
+        if (!canSearch) return emptyList()
         return withContext(Dispatchers.IO) {
             runCatching {
-                YouTube.search(words, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null, strict = kids)
-                    .filter { it.id != v.id && (v.channelId == null || it.channelId != v.channelId) }.take(20)
+                val r = com.titanejstudios.tuner.integrations.YouTubeLike.find(v.withKind(kindOf(v)), apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null, strict = kids)
+                r.of.kind?.let { kinds[v.id] = it }
+                r.videos
             }.onSuccess { l -> synchronized(relatedFound) { relatedFound[(if (kids) "k|" else "") + v.id] = l } }
                 .onFailure { AppLog.warn("YouTube: couldn't look for videos like it", it) }.getOrDefault(emptyList())
         }
