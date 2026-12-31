@@ -6,6 +6,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.performClick
+import com.github.takahirom.roborazzi.captureRoboImage
 import com.titanejstudios.tuner.data.KidsRules
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,5 +50,22 @@ class PhoneRowsTest {
     fun oneLineOnATv() {
         show()
         assertEquals(bounds(labels.first()).top, bounds(labels.last()).top, 0.5f)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h780dp-port-xhdpi", application = android.app.Application::class)
+    fun extraTimeButtonsFitWhateverTheName() {
+        val given = ArrayList<Int>()
+        compose.setContent {
+            // Big text, as set on some phones.
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(2f, 1.3f)) {
+                androidx.compose.foundation.layout.Column(Modifier.padding(start = 24.dp, end = 12.dp)) { ExtraTimeRow("Bartholomew-James the Third") { given += it } }
+            }
+        }
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/extra_time.png")
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        for (t in listOf("+15", "+30", "+60", "min")) assertTrue(t, bounds(t).right <= root.right && bounds(t).width > 20f)
+        compose.onNodeWithText("+60").performClick()
+        assertEquals(listOf(60), given)
     }
 }

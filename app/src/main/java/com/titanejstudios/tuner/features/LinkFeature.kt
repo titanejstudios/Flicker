@@ -86,8 +86,9 @@ class LinkFeature(
         runCatching {
             val port = server.start()
             if (advertisedPort != port) {
-                network.advertise(deviceId, port)
                 advertisedPort = port
+                // (Not announced after all: tried again the next time.)
+                network.advertise(deviceId, port) { advertisedPort = 0 }
             }
         }.onFailure { AppLog.warn("Couldn't start linked devices", it) }
     }
@@ -109,30 +110,83 @@ class LinkFeature(
         server.stop()
     }
 
-    /** Looks for linked devices on the Wi-Fi for a few seconds. */
+    /** Something answered in the last search, but isn't linked to this device (any more). */
+    var refused = false; private set
+
+    /**
+     * Looks for linked devices on the Wi-Fi: 5 seconds, or up to 9 if none has answered yet. The ones
+     * seen before are also tried where they were last time, as some Wi-Fi doesn't pass announcements on.
+     */
     fun search(then: (() -> Unit)? = null) {
         val k = store.linkKey ?: return
         start()
         searchJob?.cancel()
         searching = true
+        refused = false
         val found = LinkedHashMap<String, Peer>()
-        network.discover { f ->
-            if (f.name == deviceId) return@discover
-            scope.launch {
-                val info = withContext(Dispatchers.IO) { LinkServer.hello(f.host, f.port, k) } ?: return@launch
+        val job = kotlinx.coroutines.SupervisorJob(scope.coroutineContext[Job])
+        fun ask(hosts: List<String>, ports: List<Int>, timeout: Int) {
+            scope.launch(job) {
+                val a = withContext(Dispatchers.IO) { LinkServer.greet(hosts, ports, k, timeout) } ?: return@launch
+                val info = a.info
+                if (info == null) {
+                    refused = true
+                    return@launch
+                }
                 val id = info.optString("id")
                 if (id.isEmpty() || id == deviceId) return@launch
-                found[id] = Peer(id, info.optString("name", f.name), info.optBoolean("phone"), f.host, f.port)
+                // (Found both ways: the same device either way.)
+                found[id] = Peer(id, info.optString("name", "TV"), info.optBoolean("phone"), a.host, a.port)
                 peers = found.values.sortedBy { it.name.lowercase() }
             }
         }
+        remembered().forEach { p -> ask(listOf(p.host), listOf(p.port, LinkServer.USUAL_PORT), 2_500) }
+        network.discover { f -> if (f.name != deviceId) ask(f.hosts, listOf(f.port), 3_000) }
         searchJob = scope.launch {
-            delay(5_000)
-            network.stopDiscovery()
-            searching = false
-            peers = found.values.sortedBy { it.name.lowercase() }
+            try {
+                delay(5_000)
+                var more = 0
+                while (found.isEmpty() && more++ < 8) delay(500)
+                network.stopDiscovery()
+                searching = false
+                peers = found.values.sortedBy { it.name.lowercase() }
+                if (peers.isEmpty()) AppLog.info("No linked devices answered on the Wi-Fi" + if (refused) " (one did, but isn't linked to this one)" else "")
+                else remember(peers)
+            } finally {
+                job.cancel()
+            }
             then?.invoke()
         }
+    }
+
+    /** Searches, and waits for a TV (a moment longer once there's one, for any others). */
+    suspend fun findTvs(): List<Peer> {
+        if (store.linkKey == null) return emptyList()
+        search()
+        // (What was known before the search doesn't count: it's why we're looking.)
+        peers = emptyList()
+        while (searching && tvs.isEmpty()) delay(200)
+        if (searching) delay(1_500)
+        return tvs
+    }
+
+    /** Where linked devices were last found (the last month's). */
+    private fun remembered(): List<Peer> {
+        val o = runCatching { JSONObject(store.linkSeen ?: "{}") }.getOrDefault(JSONObject())
+        val since = System.currentTimeMillis() - 30L * 86_400_000L
+        return o.keys().asSequence().toList().mapNotNull { id ->
+            o.optJSONObject(id)?.takeIf { it.optLong("at") > since && it.optString("host").isNotBlank() }
+                ?.let { Peer(id, it.optString("name"), it.optBoolean("phone"), it.optString("host"), it.optInt("port")) }
+        }
+    }
+
+    private fun remember(now: List<Peer>) {
+        val o = JSONObject()
+        val at = System.currentTimeMillis()
+        val old = runCatching { JSONObject(store.linkSeen ?: "{}") }.getOrDefault(JSONObject())
+        remembered().filter { p -> now.none { it.id == p.id } }.forEach { o.put(it.id, old.get(it.id)) }
+        now.forEach { o.put(it.id, JSONObject().put("name", it.name).put("phone", it.phone).put("host", it.host).put("port", it.port).put("at", at)) }
+        store.linkSeen = o.toString()
     }
 
     // ---- Carry on where you left off ----
@@ -184,6 +238,12 @@ class LinkFeature(
                 }
             )
         }
+    }
+
+    /** Sends [what] to [peer] and says how it went: 200 is taken, 403 not linked any more, -1 no answer. */
+    suspend fun deliver(peer: Peer, what: JSONObject): Int {
+        val k = store.linkKey ?: return -1
+        return withContext(Dispatchers.IO) { runCatching { LinkServer.sendPlay(peer.host, peer.port, k, name, what) }.getOrDefault(-1) }
     }
 
     // ---- The phone remote (controlling a linked TV) ----
@@ -279,6 +339,7 @@ class LinkFeature(
     fun unlink() {
         stop()
         store.linkKey = null
+        store.linkSeen = null
         linked = false
         peers = emptyList()
         status = "Not linked"

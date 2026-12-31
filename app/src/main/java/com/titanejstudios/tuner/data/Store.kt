@@ -1301,6 +1301,18 @@ class Store(context: Context) {
     val linkDeviceId: String
         get() = prefs.getString("link_device_id", null) ?: java.util.UUID.randomUUID().toString().take(12)
             .also { prefs.edit().putString("link_device_id", it).apply() }
+    /** Where linked devices were last found on the Wi-Fi (see LinkFeature). */
+    var linkSeen: String?
+        get() = prefs.getString("link_seen", null)
+        set(value) = prefs.edit().putString("link_seen", value).apply()
+    /** Extra minutes given here that are waiting in the Google account for a TV (see ExtraTime). */
+    var giftsWaiting: String?
+        get() = prefs.getString("gifts_waiting", null)
+        set(value) = prefs.edit().putString("gifts_waiting", value).apply()
+    /** The last 100 gifts of extra minutes this device has added, so none is added twice. */
+    var giftsTaken: List<String>
+        get() = prefs.getString("gifts_taken", null)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+        set(value) = prefs.edit().putString("gifts_taken", value.takeLast(100).joinToString(",")).apply()
     /** What other devices call this one ("Living room TV", "Mark's phone"); "" = the device's own name. */
     var linkName: String
         get() = prefs.getString("link_name", "") ?: ""
@@ -1548,7 +1560,7 @@ class Store(context: Context) {
 
     // ---------------- Backup & restore ----------------
 
-    private val notBackedUp = listOf("preview_channel_id", "watch_next_ids", "last_refresh_", "guide_extra_", "usage_", "bonus_", "schema", "dead_channels", "health_checked_at", "recordings", "watch_stats", "live_tab_rows", "plex_client_id", "flaky_streams", "db_tidy_at", "new_eps_checked_at", "crash_reported_at", "sport_auto_done", "sync_stamp_", "synced_at", "nas_backup_at", "update_checked_at", "update_dismissed", "vpn_", "device_mode", "link_device_id", "link_name", "downloads", "habits_", "widget_now", "football_team_list", "football_fixtures", "team_announced", "text_scale", "gdrive_", "cloud_", "yt_", "plex_user_", "watching_slots", "blocked_log_", "trakt_", "ms_token_", "ms_who", "ms_device_id", "ha_")
+    private val notBackedUp = listOf("preview_channel_id", "watch_next_ids", "last_refresh_", "guide_extra_", "usage_", "bonus_", "schema", "dead_channels", "health_checked_at", "recordings", "watch_stats", "live_tab_rows", "plex_client_id", "flaky_streams", "db_tidy_at", "new_eps_checked_at", "crash_reported_at", "sport_auto_done", "sync_stamp_", "synced_at", "nas_backup_at", "update_checked_at", "update_dismissed", "vpn_", "device_mode", "link_device_id", "link_name", "link_seen", "gifts_", "downloads", "habits_", "widget_now", "football_team_list", "football_fixtures", "team_announced", "text_scale", "gdrive_", "cloud_", "yt_", "plex_user_", "watching_slots", "blocked_log_", "trakt_", "ms_token_", "ms_who", "ms_device_id", "ha_")
 
     /** Every setting as JSON (playlists, profiles, favourites, PIN, reminders, guide fixes…). */
     fun exportBackup(): String {
