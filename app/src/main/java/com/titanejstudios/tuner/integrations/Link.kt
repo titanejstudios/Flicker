@@ -56,9 +56,12 @@ class LinkServer(private val handler: Host) {
 
     fun start(): Int {
         if (isRunning) return port
-        val s = ServerSocket()
-        s.reuseAddress = true
-        s.bind(InetSocketAddress(0))
+        // The same port each time if it's free, so devices that remember this one can go straight to it.
+        fun open(port: Int) = ServerSocket().apply {
+            reuseAddress = true
+            try { bind(InetSocketAddress(port)) } catch (e: Exception) { runCatching { close() }; throw e }
+        }
+        val s = runCatching { open(USUAL_PORT) }.getOrElse { open(0) }
         socket = s
         thread(name = "link-server", isDaemon = true) {
             while (!s.isClosed) {
@@ -226,6 +229,7 @@ class LinkServer(private val handler: Host) {
 
     companion object {
         const val SERVICE_TYPE = "_flickerlink._tcp."
+        const val USUAL_PORT = 43117
 
         private fun call(url: String, method: String = "GET", body: String? = null, timeout: Int = 6_000): Pair<Int, String> {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -263,6 +267,19 @@ class LinkServer(private val handler: Host) {
             val (status, text) = call("http://$host:$port/link/hello?k=${enc(key)}", timeout = 3_000)
             if (status == 200) JSONObject(text) else null
         }.getOrNull()
+
+        /** What answered: its details, or null if it says it isn't linked to this one. */
+        class Answer(val host: String, val port: Int, val info: JSONObject?)
+
+        /** Tries each address in turn. Null if nothing answered. Blocking. */
+        fun greet(hosts: List<String>, ports: List<Int>, key: String, timeout: Int = 3_000): Answer? {
+            for (h in hosts) for (p in ports.distinct()) {
+                val (status, text) = runCatching { call("http://$h:$p/link/hello?k=${enc(key)}", timeout = timeout) }.getOrNull() ?: continue
+                if (status == 200) runCatching { JSONObject(text) }.getOrNull()?.let { return Answer(h, p, it) }
+                if (status == 403) return Answer(h, p, null)
+            }
+            return null
+        }
 
         /** The other device's lists and resume points. Blocking; throws if it can't be reached. */
         fun state(host: String, port: Int, key: String): JSONObject {

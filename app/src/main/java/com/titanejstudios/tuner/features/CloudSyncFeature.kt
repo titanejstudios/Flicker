@@ -36,9 +36,11 @@ class CloudSyncFeature(
     private val backupGuideImport: (JSONObject) -> Boolean = { false },
     /** Something's playing (not paused): syncing waits, so it never competes with the picture. */
     private val isBusy: () -> Boolean = { false },
+    /** Extra minutes another device in this house left for its TVs: (its name, its list). */
+    private val onGifts: (String, org.json.JSONArray) -> Unit = { _, _ -> },
 ) {
     /** Another device in the sync file. */
-    class Device(val id: String, val name: String, val house: String, val phone: Boolean, val seenAt: Long, val profiles: List<String> = emptyList())
+    class Device(val id: String, val name: String, val house: String, val phone: Boolean, val seenAt: Long, val profiles: List<String> = emptyList(), val pc: Boolean = false)
 
     /** From the other devices' latest lists: profiles and favourites (for "Copy profiles from this device") and kids' weeks. */
     private val snapshots = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
@@ -53,6 +55,18 @@ class CloudSyncFeature(
     }
 
     class KidsWeek(val deviceId: String, val name: String, val at: Long, val entry: JSONObject)
+
+    /** The TVs in this house that sync with this Google account (seen in the last two weeks). */
+    fun tvsHere(): List<Device> = devices.filter { !it.phone && !it.pc && it.house.equals(house, true) && System.currentTimeMillis() - it.seenAt < 14 * 86_400_000L }
+
+    /** Syncs now, waiting for one that's already going first. True if this device's lists got there. */
+    suspend fun sendNow(): Boolean {
+        if (!signedIn || !available) return false
+        kotlinx.coroutines.withTimeoutOrNull(60_000L) { while (syncing) delay(200) }
+        val before = lastSync
+        syncOnce()
+        return lastSync > before
+    }
 
     /** Sync now and wait for it (Watch time wants the TVs' newest copies). */
     suspend fun refreshNow() {
@@ -369,7 +383,8 @@ class CloudSyncFeature(
             val snap0 = d.optJSONObject("snapshot")
             val names = snap0?.optJSONObject("sections")?.optJSONObject(LinkSync.PROFILES)?.optJSONArray("list")
                 ?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("name") } }.orEmpty()
-            seen += Device(id, d.optString("name"), theirHouse, d.optBoolean("phone"), at, names)
+            seen += Device(id, d.optString("name"), theirHouse, d.optBoolean("phone"), at, names, d.optBoolean("pc"))
+            if (theirHouse.equals(house, true)) d.optJSONArray("gifts")?.takeIf { it.length() > 0 }?.let { g -> scope.launch { onGifts(d.optString("name"), g) } }
             val snap = snap0 ?: continue
             snapshots[id] = LinkSync.partsToKeep(snap)
             uploaded[id] = d.optString("name") to at
@@ -502,6 +517,8 @@ class CloudSyncFeature(
                 )
                 // The linked-devices key, so Flicker on a PC joins the house (phone remote, Watch on…).
                 .put("link_key", store.linkKey ?: "")
+                // Extra minutes for the kids that a TV here couldn't be told about over the Wi-Fi.
+                .put("gifts", runCatching { org.json.JSONArray(store.giftsWaiting ?: "[]") }.getOrDefault(org.json.JSONArray()))
                 // The parental PIN, so kids' limits work the same on a PC.
                 .put("pin", store.pin ?: "").put("pin_at", store.pinAt)
                 // The Home Assistant watchlist set-up (token encrypted with your Google account), so it's set up once.

@@ -242,15 +242,16 @@ fun PhoneMoreScreen(vm: TunerViewModel) {
         }
         val kids = vm.profiles.filter { it.kids }
         if (!vm.activeProfile.kids && kids.isNotEmpty()) {
-            item { SettingRow("🎁 Extra TV time", subtitle = "Give the kids more minutes today on the TVs", detail = if (vm.link.tvs.isEmpty()) "No TVs found" else null, onClick = { vm.link.search() }) }
+            item { SettingRow("🎁 Extra TV time", subtitle = "Give the kids more minutes today on the TVs",
+                detail = when {
+                    vm.link.searching -> "Looking…"
+                    vm.link.tvs.isEmpty() -> "Look for TVs"
+                    vm.link.tvs.size == 1 -> "1 TV ✓"
+                    else -> "${vm.link.tvs.size} TVs ✓"
+                }, onClick = { vm.link.search() }) }
             item {
                 Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    kids.forEach { k ->
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(k.name, color = Color.White, fontSize = 16.sp, modifier = Modifier.width(90.dp))
-                            listOf(15, 30, 60).forEach { m -> PillButton("+$m min", { vm.sendBonusTime(k, m) }, compact = true) }
-                        }
-                    }
+                    kids.forEach { k -> ExtraTimeRow(k.name) { m -> vm.sendBonusTime(k, m) } }
                 }
             }
             item { SettingRow("📊 Kids' week", subtitle = "What they watched and anything blocked", onClick = { vm.openStats(kids.first()) }) }
@@ -260,5 +261,15 @@ fun PhoneMoreScreen(vm: TunerViewModel) {
             item { SettingRow("⬇ Downloads", subtitle = "Films and episodes to watch offline", onClick = { vm.navigate(com.titanejstudios.tuner.Screen.Downloads) }) }
         }
         item { SettingRow("⚙ Settings", onClick = { vm.navigate(com.titanejstudios.tuner.Screen.Settings) }) }
+    }
+}
+
+/** A child's name and how many more minutes to give them; the buttons keep their whole width whatever the name. */
+@Composable
+internal fun ExtraTimeRow(name: String, onGive: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(name, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        listOf(15, 30, 60).forEach { m -> PillButton("+$m", { onGive(m) }, compact = true) }
+        Text("min", color = TunerColors.TextSecondary, fontSize = 14.sp)
     }
 }

@@ -16,6 +16,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaMetadata
 import com.titanejstudios.tuner.apps.InstalledApps
 import com.titanejstudios.tuner.apps.TvApp
+import com.titanejstudios.tuner.data.ExtraTime
 import com.titanejstudios.tuner.data.AppLog
 import com.titanejstudios.tuner.data.Catchup
 import com.titanejstudios.tuner.data.Channel
@@ -1041,6 +1042,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         backupGuideExport = { com.titanejstudios.backupguide.BackupGuide.exportSettings(app) },
         backupGuideImport = { o -> o.length() > 0 && com.titanejstudios.backupguide.BackupGuide.importSettings(app, o) },
         isBusy = { playingNow() },
+        onGifts = { from, list -> receiveGifts(from, list) },
     )
 
     /** YouTube sign-ins, history and Watch later go to the other devices as they change. */
@@ -3665,6 +3667,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
             resetTo(Screen.Home)
             timesUp = true
             noteBlocked("TV stopped", if (bedtime) "Bedtime" else "Daily limit reached")
+            // Syncing waits while something plays: see now whether a grown-up has sent more minutes.
+            cloud.syncSoon(1_000L)
             sendHa(if (bedtime) "bedtime_reached" else "time_limit_reached")
             return
         }
@@ -3701,25 +3705,71 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         }
     }
 
-    /** From a grown-up's phone (or another TV): extra minutes today for a kids' profile on every linked TV. */
+    /** Extra minutes are on their way to the TVs. */
+    var sendingTime by mutableStateOf(false); private set
+
+    /**
+     * From a grown-up's phone (or another TV): extra minutes today for a kids' profile on every linked
+     * TV. Looks for the TVs first if none is known, and again if one doesn't answer; if a TV still can't
+     * be reached, the minutes wait for it in the Google account.
+     */
     fun sendBonusTime(kid: Profile, minutes: Int, chore: String? = null) {
-        val give = {
-            val tvs = link.tvs
+        val give: () -> Unit = {
             // This device too, if it's a TV that profile uses.
             if (!isPhone) store.addBonus(kid.id, today(), minutes)
             if (chore != null) store.addChoreDone(kid.id, today(), chore, minutes)
-            if (tvs.isEmpty()) showNotice(if (isPhone) "No linked TVs found – is Flicker open on them?" else "+$minutes minutes for ${kid.name} today")
-            else {
-                var told = 0
-                tvs.forEach { tv ->
-                    link.send(tv, JSONObject().put("kind", "bonus").put("profile", kid.id).put("minutes", minutes).apply { if (chore != null) put("chore", chore) }) { problem ->
-                        told++
-                        if (told == tvs.size) showNotice(if (problem == null) "+$minutes minutes for ${kid.name} today ✓" else problem)
-                    }
-                }
+            val gift = ExtraTime.gift(java.util.UUID.randomUUID().toString().take(12), kid.id, minutes, chore, today(), System.currentTimeMillis())
+            sendingTime = true
+            viewModelScope.launch {
+                try { sendGift(kid, minutes, gift) } finally { sendingTime = false }
             }
         }
-        if (activeProfile.kids) showNotice("Only grown-ups can give extra time") else if (pin != null) requestPin { give() } else give()
+        when {
+            activeProfile.kids -> showNotice("Only grown-ups can give extra time")
+            sendingTime -> showNotice("Still sending the last one…")
+            pin != null -> requestPin { give() }
+            else -> give()
+        }
+    }
+
+    private suspend fun sendGift(kid: Profile, minutes: Int, gift: JSONObject) {
+        val got = HashSet<String>()
+        var refused = false
+        suspend fun tell(tvs: List<com.titanejstudios.tuner.features.LinkFeature.Peer>) = tvs.filter { it.id !in got }.forEach { tv ->
+            when (link.deliver(tv, gift)) {
+                200 -> got += tv.id
+                403 -> refused = true
+            }
+        }
+        if (link.linked) {
+            val known = link.tvs
+            tell(known)
+            // None known, or one didn't answer (it may have a new address): look, and try those.
+            if (isPhone && (known.isEmpty() || got.size < known.size)) {
+                if (got.isEmpty()) showNotice("Looking for your TVs…")
+                tell(link.findTvs())
+                refused = refused || link.refused
+            }
+        }
+        if (!isPhone) return showNotice("+$minutes minutes for ${kid.name} today" + if (got.isEmpty()) "" else " ✓")
+        // For the TVs in the house that didn't hear: through the Google account.
+        var viaGoogle = false
+        if (cloud.signedIn && (got.isEmpty() || cloud.tvsHere().any { it.id !in got })) {
+            store.giftsWaiting = ExtraTime.waiting(store.giftsWaiting, gift, got)
+            if (got.isEmpty()) {
+                showNotice("No TV answered on the Wi-Fi – trying your Google account…")
+                viaGoogle = cloud.sendNow() && cloud.tvsHere().isNotEmpty()
+                // Nobody to pick it up: taken back, so trying again doesn't give it twice.
+                if (!viaGoogle) store.giftsWaiting = ExtraTime.without(store.giftsWaiting, gift.optString("gift"))
+            } else cloud.syncNow()
+        }
+        showNotice(ExtraTime.said(kid.name, minutes, got.size, viaGoogle, refused, link.linked))
+    }
+
+    /** Extra minutes left in the Google account for this house's TVs. */
+    private fun receiveGifts(from: String, list: org.json.JSONArray) {
+        if (isPhone) return
+        ExtraTime.due(list, today(), store.linkDeviceId, store.giftsTaken.toSet()).forEach { receiveBonus(from, it) }
     }
 
     private fun receiveBonus(from: String, j: JSONObject) {
@@ -3727,9 +3777,17 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
         val minutes = j.optInt("minutes").coerceIn(0, 240)
         val kid = profiles.firstOrNull { it.id == pid } ?: return
         if (minutes == 0) return
+        // The same minutes can come over the Wi-Fi and from the Google account: only added once.
+        val gift = j.optString("gift")
+        if (gift.isNotBlank()) {
+            if (gift in store.giftsTaken) return
+            store.giftsTaken = store.giftsTaken + gift
+        }
         val chore = j.optString("chore").takeIf { it.isNotBlank() }
+        // Past bedtime it runs from when it was given, however long it took to get here.
+        val given = j.optLong("at").takeIf { it > 0L }?.coerceAtMost(System.currentTimeMillis()) ?: System.currentTimeMillis()
         // Chore minutes never stretch past bedtime; a grown-up's own extra time can.
-        if (chore == null && isBedtimeNow() && activeProfile.id == pid) bedtimeOverrideUntil = System.currentTimeMillis() + minutes * 60_000L
+        if (chore == null && isBedtimeNow() && activeProfile.id == pid) bedtimeOverrideUntil = given + minutes * 60_000L
         else store.addBonus(pid, today(), minutes)
         if (chore != null) store.addChoreDone(pid, today(), chore, minutes)
         if (activeProfile.id == pid && !isBedtimeNow()) timesUp = false
