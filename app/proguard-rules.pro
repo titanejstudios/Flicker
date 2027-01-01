@@ -7,6 +7,9 @@
 # ...and Flicker's own names, so a crash report says where it happened (unused code is still removed).
 -keepnames class com.titanejstudios.tuner.** { *; }
 
+# Casting: Google's Cast library creates this by the name in the manifest.
+-keep class com.titanejstudios.tuner.playback.FlickerCastOptions { *; }
+
 # Background workers and receivers are created by name.
 -keep class com.titanejstudios.tuner.tv.GuideRefreshWorker { <init>(...); }
 -keep class com.titanejstudios.tuner.recording.** { *; }

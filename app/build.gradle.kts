@@ -162,6 +162,9 @@ dependencies {
     // YouTube's own embedded player (trailers and the YouTube section).
     // (13.x needs compileSdk 36; 12.1.2 with our own origin does the same job – see YouTubeScreens.)
     implementation("com.pierfrancescosoffritti.androidyoutubeplayer:core:12.1.2")
+    // Casting from a phone to a TV with Chromecast built in (Google's own player on the TV: nothing to install there).
+    implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
+    implementation("androidx.mediarouter:mediarouter:1.7.0")
 
     // Tests of the pure logic (run with ./gradlew testDebugUnitTest, and on GitHub with every build).
     // Installs the baseline profile (src/main/baseline-prof.txt) on the TV, so screens are ready ahead.
