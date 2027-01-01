@@ -1901,7 +1901,7 @@ private fun CastingPanel(vm: TunerViewModel, onChannels: () -> Unit, onStop: () 
     Box(
         Modifier.fillMaxSize().background(Color(0xF0080B14))
             // Taps land here, not on the (paused) picture behind.
-            .pointerInput(Unit) { androidx.compose.foundation.gestures.detectTapGestures { } },
+            .pointerInput(Unit) { detectTapGestures { } },
         contentAlignment = Alignment.Center,
     ) {
         Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
