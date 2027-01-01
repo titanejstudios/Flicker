@@ -464,7 +464,7 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
             runCatching {
                 val silos = from.filter { KidsSilo.isSilo(it) && it.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND }
                 val libraries = silos.joinToString("; ") { s ->
-                    runCatching { client.libraries(s).joinToString(", ") { "${it.id} ${it.name} (${it.type})" } }.getOrDefault("couldn't list")
+                    runCatching { client.libraries(s).joinToString(", ") { "${it.id} ${it.name} (${it.kind})" } }.getOrDefault("couldn't list")
                 }
                 val titles = missing.take(5).joinToString("\n") { m ->
                     val s = silos.firstOrNull { it.id == m.serverId }
