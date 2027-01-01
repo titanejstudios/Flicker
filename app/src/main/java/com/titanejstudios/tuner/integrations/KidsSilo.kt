@@ -65,28 +65,50 @@ object KidsSilo {
 
     val NONE = Titles(emptyList())
 
-    /** What was read; not [complete] when part of it couldn't be. */
-    class Read(val titles: Titles, val complete: Boolean)
+    /** What was read; not [complete] when part of it couldn't be. [libraries]: how each library went. */
+    class Read(val titles: Titles, val complete: Boolean, val libraries: List<LibraryRead> = emptyList())
+
+    /**
+     * One library's read: how many titles came, what was left out for not being a film or show (by
+     * the server's kind), and whether it stopped before the end.
+     */
+    class LibraryRead(val server: String, val library: String, val titles: Int, val skipped: Map<String, Int>, val stoppedEarly: Boolean) {
+        override fun toString(): String = "$library: $titles titles" + (if (skipped.isEmpty()) "" else ", skipped " + skipped.entries.joinToString { "${it.value} ${it.key}" }) +
+            (if (stoppedEarly) ", STOPPED EARLY" else "")
+    }
 
     /** Reads the [chosen] libraries (on the IO thread). One that can't be read is left out, never let through. */
     fun read(api: MediaServer, servers: List<MediaServer.Server>, chosen: Set<String>): Read {
         val out = ArrayList<MediaServer.Item>()
         var complete = true
+        val report = ArrayList<LibraryRead>()
         for (s in servers) for (library in on(s, chosen)) {
             var start = 0
+            // How many the last page said there were: an empty page before that is a read that lost its place.
+            var expected = 0
+            var early = false
             while (start < MOST) {
                 val (page, total) = runCatching { api.libraryItems(s, library, start, 200) }.getOrElse {
                     com.titanejstudios.tuner.data.AppLog.warn("Silo: couldn't read a kids' library", it)
-                    complete = false
+                    early = true
                     null
                 } ?: break
                 // (Only what a poster and the checks need.)
                 page.mapTo(out) { it.copy(overview = null, backdrop = null) }
                 start += page.size
+                if (page.isEmpty() && start < expected) {
+                    // The server stopped answering part way (Silo lost its place): not the whole library,
+                    // so it's read again soon rather than taken as all there is.
+                    com.titanejstudios.tuner.data.AppLog.warn("Silo: a kids' library stopped after $start titles, before the end")
+                    early = true
+                }
                 if (page.isEmpty() || start >= total) break
+                expected = total
             }
+            if (early) complete = false
+            report += LibraryRead(s.id, library, start, if (s.kind == SiloApi.KIND) api.silo.skippedIn(s, library) else emptyMap(), early)
         }
-        return Read(Titles(out.distinctBy { it.serverId + "|" + it.id }), complete)
+        return Read(Titles(out.distinctBy { it.serverId + "|" + it.id }), complete, report)
     }
 
     private val ages = listOf("U", "PG", "12", "15", "18")
