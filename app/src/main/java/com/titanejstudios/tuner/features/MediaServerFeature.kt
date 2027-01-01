@@ -424,6 +424,9 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
     /** [item]'s age rating (an episode: its show's), as the server says it. */
     fun kidsRating(item: MediaServer.Item): String? = kidsKnown().firstOrNull { it.has(item) }?.ratingOf(item) ?: item.rating
 
+    /** What this profile has played on your servers (kept in Flicker), newest first: for a child's "Picked for you". */
+    val watchedHere: List<MediaServer.Item> get() = places.values.sortedByDescending { it.lastPlayedMs }
+
     /** A child's search: only what's in their libraries. */
     suspend fun kidsSearch(q: String): List<MediaServer.Item> {
         val titles = readKidsTitles()

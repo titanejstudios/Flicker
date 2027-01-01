@@ -11,6 +11,8 @@ import com.titanejstudios.tuner.openPlexEntryInfo
 import com.titanejstudios.tuner.openMovieInfo
 import com.titanejstudios.tuner.openLikePickInfo
 import com.titanejstudios.tuner.loadKidsPicks
+import com.titanejstudios.tuner.loadKidsHome
+import com.titanejstudios.tuner.kidsLearnOnTv
 import com.titanejstudios.tuner.followTvNow
 import com.titanejstudios.tuner.spoilerSafe
 import com.titanejstudios.tuner.openMood
@@ -1773,23 +1775,46 @@ private fun KidsHome(vm: TunerViewModel) {
             else -> vm.youtube.feed.take(20).map { youTubeCard(vm, it) }
         }
     }
-    // Picked for you: like what this child watched, from the kids' Plex libraries only.
-    LaunchedEffect(vm.activeProfile.id, vm.started) { vm.loadKidsPicks() }
-    val pickCards = remember(vm.kidsPicks) { vm.kidsPicks.map { plexEntryCard(vm, it, "FOR YOU") } }
-    // On their own channels, following what they usually watch (only once Flicker has learned that).
+    // Picked for you: like what this child watched – from the kids' Plex libraries, and their Silo ones.
+    LaunchedEffect(vm.activeProfile.id, vm.started, vm.media.watchedHere.size) {
+        vm.loadKidsPicks()
+        vm.loadKidsHome()
+    }
+    val shelf = vm.kidsShelf
+    val pickCards = remember(vm.kidsPicks, shelf) {
+        vm.kidsPicks.map { plexEntryCard(vm, it, "FOR YOU") } + shelf.picks.map { mediaCard(vm, it, "FOR YOU") {} }
+    }
+    val picksTitle = (vm.kidsPicksBecause ?: shelf.because)?.let { "Because you watched $it" }
+        ?: if (vm.kidsPicks.isEmpty() && shelf.picks.isNotEmpty()) "Top picks for you" else "Picked for you"
+    // Learn something: their educational shows – in their libraries, on their channels today, or the show's own YouTube.
+    val learnCards = remember(minute, shelf, channels) {
+        val onTv = vm.kidsLearnOnTv(channels, vm.now)
+        val tvChans = onTv.map { it.channel }
+        buildList {
+            shelf.learn.forEach { l ->
+                l.silo?.let { add(mediaCard(vm, it, "LEARN") {}) }
+                l.videos.firstOrNull()?.let { v -> add(youTubeCard(vm, v, "LEARN SOMETHING").let { c -> HomeCard(c.key, "LEARN", c.tagBg, c.tagFg, c.title, l.show + " on YouTube", null, c.image, false, null, null, c.progressColor, { vm.playYouTube(v, l.videos) }, null, c.hero) }) }
+            }
+            onTv.forEach { add(pickCard(vm, it, tvChans, vm.now)) }
+        }.distinctBy { it.key }
+    }
+    // On their own channels: following what they usually watch once Flicker has learned that, else simply what's on now.
     val tvCards = remember(minute, vm.topPicks, vm.picksFromTaste, channels) {
-        if (!vm.picksFromTaste) emptyList() else {
-            val allowed = channels.map { it.id }.toSet()
-            val picks = vm.topPicks.filter { it.channel.id in allowed }.take(10)
-            val chans = picks.map { it.channel }
-            picks.map { pickCard(vm, it, chans, vm.now) }
-        }
+        val allowed = channels.map { it.id }.toSet()
+        val picks = if (vm.picksFromTaste) vm.topPicks.filter { it.channel.id in allowed }.take(10)
+        else channels.mapNotNull { c -> vm.nowNext(c.id, vm.now).first?.takeIf { it.title.isNotBlank() }?.let { HomeFeed.Pick(c, it) } }.take(12)
+        val chans = picks.map { it.channel }
+        picks.map { pickCard(vm, it, chans, vm.now) }
     }
     val ytKids = remember { vm.youTubeKidsPackage != null }
     val sections = listOf(
         "Carry on watching" to carryOn,
-        (vm.kidsPicksBecause?.let { "Because you watched $it" } ?: "Picked for you") to pickCards,
-        "On TV for you" to tvCards,
+        picksTitle to pickCards,
+        "Learn something" to learnCards,
+        (if (vm.picksFromTaste) "On TV for you" else "On now on your channels") to tvCards,
+        "New for you" to remember(shelf) { shelf.newest.map { mediaCard(vm, it, "NEW") {} } },
+        "Your shows" to remember(shelf) { shelf.shows.map { mediaCard(vm, it, "SHOW") {} } },
+        "Your films" to remember(shelf) { shelf.films.map { mediaCard(vm, it, "FILM") {} } },
         (if (vm.youTubeApprovedOnly) "New from your YouTube channels" else "New on your YouTube") to ytCards).filter { it.second.isNotEmpty() }
     val first = remember { FocusRequester() }
     LaunchedEffect(channels.isNotEmpty(), sections.isNotEmpty()) {

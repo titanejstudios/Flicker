@@ -127,6 +127,10 @@ fun ProfileEditScreen(vm: TunerViewModel) {
     var plexLibraries by remember { mutableStateOf<Set<String>?>(null) }
     // This child's own (unlike Plex's).
     var siloLibraries by remember { mutableStateOf(existing?.siloLibraries ?: emptySet()) }
+    // Home's "Learn something" shows (the starter list until a grown-up changes it).
+    val starters = remember { com.titanejstudios.tuner.data.KidsShelf.STARTERS.map { it.name } }
+    var learn by remember { mutableStateOf(existing?.learnShows ?: starters) }
+    var addingLearn by remember { mutableStateOf(false) }
     var addingChore by remember { mutableStateOf<String?>(null) }
     var namingChore by remember { mutableStateOf(false) }
     var pickingChannels by remember { mutableStateOf(false) }
@@ -157,10 +161,18 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                 chores = if (kids) chores else emptyList(),
                 choreCapMinutes = choreCap,
                 siloLibraries = if (kids) siloLibraries else emptySet(),
+                learnShows = if (!kids || learn == starters) null else learn,
             )
         )
     }
 
+    if (addingLearn) {
+        TextInputDialog(title = "Add a show to Learn something", label = "Show's name", onDismiss = { addingLearn = false }) { name ->
+            addingLearn = false
+            val n = name.trim()
+            if (n.isNotEmpty() && learn.none { com.titanejstudios.tuner.data.KidsShelf.plain(it) == com.titanejstudios.tuner.data.KidsShelf.plain(n) }) learn = learn + n
+        }
+    }
     if (confirmDelete && existing != null) {
         MenuDialog(
             title = "Delete ${existing.name}'s profile?",
@@ -363,6 +375,24 @@ fun ProfileEditScreen(vm: TunerViewModel) {
                                 { pickingChannels = true },
                                 compact = true,
                             )
+                        }
+                    }
+                }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Learn something – educational shows on their Home: from their libraries, their channels, or the show's own YouTube" +
+                                (if (youtube && ytOnly) " (only channels you've picked)" else ""),
+                            color = TunerColors.TextSecondary, fontSize = 16.sp,
+                        )
+                        WrapRow(8.dp) {
+                            (starters + learn).distinctBy { com.titanejstudios.tuner.data.KidsShelf.plain(it) }.forEach { show ->
+                                val on = learn.any { com.titanejstudios.tuner.data.KidsShelf.plain(it) == com.titanejstudios.tuner.data.KidsShelf.plain(show) }
+                                PillButton(if (on) "✓ $show" else show, {
+                                    learn = if (on) learn.filter { com.titanejstudios.tuner.data.KidsShelf.plain(it) != com.titanejstudios.tuner.data.KidsShelf.plain(show) } else learn + show
+                                }, selected = on, compact = true)
+                            }
+                            PillButton("➕ Add a show…", { addingLearn = true }, compact = true)
                         }
                     }
                 }

@@ -528,6 +528,17 @@ object YouTube {
     /** A YouTube channel (for a grown-up to approve for a kids' profile). */
     class Channel(val id: String, val title: String, val thumb: String?)
 
+    /** The channel with this handle ("@Numberblocks"), or null. 1 unit. */
+    fun channelByHandle(handle: String, apiKey: String?, access: String?): Channel? {
+        val h = URLEncoder.encode(if (handle.startsWith("@")) handle else "@$handle", "UTF-8")
+        val it = get("$API/channels?part=snippet&forHandle=$h", apiKey, access).optJSONArray("items")?.optJSONObject(0) ?: return null
+        val id = it.optString("id").takeIf { v -> v.startsWith("UC") } ?: return null
+        val sn = it.optJSONObject("snippet")
+        val thumbs = sn?.optJSONObject("thumbnails")
+        val thumb = listOf("medium", "high", "default").firstNotNullOfOrNull { k -> thumbs?.optJSONObject(k)?.optString("url")?.takeIf { u -> u.isNotBlank() } }
+        return Channel(id, unescape(sn?.optString("title").orEmpty()), thumb)
+    }
+
     /** Channels matching [query] (strict SafeSearch). 100 units. */
     fun searchChannels(query: String, apiKey: String?, access: String?): List<Channel> {
         val q = URLEncoder.encode(query, "UTF-8")
