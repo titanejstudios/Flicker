@@ -160,6 +160,12 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
     // Silo pages by cursor; Flicker asks by position, so the cursor for each next page is kept.
     private val cursors = ConcurrentHashMap<String, String>()
 
+    /** What the latest read of each library left out for not being a film or show, by Silo's kind ("collection" → 3). */
+    private val skipped = ConcurrentHashMap<String, ConcurrentHashMap<String, Int>>()
+
+    /** See [skipped]: for a kids' search that's missing something, to say why. */
+    fun skippedIn(s: MediaServer.Server, libraryId: String): Map<String, Int> = skipped["${s.id}|$libraryId"].orEmpty()
+
     fun libraryItems(s: MediaServer.Server, libraryId: String, start: Int, limit: Int): Pair<List<MediaServer.Item>, Int> {
         val key = "${s.id}|$libraryId|$start"
         val cursor = if (start == 0) null else cursors[key] ?: return emptyList<MediaServer.Item>() to start
@@ -170,7 +176,12 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
         }
         val q = "/api/v2/catalog?$scope&sort=title&limit=${limit.coerceAtMost(200)}&poster_width=300&skip_total=true" + (cursor?.let { "&cursor=${enc(it)}" } ?: "")
         val o = JSONObject(get(s, q))
-        val items = objects(o.optJSONArray("items")).mapNotNull { item(s, it) }.filter { it.type == "Movie" || it.type == "Series" }
+        val libKey = "${s.id}|$libraryId"
+        if (start == 0) skipped.remove(libKey)
+        val items = objects(o.optJSONArray("items")).mapNotNull { c ->
+            item(s, c)?.takeIf { it.type == "Movie" || it.type == "Series" }
+                ?: null.also { skipped.getOrPut(libKey) { ConcurrentHashMap() }.merge(c.text("type").ifBlank { "(none)" }, 1, Int::plus) }
+        }
         val page = o.optJSONObject("page")
         val next = page?.text("next_cursor")?.takeIf { page.optBoolean("has_more") && it.isNotBlank() }
         val total = if (next != null) {
@@ -242,6 +253,17 @@ class SiloApi(private val deviceId: String, private val deviceName: String, priv
     fun markUnwatched(s: MediaServer.Server, itemId: String) {
         send(s, "DELETE", "/api/v2/watched/${enc(itemId)}", null)
         homeCache.remove(homeKey(s))
+    }
+
+    /**
+     * For a problem report: the names of everything Silo says about a title, and the values of those
+     * that could say where it's kept (library, collection, parent, type). Ids and kinds, nothing personal.
+     */
+    fun whereKept(s: MediaServer.Server, id: String): String {
+        val o = JSONObject(get(s, "/api/v2/catalog/items/${enc(id)}"))
+        val telling = Regex("librar|collection|parent|folder|group|type|rating", RegexOption.IGNORE_CASE)
+        val values = o.keys().asSequence().filter { telling.containsMatchIn(it) }.map { k -> "$k=" + o.opt(k).toString().take(120) }.toList()
+        return "fields: " + o.keys().asSequence().toList().sorted().joinToString(",") + (if (values.isEmpty()) "" else "; " + values.joinToString("; "))
     }
 
     fun itemById(s: MediaServer.Server, id: String): MediaServer.Item? =

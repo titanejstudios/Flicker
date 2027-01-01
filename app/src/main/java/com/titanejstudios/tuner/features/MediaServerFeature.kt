@@ -412,7 +412,7 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         val named = KidsSilo.Titles(fresh.titles.items.map { com.titanejstudios.tuner.integrations.SiloPosters.named(it) })
         // Some of it couldn't be read just now: what was there before is still theirs.
         val titles = if (fresh.complete || last == null) named else named + last.read.titles.items
-        kidsRead = KidsRead(chosen, System.currentTimeMillis(), KidsSilo.Read(titles, fresh.complete))
+        kidsRead = KidsRead(chosen, System.currentTimeMillis(), KidsSilo.Read(titles, fresh.complete, fresh.libraries))
         titles
     }
 
@@ -440,7 +440,46 @@ class MediaServerFeature(private val store: Store, private val scope: CoroutineS
         // Added to Silo since their libraries were read: read them again.
         val readAt = kidsRead?.at ?: 0L
         if (found.any { it.addedMs > readAt && !titles.has(it) }) titles = readKidsTitles(again = true)
+        val missing = found.filter { !titles.has(it) }
+        if (missing.isNotEmpty()) reportKidsMissing(q, missing, from)
         return found.filter { titles.has(it) }.map { mine(it) }
+    }
+
+    /** Searches already reported this run (each once), and how many: a handful is enough to see why. */
+    private val kidsReported = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * Silo's own search found films or shows that aren't among the titles read from the child's
+     * libraries. They may simply be in a library that isn't ticked – or the read may have missed them
+     * (a collection, a library left out, a read that stopped early). Sends a report saying which, to
+     * the problem log and (if crash reports are on) Sentry: how each library's read went, which
+     * libraries Silo has, and where Silo says the missing titles are kept. No names or personal details.
+     */
+    private fun reportKidsMissing(q: String, missing: List<MediaServer.Item>, from: List<MediaServer.Server>) {
+        val asked = q.trim().lowercase()
+        if (kidsReported.size >= 5 || !kidsReported.add(asked)) return
+        val read = kidsRead?.read
+        val chosen = profile.siloLibraries
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val silos = from.filter { KidsSilo.isSilo(it) && it.kind == com.titanejstudios.tuner.integrations.SiloApi.KIND }
+                val libraries = silos.joinToString("; ") { s ->
+                    runCatching { client.libraries(s).joinToString(", ") { "${it.id} ${it.name} (${it.kind})" } }.getOrDefault("couldn't list")
+                }
+                val titles = missing.take(5).joinToString("\n") { m ->
+                    val s = silos.firstOrNull { it.id == m.serverId }
+                    val where = s?.let { runCatching { client.silo.whereKept(it, m.id) }.getOrElse { e -> "couldn't look it up (${e.message})" } } ?: "not Silo"
+                    "- ${m.name} (${m.year ?: "?"}, ${m.type}, rated ${m.rating ?: "?"}, id ${m.id}): $where"
+                }
+                val message = "Kids' Silo search for \"$asked\": Silo found ${missing.size} title(s) that aren't in the child's libraries as read\n" +
+                    "Missing:\n$titles\n" +
+                    "Ticked: ${chosen.sorted().joinToString(", ")}\n" +
+                    "Silo's libraries: $libraries\n" +
+                    "Read (complete: ${read?.complete}): " + (read?.libraries?.joinToString("; ") ?: "not read")
+                AppLog.warn(message)
+                com.titanejstudios.tuner.data.CrashReports.reportProblem(message, null)
+            }.onFailure { AppLog.warn("Kids' Silo search: couldn't put the report together", it) }
+        }
     }
 
     /** A child's Carry on watching: kept in Flicker, and only from libraries still ticked. */

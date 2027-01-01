@@ -230,9 +230,14 @@ fun SearchScreen(vm: TunerViewModel) {
                 ),
                 color = TunerColors.TextSecondary, fontSize = 18.sp,
             )
-        } else if (vm.searchQuery.trim().length >= 2 && vm.searchMissed.isNotEmpty() && plexFound.isEmpty() && vm.searchMedia.isEmpty()) {
-            // (Something was found, but not everywhere with films could be asked.)
-            Text(com.titanejstudios.tuner.data.SearchPlaces.missing(vm.searchMissed), color = TunerColors.TextSecondary, fontSize = 15.sp)
+        } else if (vm.searchQuery.trim().length >= 2 && vm.searchMissed.isNotEmpty() && (plexFound.isEmpty() && vm.searchMedia.isEmpty() || vm.activeProfile.kids)) {
+            // (Something was found, but not everywhere with films could be asked. On a child's profile it's
+            // said even when their libraries found some: part of them couldn't be read, so more may be missing.)
+            val partly = vm.activeProfile.kids && (plexFound.isNotEmpty() || vm.searchMedia.isNotEmpty())
+            Text(
+                if (partly) com.titanejstudios.tuner.data.SearchPlaces.partly(vm.searchMissed) else com.titanejstudios.tuner.data.SearchPlaces.missing(vm.searchMissed),
+                color = TunerColors.TextSecondary, fontSize = 15.sp,
+            )
         }
 
         LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.onFocusChanged { inList = it.hasFocus }) {

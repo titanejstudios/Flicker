@@ -11,6 +11,9 @@ object SearchPlaces {
     /** "Couldn't reach Plex, so anything there isn't shown". */
     fun missing(places: Set<String>): String = "Couldn't reach ${places.sorted().joinToString(" or ")} just now, so anything there isn't shown"
 
+    /** Some of [places] was read but not all of it (a child's libraries): what was found, and that more may be missing. */
+    fun partly(places: Set<String>): String = "Couldn't read all of ${places.sorted().joinToString(" or ")} just now, so some titles may be missing – try again in a minute"
+
     /**
      * What to say when a search found nothing. [child]: whose profile it is, if it's a child's, who's
      * only shown what's in the [libraries] ticked for them. [missed]: places that couldn't be asked.
