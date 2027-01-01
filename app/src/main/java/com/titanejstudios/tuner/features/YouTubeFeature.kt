@@ -8,6 +8,8 @@ import com.titanejstudios.tuner.data.AppLog
 import com.titanejstudios.tuner.data.Store
 import com.titanejstudios.tuner.integrations.GoogleDrive
 import com.titanejstudios.tuner.integrations.YouTube
+import com.titanejstudios.tuner.integrations.YouTubeBudget
+import com.titanejstudios.tuner.integrations.YouTubeExplore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,6 +27,18 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
 
     private val google = GoogleDrive(BuildConfig.GOOGLE_CLIENT_ID, BuildConfig.GOOGLE_CLIENT_SECRET)
     private val apiKey: String? = BuildConfig.YOUTUBE_KEY.takeIf { it.isNotBlank() }
+
+    init {
+        // The day's allowance as this device has used it, and searches kept from the last few hours.
+        YouTubeBudget.attach(store.ytBudget) { store.ytBudget = it }
+        scope.launch(Dispatchers.IO) { YouTubeBudget.attachSearches(store.ytSearchesSaved(), { store.saveYtSearches(it) }) }
+    }
+
+    /** YouTube said the day's allowance is used up (search results can't come until it starts again). */
+    var usedUp by mutableStateOf(YouTubeBudget.isOut()); private set
+
+    /** For YouTube's settings: roughly how many searches are left today. */
+    fun budgetLabel(): String = YouTubeBudget.label()
 
     /** Search works (an API key is built in, or you're signed in). */
     val canSearch: Boolean get() = apiKey != null || signedIn
@@ -255,6 +269,7 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         autoplay = store.ytData("autoplay", pid) != "0"
         canChange = null
         ratedVideo = null
+        exploreOpen = null
     }
 
     /** Lists synced from another device: read them again. */
@@ -282,6 +297,8 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
     private var hidden by mutableStateOf<Set<String>>(emptySet())
     private var blocked by mutableStateOf<Set<String>>(emptySet())
     var recentSearches by mutableStateOf<List<String>>(emptyList()); private set
+    /** Explore categories this profile has pinned to YouTube's Home (their ids). */
+    var pinned by mutableStateOf<List<String>>(emptyList()); private set
 
     init {
         loadLists()
@@ -299,6 +316,7 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         hidden = strings("hide").toSet()
         blocked = strings("block").toSet()
         recentSearches = strings("recent")
+        pinned = strings("pinned").filter { YouTubeExplore.byId(it) != null }
     }
 
     /** Not one you've said "Not interested" or "Fewer from this channel" to. */
@@ -651,20 +669,27 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         query = ""
         results = emptyList()
         status = null
+        usedUp = YouTubeBudget.isOut()
     }
 
     // ---------------- Kids: approved channels ----------------
 
-    /** A quick search for Flicker's main Search (no Shorts; empty without a key or sign-in). */
-    suspend fun quickSearch(q: String, kids: Boolean): List<YouTube.Video> = withContext(Dispatchers.IO) {
-        if (!canSearch) return@withContext emptyList()
-        runCatching {
-            YouTube.withoutShorts(
-                YouTube.search(q, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null, strict = kids),
-                apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null,
-            ).take(20)
-        }.getOrDefault(emptyList())
+    /** A search for Flicker's main Search (no Shorts – search leaves them out; empty without a key or sign-in). */
+    suspend fun quickSearch(q: String, kids: Boolean): List<YouTube.Video> {
+        if (!canSearch) return emptyList()
+        keptSearch(q, kids)?.let { return it }
+        val found = withContext(Dispatchers.IO) {
+            runCatching {
+                YouTube.search(q, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null, strict = kids).filter { keep(it) }.take(20)
+            }.getOrDefault(emptyList())
+        }
+        usedUp = YouTubeBudget.isOut()
+        return found
     }
+
+    /** The main Search's YouTube results if [q] was searched in the last few hours (free), else null. */
+    fun keptSearch(q: String, kids: Boolean): List<YouTube.Video>? =
+        YouTube.searchKept(q.trim(), strict = kids)?.filter { keep(it) }?.take(20)
 
     fun searchChannels(q: String) {
         val text = q.trim()
@@ -793,6 +818,143 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
                 AppLog.warn("YouTube trending failed", it)
             }
         }
+    }
+
+    // ---------------- Explore: categories to browse ----------------
+
+    /** The category open on the Explore tab (null: the tiles for all of them). */
+    var exploreOpen by mutableStateOf<YouTubeExplore.Category?>(null); private set
+    /** Explore's "Long videos" switch (20 minutes or more). */
+    var exploreLong by mutableStateOf(false); private set
+
+    /** One row of a category's page, as far as it's got. */
+    class ExploreRow(val loading: Boolean, val videos: List<YouTube.Video>, val failed: String? = null, val at: Long = System.currentTimeMillis())
+
+    /** Each category's rows, by [exploreKey]. */
+    var exploreRows by mutableStateOf<Map<String, ExploreRow>>(emptyMap()); private set
+    /** YouTube's UK trending list for each of its categories, for an hour (1 unit each). */
+    private val charts = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<YouTube.Video>>>()
+    /** Categories YouTube keeps no UK trending list for: a search stands in. */
+    private val noChart: MutableSet<String> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
+
+    fun exploreKey(c: YouTubeExplore.Category, row: String, kids: Boolean) = (if (kids) "k|" else "") + c.id + "|" + row
+
+    /** The categories for this profile, the kinds of video it watches most first. */
+    fun exploreCategories(kids: Boolean): List<YouTubeExplore.Category> =
+        YouTubeExplore.yoursFirst(YouTubeExplore.forProfile(kids), history.map { Triple(kindOf(it.video), it.at, it.plays) })
+
+    /**
+     * A category page's rows: (row, title). "yours" is what your own channels, likes and Watch later
+     * have in it (free); the rest ask YouTube as they come into view – "trend" 1 unit where YouTube
+     * has a trending list, the others a search (kept for most of a day).
+     */
+    fun exploreRowsFor(c: YouTubeExplore.Category, kids: Boolean): List<Pair<String, String>> = buildList {
+        val chart = c.ytCategory != null && !kids && c.ytCategory !in noChart
+        when {
+            kids -> {
+                add("trend" to "Popular this week")
+                add("yours" to "From your channels")
+            }
+            c.long -> {
+                add("trend" to "Popular ${c.label.lowercase()}")
+                add("yours" to "From your channels")
+                add("new" to "Newest ${c.label.lowercase()}")
+            }
+            else -> {
+                add("trend" to if (chart) "Trending now in the UK" else "Popular this week")
+                add("yours" to "From your channels")
+                add("new" to "New this week")
+                add("popular" to "Most popular this month")
+                if (c.hasLive) add("live" to "● Live now")
+            }
+        }
+    }
+
+    fun openCategory(c: YouTubeExplore.Category, kids: Boolean) {
+        exploreOpen = c
+        exploreLong = c.long
+        // Rows that failed, or are over an hour old, are asked again (kept searches still cost nothing).
+        val old = System.currentTimeMillis() - 3_600_000L
+        exploreRows = exploreRows.filterValues { r -> r.loading || (r.failed == null && r.at > old) }
+        loadExploreRow(c, "trend", kids)
+    }
+
+    fun closeCategory() {
+        exploreOpen = null
+    }
+
+    fun toggleExploreLong() {
+        exploreLong = !exploreLong
+    }
+
+    fun isPinned(c: YouTubeExplore.Category) = c.id in pinned
+
+    /** 📌 A category's trending row on YouTube's Home (or not). */
+    fun togglePin(c: YouTubeExplore.Category) {
+        pinned = if (isPinned(c)) pinned - c.id else pinned + c.id
+        saveStrings("pinned", pinned)
+    }
+
+    /** What your subscriptions' new videos, likes, Watch later and history have in [c] (nothing's asked of YouTube). */
+    fun exploreFromYours(c: YouTubeExplore.Category): List<YouTube.Video> {
+        val pool = feed + liked + later + recommended + history.map { it.video.withKind(kindOf(it.video)) }
+        return YouTubeExplore.fromYours(c, pool).filter { keep(it) }.take(30)
+    }
+
+    /** Fetches one of [c]'s rows, once (see [exploreRowsFor]). */
+    fun loadExploreRow(c: YouTubeExplore.Category, row: String, kids: Boolean) {
+        if (row == "yours" || !canSearch) return
+        val key = exploreKey(c, row, kids)
+        if (exploreRows[key] != null) return
+        exploreRows = exploreRows + (key to ExploreRow(true, emptyList()))
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { exploreFetch(c, row, kids) } }
+            usedUp = YouTubeBudget.isOut()
+            exploreRows = exploreRows + (key to ExploreRow(
+                false, r.getOrNull().orEmpty().filter { keep(it) },
+                r.exceptionOrNull()?.let { e ->
+                    AppLog.warn("YouTube Explore: ${c.label} $row failed", e)
+                    if (e.message == YouTubeBudget.USED_UP) YouTubeBudget.label() else e.message ?: "Couldn't load this"
+                },
+            ))
+        }
+    }
+
+    private fun exploreFetch(c: YouTubeExplore.Category, row: String, kids: Boolean): List<YouTube.Video> {
+        val token = if (apiKey == null) runCatching { accessToken() }.getOrNull() else null
+        // Kids (and the Kids category): strict SafeSearch.
+        val strict = kids || c.id == "kids"
+        fun search(order: String?, filter: String) =
+            YouTube.search(c.query.orEmpty(), apiKey, token, strict = strict, filter = filter, order = order, category = c.ytCategory, local = true)
+        val span = if (c.long) "long" else "week"
+        return when (row) {
+            // YouTube's trending lists have no SafeSearch, so kids get a strict search instead.
+            "trend" -> c.ytCategory?.takeIf { !kids }?.let { chart(it, token) } ?: search("viewCount", span)
+            "new" -> search("date", span)
+            "popular" -> search("viewCount", if (c.long) "long" else "month")
+            "live" -> search(null, "live")
+            else -> emptyList()
+        }
+    }
+
+    /** YouTube's UK trending list for [category] (kept an hour), or null if it hasn't one. */
+    private fun chart(category: String, token: String?): List<YouTube.Video>? {
+        if (category in noChart) return null
+        charts[category]?.takeIf { System.currentTimeMillis() - it.first < 3_600_000L }?.let { return it.second }
+        val list = try {
+            YouTube.trending(category, apiKey, token)
+        } catch (e: Exception) {
+            if (e.message == YouTubeBudget.USED_UP) throw e
+            AppLog.info("YouTube has no UK trending list for category $category (${e.message}) – searching instead")
+            noChart += category
+            return null
+        }
+        if (list.isEmpty()) {
+            noChart += category
+            return null
+        }
+        charts[category] = System.currentTimeMillis() to list
+        return list
     }
 
     // ---------------- Live now on your channels ----------------
@@ -1132,19 +1294,25 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         }
         searching = true
         status = null
+        val filter = searchFilter
         scope.launch {
             val r = withContext(Dispatchers.IO) {
                 runCatching {
-                    val token = runCatching { accessToken() }.getOrNull()
-                    YouTube.search(text, apiKey, if (apiKey == null) token else null, strict = kids, filter = searchFilter)
+                    // Searched lately: free, and no sign-in needed to answer it.
+                    YouTube.searchKept(text, strict = kids, filter = filter) ?: run {
+                        val token = runCatching { accessToken() }.getOrNull()
+                        YouTube.search(text, apiKey, if (apiKey == null) token else null, strict = kids, filter = filter)
+                    }
                 }
             }
             searching = false
+            if (query != text || searchFilter != filter) return@launch
+            usedUp = YouTubeBudget.isOut()
             r.onSuccess {
-                results = it
+                results = it.filter { v -> keep(v) }
                 rememberSearch(text)
             }.onFailure {
-                status = it.message ?: "Couldn't search YouTube"
+                status = if (it.message == YouTubeBudget.USED_UP) YouTubeBudget.label() else it.message ?: "Couldn't search YouTube"
                 AppLog.warn("YouTube search failed", it)
             }
         }

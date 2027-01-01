@@ -8,7 +8,7 @@ A TiviMate-style live TV app by Titan EJ Studios. The TV and phone app is Kotlin
 - **Live TV** from M3U playlists and Xtream logins, with a TV guide, catch-up, favourites, multi-view and backup links when a stream drops.
 - **Films and series** from your playlist, plus **Plex, Emby and Jellyfin** libraries, all in one search.
 - **Recordings, reminders and series links**, including your followed teams' matches.
-- **YouTube** with subscriptions, a queue and Watch later. The PC and Steam Deck fetch a small browser (about 100 MB) the first time, for YouTube's own player.
+- **YouTube** with subscriptions, categories to explore, a queue and Watch later. The PC and Steam Deck fetch a small browser (about 100 MB) the first time, for YouTube's own player.
 - **Sync** between TVs, phones and the PC (playlists are encrypted with your Google account).
 - **Android Auto** for radio and favourite channels on the phone.
 

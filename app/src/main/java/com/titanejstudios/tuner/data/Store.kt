@@ -1429,6 +1429,15 @@ class Store(context: Context) {
     var ytCaptions: Boolean
         get() = prefs.getBoolean("youtube_captions", false)
         set(value) = prefs.edit().putBoolean("youtube_captions", value).apply()
+    /** YouTube's daily allowance as this device has used it (YouTubeBudget; "yt_": not in backups). */
+    var ytBudget: String?
+        get() = prefs.getString("yt_budget", null)
+        set(value) = prefs.edit().putString("yt_budget", value).apply()
+    /** YouTube searches kept for a few hours, so the same search isn't paid for twice (a cache file, not settings). */
+    fun ytSearchesSaved(): String? = runCatching { File(appContext.cacheDir, "yt_searches.json").takeIf { it.exists() }?.readText() }.getOrNull()
+    fun saveYtSearches(json: String) {
+        runCatching { File(appContext.cacheDir, "yt_searches.json").writeText(json) }
+    }
     fun ytHistoryOf(profileId: String): String? = prefs.getString("ythist_$profileId", null)
     fun saveYtHistory(profileId: String, value: String) = prefs.edit().putString("ythist_$profileId", value).apply()
     fun ytRecsOf(profileId: String): String? = prefs.getString("ytrec_$profileId", null)

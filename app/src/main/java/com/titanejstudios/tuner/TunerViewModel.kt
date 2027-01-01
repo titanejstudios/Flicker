@@ -483,9 +483,13 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var searchResults by mutableStateOf(SearchResults(emptyList(), emptyList())); internal set
     /** Plex films and shows matching the search. */
     var searchPlex by mutableStateOf<List<Plex.Entry>>(emptyList()); internal set
-    /** YouTube videos for the main Search (arrive a moment after the rest). */
+    /** YouTube videos for the main Search: only when asked for ("▶ Search YouTube for …"), or already found lately. */
     var searchYouTube by mutableStateOf<List<com.titanejstudios.tuner.integrations.YouTube.Video>>(emptyList()); internal set
     internal var searchYouTubeJob: Job? = null
+    /** YouTube's being searched for the main Search. */
+    var searchYouTubeBusy by mutableStateOf(false); internal set
+    /** What YouTube was last searched for from the main Search (its button goes once it's been asked). */
+    var searchYouTubeDone by mutableStateOf(""); internal set
     internal var searchPlexJob: Job? = null
     /** Plex or Silo is still being asked. */
     var searchWaiting by mutableStateOf<Set<String>>(emptySet()); internal set
@@ -1110,6 +1114,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     // Sleep timer: when to stop (0 = off); endOfProgramme follows the programme if it overruns the guide.
     var sleepAt by mutableLongStateOf(0L); private set
     private var sleepJob: Job? = null
+    /** YouTube's sleep timer "at the end of this video" (the player stops there instead of going on). */
+    var ytSleepAfterVideo by mutableStateOf(false); internal set
+    /** The YouTube player's last sleep choice (0 off, -2 end of video, or minutes), for its button. */
+    internal var ytSleepChoice = 0
 
     // Look & sound
     /** This profile's colour theme (TunerColors.themes) and highlight colour ("" = the theme's own). */
@@ -5227,6 +5235,7 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
 
     fun setSleepTimer(minutes: Int) {
         sleepJob?.cancel()
+        ytSleepAfterVideo = false
         endSleepFade()
         val t = System.currentTimeMillis()
         sleepAt = when {

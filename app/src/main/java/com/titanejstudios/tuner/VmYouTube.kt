@@ -72,6 +72,66 @@ fun TunerViewModel.openYouTubeSubscription(c: com.titanejstudios.tuner.integrati
     navigate(Screen.YouTubeList)
 }
 
+/**
+ * The day's YouTube searches are used up: the same search in the YouTube app (its searches don't
+ * come out of Flicker's allowance). Not for kids – their limits only work inside Flicker.
+ */
+fun TunerViewModel.searchInYouTubeApp(query: String) {
+    if (activeProfile.kids || query.isBlank()) return
+    val url = android.net.Uri.parse("https://www.youtube.com/results?search_query=" + java.net.URLEncoder.encode(query.trim(), "UTF-8"))
+    val tries = listOf("com.google.android.youtube.tv", "com.amazon.firetv.youtube", "com.google.android.youtube", null).map { pkg ->
+        android.content.Intent(android.content.Intent.ACTION_VIEW, url).apply { if (pkg != null) setPackage(pkg) }
+    }
+    for (i in tries) {
+        try {
+            app.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        } catch (_: Exception) {
+        }
+    }
+    showNotice("Couldn't open YouTube on this device")
+}
+
+/** The YouTube player's 😴 button: off → end of this video → 15 → 30 → 60 minutes → off. */
+fun TunerViewModel.cycleYouTubeSleep() {
+    val now = when {
+        ytSleepAfterVideo -> -2
+        sleepAt == 0L -> 0
+        ytSleepChoice == 15 || ytSleepChoice == 30 -> ytSleepChoice
+        else -> 60
+    }
+    val next = when (now) {
+        0 -> -2
+        -2 -> 15
+        15 -> 30
+        30 -> 60
+        else -> 0
+    }
+    ytSleepChoice = next
+    if (next == -2) {
+        if (sleepAt != 0L) setSleepTimer(0)
+        ytSleepAfterVideo = true
+        showNotice("😴 Flicker will stop at the end of this video")
+    } else setSleepTimer(next)
+}
+
+val TunerViewModel.ytSleepLabel: String
+    get() = when {
+        ytSleepAfterVideo -> "end of video"
+        sleepAt == 0L -> "off"
+        else -> sleepLabel.replaceFirstChar { it.lowercase() }
+    }
+
+/** The video ended with the sleep timer on "at the end of this video": stop, as the sleep timer does. */
+fun TunerViewModel.youTubeSleepNow() {
+    ytSleepAfterVideo = false
+    ytSleepChoice = 0
+    goHome()
+    showNotice("Sleep timer – stopped")
+    // Lets Home Assistant turn the TV off too.
+    sendHa("sleep_timer")
+}
+
 /** 👍 this video, or take the like off (your own YouTube account). */
 fun TunerViewModel.likeYouTube(v: com.titanejstudios.tuner.integrations.YouTube.Video) =
     youtube.toggleLike(v, { showNotice(it) }) { askForYouTubeChanges() }

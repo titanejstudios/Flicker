@@ -8,6 +8,8 @@ import com.titanejstudios.tuner.openYouTubeVideo
 import com.titanejstudios.tuner.openYouTubeSubscription
 import com.titanejstudios.tuner.likeYouTube
 import com.titanejstudios.tuner.subscribeYouTube
+import com.titanejstudios.tuner.searchInYouTubeApp
+import com.titanejstudios.tuner.integrations.YouTubeExplore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -56,9 +58,9 @@ import kotlinx.coroutines.delay
 
 /**
  * YouTube in Flicker, laid out like the YouTube app: a featured video, then rows you scroll
- * sideways. Three tabs – Home (live, picks, new, trending), Subscriptions (your channels, with a
- * dot on any that have uploaded since you looked) and Library (history, Watch later, liked,
- * playlists, settings).
+ * sideways. Four tabs – Home (live, picks, new, trending, pinned categories), Explore (categories
+ * to browse), Subscriptions (your channels, with a dot on any that have uploaded since you looked)
+ * and Library (history, Watch later, liked, playlists, settings).
  */
 @Composable
 fun YouTubeScreen(vm: TunerViewModel) {
@@ -84,6 +86,16 @@ fun YouTubeScreen(vm: TunerViewModel) {
     val side = if (narrow) 10.dp else 56.dp
     val cardW = if (narrow) 210.dp else 290.dp
     val cols = ((LocalConfiguration.current.screenWidthDp - 2 * side.value) / (cardW.value + 12f)).toInt().coerceAtLeast(2)
+    // Explore's category tiles, and where the highlight goes when one's opened or closed.
+    val tileCols = ((LocalConfiguration.current.screenWidthDp - 2 * side.value) / ((if (narrow) 150f else 220f) + 12f)).toInt().coerceAtLeast(2)
+    val tileFocus = remember { HashMap<String, FocusRequester>() }
+    val categoryBack = remember { FocusRequester() }
+    var lastCategory by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(yt.exploreOpen?.id) {
+        delay(120)
+        if (yt.exploreOpen != null) runCatching { categoryBack.requestFocus() }
+        else lastCategory?.let { id -> runCatching { tileFocus[id]?.requestFocus() } }
+    }
 
     LazyColumn(
         Modifier.fillMaxSize().skyBackground(),
@@ -98,11 +110,13 @@ fun YouTubeScreen(vm: TunerViewModel) {
                     item(key = "search") { PillButton(if (yt.query.isBlank()) "🔍 Search" else "🔍 ${yt.query.take(24)}", { typing = true }, Modifier.focusRequester(first), compact = true) }
                     item(key = "voice") { VoiceButton(vm) { yt.search(it, kids) } }
                     if (yt.query.isNotBlank() || yt.results.isNotEmpty()) item(key = "clear") { PillButton("✕ Clear search", { yt.clearSearch() }, compact = true) }
-                    val tabs = listOf("home" to "🏠 Home", "subs" to "📺 Subscriptions", "library" to "📚 Library")
+                    val tabs = listOf("home" to "🏠 Home", "explore" to "🧭 Explore", "subs" to "📺 Subscriptions", "library" to "📚 Library")
                     tabs.forEach { (k, label) ->
                         item(key = "tab$k") {
                             PillButton(label, {
                                 yt.clearSearch()
+                                // Explore again from inside a category: back to all of them.
+                                if (k == "explore" && yt.tab == "explore") yt.closeCategory()
                                 yt.tab = k
                             }, selected = yt.tab == k && yt.results.isEmpty(), compact = true)
                         }
@@ -142,6 +156,10 @@ fun YouTubeScreen(vm: TunerViewModel) {
                 }
             }
             item(key = "res-title") { SectionTitle(if (yt.searching) "Searching…" else "Results for \"${yt.query}\"", side) }
+            // The day's searches are used up: the YouTube app can still search (not from kids' profiles).
+            if (yt.usedUp && !yt.searching && yt.results.isEmpty() && yt.query.isNotBlank() && !kids) item(key = "res-app") {
+                Row(Modifier.padding(horizontal = side)) { PillButton("▶ Search for it in the YouTube app", { vm.searchInYouTubeApp(yt.query) }, compact = true) }
+            }
             videoGrid(vm, "r", yt.results, cols, side, narrow)
             return@LazyColumn
         }
@@ -220,6 +238,41 @@ fun YouTubeScreen(vm: TunerViewModel) {
                             item { PillButton(if (yt.skipSponsors) "Skip sponsors: on" else "Skip sponsors: off", { yt.toggleSkipSponsors() }, selected = yt.skipSponsors, compact = true) }
                             item { PillButton(if (vm.ytCaptions) "CC Subtitles: on" else "CC Subtitles: off", { vm.toggleYouTubeCaptions() }, selected = vm.ytCaptions, compact = true) }
                         }
+                        // YouTube's free daily allowance: each search is 1% of it (see YouTubeBudget).
+                        if (yt.canSearch) Text(
+                            yt.budgetLabel(), color = TunerColors.TextSecondary, fontSize = 13.sp,
+                            modifier = Modifier.padding(start = side, end = side, top = 8.dp),
+                        )
+                    }
+                }
+            }
+            "explore" -> {
+                val open = yt.exploreOpen
+                when {
+                    !yt.canSearch -> item(key = "ex-none") {
+                        Text("Exploring YouTube needs the YOUTUBE_KEY secret (see README › YouTube), or sign in to YouTube.", color = TunerColors.TextSecondary, fontSize = 15.sp, modifier = Modifier.padding(horizontal = side))
+                    }
+                    open == null -> {
+                        val cats = yt.exploreCategories(kids)
+                        item(key = "ex-title") { SectionTitle(if (yt.history.isEmpty()) "Explore" else "Explore – the kinds of video you watch most come first", side) }
+                        val rows = cats.chunked(tileCols)
+                        items(rows.size, key = { "exr" + rows[it].first().id }) { r ->
+                            Row(Modifier.padding(horizontal = side), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                for (c in rows[r]) Box(Modifier.weight(1f)) {
+                                    CategoryTile(c, yt.isPinned(c), tileFocus.getOrPut(c.id) { FocusRequester() }, narrow) {
+                                        lastCategory = c.id
+                                        yt.openCategory(c, kids)
+                                    }
+                                }
+                                repeat(tileCols - rows[r].size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                    else -> {
+                        item(key = "ex-head-" + open.id) { CategoryHeader(vm, open, side, categoryBack, narrow) }
+                        yt.exploreRowsFor(open, kids).forEach { (row, title) ->
+                            item(key = "ex-" + open.id + "-" + row) { ExploreRowView(vm, open, row, title, kids, side, cardW, narrow) }
+                        }
                     }
                 }
             }
@@ -263,6 +316,18 @@ fun YouTubeScreen(vm: TunerViewModel) {
                         } else VideoCards(vm, yt.trending, side, cardW, narrow, "t")
                     }
                 }
+                // Categories pinned from Explore: each one's trending (or most popular) row.
+                if (yt.canSearch) YouTubeExplore.forProfile(kids).filter { yt.isPinned(it) }.forEach { c ->
+                    item(key = "h-pin" + c.id) {
+                        ExploreRowView(vm, c, "trend", c.label, kids, side, cardW, narrow) {
+                            PillButton("More ›", {
+                                lastCategory = c.id
+                                yt.tab = "explore"
+                                yt.openCategory(c, kids)
+                            }, compact = true)
+                        }
+                    }
+                }
                 if (yt.later.isNotEmpty()) item(key = "h-later") {
                     VideoRow(vm, "Watch later", yt.later.take(20), side, cardW, narrow) {
                         PillButton("▶ Play all", { yt.later.firstOrNull()?.let { vm.playYouTube(it, yt.later) } }, compact = true)
@@ -278,6 +343,10 @@ fun YouTubeScreen(vm: TunerViewModel) {
         }
     }
 
+    // BACK inside a category: back to all of them (not out of YouTube).
+    androidx.activity.compose.BackHandler(enabled = yt.tab == "explore" && yt.exploreOpen != null && yt.query.isBlank() && yt.results.isEmpty()) {
+        yt.closeCategory()
+    }
     if (typing) {
         TextInputDialog(
             title = "Search YouTube",
@@ -291,6 +360,91 @@ fun YouTubeScreen(vm: TunerViewModel) {
         }
     }
     YouTubeVideoMenu(vm)
+}
+
+/** One of Explore's categories: its icon and name (📌 when it's pinned to Home). */
+@Composable
+private fun CategoryTile(c: YouTubeExplore.Category, pinned: Boolean, focus: FocusRequester, narrow: Boolean, onClick: () -> Unit) {
+    val icon = remember(c.icon) { Glyphs.split(c.icon).first }
+    FocusSurface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().height(if (narrow) 72.dp else 92.dp).focusRequester(focus),
+        baseColor = TunerColors.Panel,
+        shape = RoundedCornerShape(14.dp),
+    ) { focused ->
+        Row(Modifier.fillMaxSize().padding(horizontal = if (narrow) 12.dp else 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) androidx.compose.material3.Icon(
+                icon, contentDescription = null, tint = if (focused) Color.White else Color(0xFFFF4D5E), modifier = Modifier.size(if (narrow) 26.dp else 34.dp),
+            )
+            Spacer(Modifier.width(if (narrow) 10.dp else 14.dp))
+            Text(c.label, color = Color.White, fontSize = if (narrow) 15.sp else 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (pinned) Text("📌", fontSize = 14.sp)
+        }
+    }
+}
+
+/** The top of a category's page: its name, back to all of them, Long videos, and pinning it to Home. */
+@Composable
+private fun CategoryHeader(vm: TunerViewModel, c: YouTubeExplore.Category, side: Dp, back: FocusRequester, narrow: Boolean) {
+    val yt = vm.youtube
+    Column(Modifier.padding(horizontal = side)) {
+        Text(c.label, color = Color.White, fontSize = if (narrow) 22.sp else 28.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "back") { PillButton("◀ All categories", { yt.closeCategory() }, Modifier.focusRequester(back), compact = true) }
+            if (!c.long) item(key = "long") { PillButton(if (yt.exploreLong) "✓ Long videos" else "Long videos", { yt.toggleExploreLong() }, selected = yt.exploreLong, compact = true) }
+            item(key = "pin") { PillButton(if (yt.isPinned(c)) "📌 On YouTube's Home" else "📌 Pin to Home", { yt.togglePin(c) }, selected = yt.isPinned(c), compact = true) }
+        }
+        Text(
+            "Rows further down each use one YouTube search the first time today (about 1% of the day's allowance), then they're kept.",
+            color = TunerColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+/**
+ * One row of a category (or a category pinned to Home). It asks YouTube only once it's on screen,
+ * so rows you don't scroll down to cost nothing; "yours" never asks.
+ */
+@Composable
+private fun ExploreRowView(
+    vm: TunerViewModel,
+    c: YouTubeExplore.Category,
+    row: String,
+    title: String,
+    kids: Boolean,
+    side: Dp,
+    cardW: Dp,
+    narrow: Boolean,
+    buttons: (@Composable () -> Unit)? = null,
+) {
+    val yt = vm.youtube
+    LaunchedEffect(c.id, row, kids) { yt.loadExploreRow(c, row, kids) }
+    val found = yt.exploreRows[yt.exploreKey(c, row, kids)]
+    val all = if (row == "yours") remember(c.id, yt.feed, yt.liked, yt.later, yt.history, yt.recommended) { yt.exploreFromYours(c) } else found?.videos.orEmpty()
+    val videos = if (yt.exploreLong && yt.exploreOpen?.id == c.id) YouTubeExplore.longOnly(all) else all
+    when {
+        videos.isNotEmpty() -> VideoRow(vm, title, videos, side, cardW, narrow) {
+            PillButton("▶ Play all", { vm.playYouTube(videos.first(), videos) }, compact = true)
+            buttons?.invoke()
+        }
+        // Nothing of yours in it: no row at all.
+        row == "yours" -> Unit
+        else -> Column {
+            Row(Modifier.padding(start = side, end = side, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                buttons?.invoke()
+            }
+            Text(
+                found?.failed ?: when {
+                    found == null || found.loading -> "Loading…"
+                    all.isNotEmpty() -> "No long videos here"
+                    else -> "Nothing here right now"
+                },
+                color = TunerColors.TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = side),
+            )
+        }
+    }
 }
 
 internal fun qualityLabel(q: String): String = when (q) {

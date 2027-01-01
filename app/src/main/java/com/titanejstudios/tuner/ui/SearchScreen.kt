@@ -9,6 +9,7 @@ import com.titanejstudios.tuner.rememberSearch
 import com.titanejstudios.tuner.recordProgramme
 import com.titanejstudios.tuner.recordingFor
 import com.titanejstudios.tuner.updateSearch
+import com.titanejstudios.tuner.searchYouTubeNow
 import com.titanejstudios.tuner.voiceHeard
 import com.titanejstudios.tuner.whereToWatch
 import androidx.compose.foundation.background
@@ -77,6 +78,8 @@ fun SearchScreen(vm: TunerViewModel) {
     val restorer = rememberFocusRestorer()
     var menuFor by remember { mutableStateOf<Pair<Channel, Programme>?>(null) }
     RestoreFocusWhenClosed(menuFor != null, restorer)
+    // "▶ Search YouTube for …" was pressed: its results take the highlight when they come.
+    var ytAsked by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         vm.loadRecentSearches()
         delay(60)
@@ -387,11 +390,39 @@ fun SearchScreen(vm: TunerViewModel) {
             }
             if (!channelsFirst) channelRows()
             val yt = vm.searchYouTube
+            val typed = vm.searchQuery.trim()
             if (yt.isNotEmpty()) {
                 item(key = "ytt") { SectionTitle("YouTube") }
                 item(key = "ytrow") {
+                    // Asked for with the button: the highlight goes to the first video (the button's gone).
+                    val firstVideo = remember { FocusRequester() }
+                    LaunchedEffect(yt) {
+                        if (ytAsked) {
+                            ytAsked = false
+                            kotlinx.coroutines.delay(120)
+                            runCatching { firstVideo.requestFocus() }
+                        }
+                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp)) {
-                        items(yt.size, key = { "yt$it" }) { i -> Box(Modifier.width(240.dp)) { VideoCard(vm, yt[i], narrowScreen(), queue = yt) } }
+                        items(yt.size, key = { "yt$it" }) { i ->
+                            Box(Modifier.width(240.dp)) {
+                                VideoCard(vm, yt[i], narrowScreen(), queue = yt, modifier = if (i == 0) Modifier.focusRequester(firstVideo) else Modifier)
+                            }
+                        }
+                    }
+                }
+            } else if (typed.length >= 2 && vm.youTubeAllowed && !vm.youTubeApprovedOnly && vm.youtube.canSearch && vm.searchYouTubeDone != typed) {
+                // Not searched as you type (each YouTube search is 1% of the day's allowance): only when asked.
+                item(key = "ytask") {
+                    Row(Modifier.padding(vertical = 6.dp)) {
+                        PillButton(
+                            if (vm.searchYouTubeBusy) "Searching YouTube…" else "▶ Search YouTube for \"${typed.take(32)}\"",
+                            {
+                                ytAsked = true
+                                vm.searchYouTubeNow()
+                            },
+                            compact = true,
+                        )
                     }
                 }
             }
