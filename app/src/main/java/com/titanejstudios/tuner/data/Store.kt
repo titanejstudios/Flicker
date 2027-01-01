@@ -1684,6 +1684,7 @@ class Store(context: Context) {
                         .put("plex_rep", it.plexReports)
                         .put("chores", JSONArray(it.chores)).put("chore_cap", it.choreCapMinutes)
                         .put("silo_libs", JSONArray(it.siloLibraries.toList()))
+                        .apply { it.learnShows?.let { l -> put("learn", JSONArray(l)) } }
                 )
             }
             return arr
@@ -1709,6 +1710,7 @@ class Store(context: Context) {
                 chores = o.optJSONArray("chores")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
                 choreCapMinutes = o.optInt("chore_cap", 60),
                 siloLibraries = o.optJSONArray("silo_libs")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet(),
+                learnShows = o.optJSONArray("learn")?.let { a -> (0 until a.length()).map { a.getString(it) } },
             )
         }
         const val DEFAULT_UPDATE_REPO = "titanejstudios/Flicker"

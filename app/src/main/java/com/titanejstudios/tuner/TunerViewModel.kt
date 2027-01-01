@@ -418,6 +418,10 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     var kidsPicksBecause by mutableStateOf<String?>(null); internal set
     internal var kidsPicksKey = ""
     internal var kidsPicksAt = 0L
+    /** Kids' Home rows from their own Silo libraries (see VmKidsHome), and when they were worked out. */
+    var kidsShelf by mutableStateOf(KidsShelfRows()); internal set
+    internal var kidsShelfKey = ""
+    internal var kidsShelfAt = 0L
     private var homeFeedJob: Job? = null
 
     var status by mutableStateOf<String?>(null); internal set

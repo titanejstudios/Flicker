@@ -226,6 +226,8 @@ data class Profile(
     val choreCapMinutes: Int = 60,
     /** Kids: the Silo libraries this child may see, as "server/library" (empty = no Silo). See KidsSilo. */
     val siloLibraries: Set<String> = emptySet(),
+    /** Kids: the shows in Home's "Learn something" row (null: the starter list, see KidsShelf). */
+    val learnShows: List<String>? = null,
 ) {
     val ytChannelIds: List<String> get() = ytChannels.map { it.substringBefore('\t') }
 }

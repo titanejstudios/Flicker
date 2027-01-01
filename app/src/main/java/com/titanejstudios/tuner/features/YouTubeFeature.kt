@@ -820,6 +820,37 @@ class YouTubeFeature(private val store: Store, private val scope: CoroutineScope
         }
     }
 
+    // ---------------- Kids' Home: educational shows' own channels ----------------
+
+    /** Each show's newest videos from its official channel (kept for 12 hours), by channel id. */
+    private val officialFound = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<YouTube.Video>>>()
+
+    /**
+     * The official channel for [handle] if its name is the show's ([isTheShow] checks), remembered
+     * for a month (1 unit the first time). Null if there isn't one, or it's someone else's.
+     */
+    suspend fun officialChannel(handle: String, isTheShow: (String) -> Boolean): String? = withContext(Dispatchers.IO) {
+        if (!canSearch) return@withContext null
+        val key = "official_" + handle.lowercase().removePrefix("@")
+        store.ytData(key, "")?.split('|')?.takeIf { it.size == 2 && System.currentTimeMillis() - (it[1].toLongOrNull() ?: 0L) < 30 * 86_400_000L }
+            ?.let { return@withContext it[0].ifEmpty { null } }
+        val found = runCatching { YouTube.channelByHandle(handle, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null) }
+            .onFailure { AppLog.warn("YouTube: couldn't look up $handle", it) }.getOrElse { return@withContext null }
+        val id = found?.takeIf { isTheShow(it.title) }?.id
+        if (found != null && id == null) AppLog.warn("YouTube: $handle is \"${found.title}\", not the show's own channel – left out")
+        store.saveYtData(key, "", (id ?: "") + "|" + System.currentTimeMillis())
+        id
+    }
+
+    /** A channel's newest videos (no Shorts), kept for 12 hours (about 2 units). */
+    suspend fun newestFrom(channelId: String, max: Int = 8): List<YouTube.Video> = withContext(Dispatchers.IO) {
+        officialFound[channelId]?.takeIf { System.currentTimeMillis() - it.first < 12 * 3_600_000L }?.let { return@withContext it.second }
+        if (!canSearch) return@withContext emptyList()
+        runCatching { YouTube.uploads(listOf(channelId), max, apiKey, if (apiKey == null) runCatching { accessToken() }.getOrNull() else null) }
+            .onSuccess { officialFound[channelId] = System.currentTimeMillis() to it }
+            .getOrDefault(emptyList())
+    }
+
     // ---------------- Explore: categories to browse ----------------
 
     /** The category open on the Explore tab (null: the tiles for all of them). */
