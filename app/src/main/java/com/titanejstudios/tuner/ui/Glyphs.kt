@@ -56,6 +56,11 @@ object Glyphs {
             "🧪" to Icons.Outlined.Science, "🩺" to Icons.Outlined.HealthAndSafety, "🔬" to Icons.Outlined.Search,
             "📨" to Icons.Outlined.Email, "✉" to Icons.Outlined.Email, "📤" to Icons.Outlined.Share, "📦" to Icons.Outlined.Inventory2,
             "⭮" to Icons.Outlined.Refresh, "⛶" to Icons.Outlined.Fullscreen, "🎮" to Icons.Outlined.SportsEsports,
+            // YouTube's Explore categories.
+            "📰" to Icons.Outlined.Newspaper, "😂" to Icons.Outlined.SentimentVerySatisfied, "🎭" to Icons.Outlined.TheaterComedy,
+            "✈" to Icons.Outlined.Flight, "🎓" to Icons.Outlined.School, "🍳" to Icons.Outlined.Restaurant,
+            "🎙" to Icons.Outlined.Podcasts, "🐾" to Icons.Outlined.Pets, "😴" to Icons.Outlined.Bedtime, "📌" to Icons.Outlined.PushPin,
+            "🧭" to Icons.Outlined.Explore,
         )
     }
 

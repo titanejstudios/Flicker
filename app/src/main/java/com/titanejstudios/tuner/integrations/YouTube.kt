@@ -125,6 +125,7 @@ object YouTube {
     }
 
     private fun send(method: String, url: String, body: JSONObject?, access: String): JSONObject? {
+        if (YouTubeBudget.isOut()) throw IllegalStateException(YouTubeBudget.USED_UP)
         val c = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 10_000
@@ -140,10 +141,14 @@ object YouTube {
                 c.outputStream.use { it.write(bytes) }
             }
             val code = c.responseCode
+            YouTubeBudget.spent(YouTubeBudget.cost(url, method))
             val text = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
             if (code == 401) throw GoogleDrive.Unauthorised()
             if (code == 403 && "insufficient" in text.lowercase()) throw NeedsPermission()
-            if (code == 403 && "quota" in text.lowercase()) throw IllegalStateException("YouTube's daily limit is used up – it resets overnight (US time)")
+            if (code == 403 && "quota" in text.lowercase()) {
+                YouTubeBudget.ranOut()
+                throw IllegalStateException(YouTubeBudget.USED_UP)
+            }
             if (code !in 200..299) throw IllegalStateException(runCatching { JSONObject(text).getJSONObject("error").getString("message") }.getOrNull() ?: "YouTube said $code")
             return if (text.isBlank()) null else JSONObject(text)
         } finally {
@@ -176,17 +181,32 @@ object YouTube {
 
     /**
      * Videos matching [query] (only ones allowed to play in other apps). 100 of the 10,000 daily units.
-     * [filter]: "" any, "long" over 20 minutes, "live" live now, "week" from the last 7 days.
+     * [filter]: "" any, "long" over 20 minutes, "live" live now, "week" from the last 7 days,
+     * "month" from the last 30 days. The same search within a few hours is answered from what was
+     * found last time, free (see YouTubeBudget); [fresh] asks YouTube again anyway. [local]: UK
+     * videos in English first (for browsing a category, which has no words to go on).
      */
-    fun search(query: String, apiKey: String?, access: String?, strict: Boolean = false, filter: String = "", channelId: String? = null, order: String? = null, category: String? = null, max: Int = 30): List<Video> {
+    fun search(query: String, apiKey: String?, access: String?, strict: Boolean = false, filter: String = "", channelId: String? = null, order: String? = null, category: String? = null, max: Int = 30, fresh: Boolean = false, local: Boolean = false): List<Video> {
+        val key = YouTubeBudget.key(query, strict, filter, channelId, order, category, max, if (local) "gb" else "")
+        if (!fresh) YouTubeBudget.cached(key)?.let { return it }
+        return searchYouTube(query, apiKey, access, strict, filter, channelId, order, category, max, local).also { YouTubeBudget.remember(key, it) }
+    }
+
+    /** A search already kept from the last few hours (nothing is asked of YouTube), or null. */
+    fun searchKept(query: String, strict: Boolean = false, filter: String = "", channelId: String? = null, order: String? = null, category: String? = null, max: Int = 30, local: Boolean = false): List<Video>? =
+        YouTubeBudget.cached(YouTubeBudget.key(query, strict, filter, channelId, order, category, max, if (local) "gb" else ""))
+
+    private fun searchYouTube(query: String, apiKey: String?, access: String?, strict: Boolean, filter: String, channelId: String?, order: String?, category: String?, max: Int, local: Boolean): List<Video> {
         val q = URLEncoder.encode(query, "UTF-8")
         val safe = if (strict) "strict" else "moderate"
         val extra = when (filter) {
             "long" -> "&videoDuration=long"
             "live" -> "&eventType=live"
             "week" -> "&publishedAfter=" + URLEncoder.encode(isoTime(System.currentTimeMillis() - 7 * 86_400_000L), "UTF-8")
+            "month" -> "&publishedAfter=" + URLEncoder.encode(isoTime(System.currentTimeMillis() - 30 * 86_400_000L), "UTF-8")
             else -> ""
-        } + (channelId?.let { "&channelId=$it" } ?: "") + (order?.let { "&order=$it" } ?: "") + (category?.let { "&videoCategoryId=$it" } ?: "")
+        } + (channelId?.let { "&channelId=$it" } ?: "") + (order?.let { "&order=$it" } ?: "") + (category?.let { "&videoCategoryId=$it" } ?: "") +
+            (if (local) "&regionCode=GB&relevanceLanguage=en" else "")
         val o = get("$API/search?part=snippet&type=video&videoEmbeddable=true&safeSearch=$safe&maxResults=$max&q=$q$extra", apiKey, access)
         val items = o.optJSONArray("items") ?: return emptyList()
         val found = (0 until items.length()).mapNotNull { i ->
@@ -356,7 +376,9 @@ object YouTube {
             val id = it.optString("id").takeIf { v -> v.isNotBlank() } ?: return@mapNotNull null
             val sec = seconds(it.optJSONObject("contentDetails")?.optString("duration").orEmpty())
             if (sec in 1..60) return@mapNotNull null
-            video(id, it.optJSONObject("snippet"))?.with(sec, null)?.withViews(it.optJSONObject("statistics")?.optString("viewCount")?.toLongOrNull() ?: 0L)
+            val sn = it.optJSONObject("snippet")
+            video(id, sn)?.with(sec, null)?.withViews(it.optJSONObject("statistics")?.optString("viewCount")?.toLongOrNull() ?: 0L)
+                ?.withKind(sn?.optString("categoryId")?.takeIf { k -> k.isNotBlank() } ?: categoryId.takeIf { k -> k.isNotBlank() })
         }.filterNot { "#short" in it.title.lowercase() }
     }
 
@@ -608,6 +630,8 @@ object YouTube {
     private fun unescape(s: String): String = s.replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">")
 
     private fun get(url: String, apiKey: String?, access: String?): JSONObject {
+        // Used up for today (YouTube said so): asking again only fails.
+        if (YouTubeBudget.isOut()) throw IllegalStateException(YouTubeBudget.USED_UP)
         val full = if (access == null && apiKey != null) "$url&key=$apiKey" else url
         val c = (URL(full).openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
@@ -616,10 +640,14 @@ object YouTube {
         }
         try {
             val code = c.responseCode
+            YouTubeBudget.spent(YouTubeBudget.cost(url))
             val text = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
             if (code == 401) throw GoogleDrive.Unauthorised()
             if (code == 403 && "insufficient" in text.lowercase()) throw IllegalStateException(NO_YOUTUBE)
-            if (code == 403 && "quota" in text.lowercase()) throw IllegalStateException("YouTube's daily limit is used up – it resets overnight (US time)")
+            if (code == 403 && "quota" in text.lowercase()) {
+                YouTubeBudget.ranOut()
+                throw IllegalStateException(YouTubeBudget.USED_UP)
+            }
             if (code !in 200..299) {
                 val msg = runCatching { JSONObject(text).getJSONObject("error").getString("message") }.getOrNull() ?: "YouTube said $code"
                 throw IllegalStateException(msg)

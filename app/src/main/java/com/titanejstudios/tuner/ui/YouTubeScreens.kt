@@ -9,6 +9,9 @@ import com.titanejstudios.tuner.openYouTubePlaylist
 import com.titanejstudios.tuner.openYouTubeVideo
 import com.titanejstudios.tuner.likeYouTube
 import com.titanejstudios.tuner.subscribeYouTube
+import com.titanejstudios.tuner.cycleYouTubeSleep
+import com.titanejstudios.tuner.youTubeSleepNow
+import com.titanejstudios.tuner.ytSleepLabel
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.foundation.background
@@ -241,7 +244,44 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
     }
     // The end of the video: "Up next" (the list's next video, or more from the channel) with a countdown.
     var ended by remember(video.id) { mutableStateOf(false) }
-    val view = remember(video.id, quality) {
+    // What the player tells us goes to whichever video is on now (the player outlasts each video).
+    val events = androidx.compose.runtime.rememberUpdatedState(
+        PlayerEvents(
+            ready = { p ->
+                player = p
+                p.loadVideo(video.id, startAt)
+            },
+            state = { state ->
+                playing = state == PlayerConstants.PlayerState.PLAYING
+                vm.youTubePlaying(playing)
+                // The end: "Up next" (like YouTube's autoplay).
+                if (state == PlayerConstants.PlayerState.ENDED) ended = true
+            },
+            second = { position = it },
+            duration = { if (it > 0f) length = it },
+            error = { error ->
+                vm.youTubeFailed(video.id, error.name)
+                when {
+                    plainPage || failed != null -> Unit
+                    // The owner doesn't allow other apps, or it's gone: no point trying again.
+                    error == PlayerConstants.PlayerError.VIDEO_NOT_PLAYABLE_IN_EMBEDDED_PLAYER ->
+                        failed = vm.youTubeRefusedReason()
+                    error == PlayerConstants.PlayerError.VIDEO_NOT_FOUND ->
+                        failed = "This video has been removed or made private."
+                    else -> {
+                        player = null
+                        playing = false
+                        plainPage = true
+                    }
+                }
+            },
+        )
+    )
+    // One player for every video played here (a new one only for a quality change): the next video
+    // loads into it, rather than YouTube's whole page being built again for each one – quicker on a
+    // stick, and less memory taken and given back over and over.
+    val core = remember(quality) { mutableStateOf<YouTubePlayer?>(null) }
+    val view = remember(quality) {
         YouTubePlayerView(context).apply {
             enableAutomaticInitialization = false
             keepScreenOn = true
@@ -259,42 +299,27 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
             com.titanejstudios.tuner.integrations.YouTubeCaptions.apply(this, captions)
             initialize(object : AbstractYouTubePlayerListener() {
                 override fun onReady(youTubePlayer: YouTubePlayer) {
-                    player = youTubePlayer
-                    youTubePlayer.loadVideo(video.id, startAt)
+                    core.value = youTubePlayer
+                    events.value.ready(youTubePlayer)
                 }
 
-                override fun onStateChange(youTubePlayer: YouTubePlayer, state: PlayerConstants.PlayerState) {
-                    playing = state == PlayerConstants.PlayerState.PLAYING
-                    vm.youTubePlaying(playing)
-                    // The end: "Up next" (like YouTube's autoplay).
-                    if (state == PlayerConstants.PlayerState.ENDED) ended = true
-                }
+                override fun onStateChange(youTubePlayer: YouTubePlayer, state: PlayerConstants.PlayerState) = events.value.state(state)
 
-                override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) {
-                    position = second
-                }
+                override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) = events.value.second(second)
 
-                override fun onVideoDuration(youTubePlayer: YouTubePlayer, duration: Float) {
-                    if (duration > 0f) length = duration
-                }
+                override fun onVideoDuration(youTubePlayer: YouTubePlayer, duration: Float) = events.value.duration(duration)
 
-                override fun onError(youTubePlayer: YouTubePlayer, error: PlayerConstants.PlayerError) {
-                    vm.youTubeFailed(video.id, error.name)
-                    when {
-                        plainPage || failed != null -> Unit
-                        // The owner doesn't allow other apps, or it's gone: no point trying again.
-                        error == PlayerConstants.PlayerError.VIDEO_NOT_PLAYABLE_IN_EMBEDDED_PLAYER ->
-                            failed = vm.youTubeRefusedReason()
-                        error == PlayerConstants.PlayerError.VIDEO_NOT_FOUND ->
-                            failed = "This video has been removed or made private."
-                        else -> {
-                            player = null
-                            playing = false
-                            plainPage = true
-                        }
-                    }
-                }
+                override fun onError(youTubePlayer: YouTubePlayer, error: PlayerConstants.PlayerError) = events.value.error(error)
             }, true, options)
+        }
+    }
+    // The next video (⏭, Up next, or one picked from the ▼ rows): into the same player, once it's ready
+    // (until then, its onReady loads whichever video is on by then).
+    LaunchedEffect(video.id, view) {
+        val p = core.value ?: return@LaunchedEffect
+        if (player == null && !plainPage && failed == null) {
+            player = p
+            p.loadVideo(video.id, startAt)
         }
     }
     currentView = view
@@ -326,6 +351,17 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
         delay(120)
         runCatching { focus.requestFocus() }
     }
+    // The sleep timer's last minute fades the sound (the player's own volume; back up if it's cancelled).
+    var faded by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.sleepDim) {
+        val dim = vm.sleepDim
+        if (dim <= 0f && !faded) return@LaunchedEffect
+        faded = dim > 0f
+        val volume = ((1f - dim / 0.85f) * 100f).toInt().coerceIn(0, 100)
+        if (plainPage) js("v.volume=${volume / 100f};return '';") else player?.setVolume(volume)
+    }
+    // Leaving YouTube: "stop at the end of this video" was only for here.
+    DisposableEffect(Unit) { onDispose { vm.ytSleepAfterVideo = false } }
     LaunchedEffect(barToken, playing, optionsOpen) {
         if (!playing || optionsOpen) return@LaunchedEffect
         delay(4_000)
@@ -459,7 +495,11 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
             }
             androidx.compose.runtime.DisposableEffect(Unit) { onDispose { browsing = false } }
         }
-        if (ended && failed == null) UpNext(vm, video)
+        // The sleep timer's last minute: the picture dims and the sound fades (as on live TV).
+        if (vm.sleepDim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = vm.sleepDim)))
+        // Sleep timer "at the end of this video": stop here instead of going on to the next one.
+        if (ended && failed == null && vm.ytSleepAfterVideo) LaunchedEffect(Unit) { vm.youTubeSleepNow() }
+        else if (ended && failed == null) UpNext(vm, video)
         if (failed == null && !ended && (showBar || !playing || optionsOpen || pendingSeek != null)) {
             Column(
                 Modifier.align(Alignment.BottomStart).fillMaxWidth()
@@ -512,6 +552,7 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
                         item { PillButton(if (vm.youtube.skipSponsors) "Skip sponsors: on" else "Skip sponsors: off", { vm.youtube.toggleSkipSponsors() }, selected = vm.youtube.skipSponsors, compact = true) }
                         item { PillButton(if (captions) "CC Subtitles: on" else "CC Subtitles: off", { toggleCaptions() }, selected = captions, compact = true) }
                         item { PillButton("Quality: " + qualityLabel(quality), { changeQuality() }, compact = true) }
+                        item { PillButton("😴 Sleep: " + vm.ytSleepLabel, { vm.cycleYouTubeSleep() }, selected = vm.ytSleepAfterVideo || vm.sleepAt != 0L, compact = true) }
                         if (!vm.youTubeApprovedOnly) item { PillButton("ℹ About this video", { vm.openYouTubeVideo(video) }, compact = true) }
                         item {
                             PillButton("Speed ${if (speed == 1f) "1" else speed.toString().removeSuffix(".0")}×", {
@@ -548,6 +589,15 @@ fun YouTubePlayerScreen(vm: TunerViewModel) {
         YouTubeVideoMenu(vm)
     }
 }
+
+/** What the YouTube player says, passed on to the video on screen now (see YouTubePlayerScreen). */
+private class PlayerEvents(
+    val ready: (YouTubePlayer) -> Unit,
+    val state: (PlayerConstants.PlayerState) -> Unit,
+    val second: (Float) -> Unit,
+    val duration: (Float) -> Unit,
+    val error: (PlayerConstants.PlayerError) -> Unit,
+)
 
 /** How far one ◀ ▶ press jumps: 10 s, then faster the longer it's held (⏩ ⏪ buttons: 30 s). */
 internal fun stepFor(repeatCount: Int, fastButton: Boolean): Float = when {

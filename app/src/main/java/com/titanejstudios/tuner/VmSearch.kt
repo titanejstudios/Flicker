@@ -108,6 +108,24 @@ import java.util.Locale
 
 // Part of TunerViewModel, split out by subject (functions only; its state stays in the view model).
 
+/** Main Search › "▶ Search YouTube for …": YouTube's results for what's typed. */
+fun TunerViewModel.searchYouTubeNow() {
+    val q = searchQuery.trim()
+    if (q.length < 2 || !youTubeAllowed || youTubeApprovedOnly || !youtube.canSearch || searchYouTubeBusy) return
+    searchYouTubeJob?.cancel()
+    searchYouTubeBusy = true
+    searchYouTubeJob = viewModelScope.launch {
+        val found = youtube.quickSearch(q, activeProfile.kids)
+        searchYouTubeBusy = false
+        if (searchQuery.trim() != q) return@launch
+        searchYouTube = found
+        searchYouTubeDone = q
+        if (found.isEmpty()) {
+            showNotice(if (com.titanejstudios.tuner.integrations.YouTubeBudget.isOut()) com.titanejstudios.tuner.integrations.YouTubeBudget.label() else "Nothing on YouTube for \"$q\"")
+        } else rememberSearch(q)
+    }
+}
+
 /** Search opened: this profile's recent searches. */
 fun TunerViewModel.loadRecentSearches() {
     recentSearches = store.recentSearches(activeProfile.id)
@@ -158,14 +176,13 @@ internal fun TunerViewModel.updateSearch(query: String) {
             searchYouTube = emptyList()
             return@launch
         }
+        // YouTube isn't asked as you type: each search is 1% of the day's allowance (shared by every
+        // device), and a remote keyboard's pauses made several per word. It's a button instead
+        // (searchYouTubeNow) – unless the same search was done lately, which is free.
         searchYouTubeJob?.cancel()
-        searchYouTube = emptyList()
-        if (youTubeAllowed && !youTubeApprovedOnly && youtube.canSearch) {
-            searchYouTubeJob = viewModelScope.launch {
-                delay(500) // YouTube searches cost quota: only once typing has paused
-                searchYouTube = youtube.quickSearch(q, activeProfile.kids)
-            }
-        }
+        searchYouTubeBusy = false
+        searchYouTube = if (youTubeAllowed && !youTubeApprovedOnly) youtube.keptSearch(q, activeProfile.kids).orEmpty() else emptyList()
+        searchYouTubeDone = if (searchYouTube.isNotEmpty()) q else ""
         // Emby and Jellyfin, alongside (on the network: a moment later, like Plex).
         searchMediaJob?.cancel()
         searchMedia = emptyList()
