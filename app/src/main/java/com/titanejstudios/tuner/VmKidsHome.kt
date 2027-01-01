@@ -51,14 +51,18 @@ fun TunerViewModel.loadKidsHome(force: Boolean = false) {
     viewModelScope.launch {
         val rows = runCatching {
             val all = if (p.siloLibraries.isEmpty()) emptyList() else media.readKidsTitles().items
-            // Within their age rating (as everywhere else; not rated counts as allowed).
-            val mine = all.filter { !KidsSilo.tooOld(it.rating, p.maxCertificate) }
-            val (picks, because) = withContext(Dispatchers.Default) { kidsSiloPicks(mine, watched, key) }
-            KidsShelfRows(
-                picks = picks, because = because,
-                learn = kidsLearn(p, mine),
-                newest = KidsShelf.newest(mine), shows = KidsShelf.shows(mine), films = KidsShelf.films(mine),
-            )
+            // All of it off the main thread: a child's libraries can hold tens of thousands of titles,
+            // and sorting them there froze the screen (a search typed meanwhile stuck for seconds).
+            withContext(Dispatchers.Default) {
+                // Within their age rating (as everywhere else; not rated counts as allowed).
+                val mine = all.filter { !KidsSilo.tooOld(it.rating, p.maxCertificate) }
+                val (picks, because) = kidsSiloPicks(mine, watched, key)
+                KidsShelfRows(
+                    picks = picks, because = because,
+                    learn = kidsLearn(p, mine),
+                    newest = KidsShelf.newest(mine), shows = KidsShelf.shows(mine), films = KidsShelf.films(mine),
+                )
+            }
         }.onFailure { AppLog.warn("Kids' Home rows failed", it) }.getOrNull() ?: return@launch
         if (activeProfile.id == p.id) kidsShelf = rows
     }
