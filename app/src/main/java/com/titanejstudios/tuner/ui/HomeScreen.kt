@@ -1807,10 +1807,11 @@ private fun KidsHome(vm: TunerViewModel) {
         picks.map { pickCard(vm, it, chans, vm.now) }
     }
     val ytKids = remember { vm.youTubeKidsPackage != null }
+    // Learn something first: it's the row the grown-ups most want them to see.
     val sections = listOf(
+        "Learn something" to learnCards,
         "Carry on watching" to carryOn,
         picksTitle to pickCards,
-        "Learn something" to learnCards,
         (if (vm.picksFromTaste) "On TV for you" else "On now on your channels") to tvCards,
         "New for you" to remember(shelf) { shelf.newest.map { mediaCard(vm, it, "NEW") {} } },
         "Your shows" to remember(shelf) { shelf.shows.map { mediaCard(vm, it, "SHOW") {} } },
