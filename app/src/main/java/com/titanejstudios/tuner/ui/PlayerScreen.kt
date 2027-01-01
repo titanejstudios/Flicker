@@ -84,7 +84,7 @@ import com.titanejstudios.tuner.data.Programme
 import kotlinx.coroutines.delay
 import android.view.KeyEvent as AndroidKey
 
-private enum class Overlay { None, Channels, Options, Audio, Subtitles, MiniGuide, Favourites, Sleep, LipSync, Versions, Send, Controls, PictureSound, SubtitleTiming }
+private enum class Overlay { None, Channels, Options, Audio, Subtitles, MiniGuide, Favourites, Recent, Sleep, LipSync, Versions, Send, Controls, PictureSound, SubtitleTiming }
 
 @Composable
 fun PlayerScreen(vm: TunerViewModel) {
@@ -119,6 +119,9 @@ fun PlayerScreen(vm: TunerViewModel) {
     // ▼ changes channel when let go; holding it opens the favourites strip.
     var downHeld by remember { mutableStateOf(false) }
     var downLong by remember { mutableStateOf(false) }
+    // ▶ goes back to the previous channel when let go; holding it opens the recent channels strip.
+    var rightHeld by remember { mutableStateOf(false) }
+    var rightLong by remember { mutableStateOf(false) }
 
     fun pokeInfo() {
         showInfo = true
@@ -268,6 +271,12 @@ fun PlayerScreen(vm: TunerViewModel) {
 
     fun handleKey(e: KeyEvent): Boolean {
         if (overlay != Overlay.None) {
+            // Still holding the ▶ that opened the recent channels: don't run along the strip.
+            if (rightHeld && e.nativeKeyEvent.keyCode == AndroidKey.KEYCODE_DPAD_RIGHT) {
+                val newPress = e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0
+                if (newPress || e.type == KeyEventType.KeyUp) rightHeld = false
+                if (!newPress) return true
+            }
             // BACK always closes whatever menu is open over the video.
             if (e.nativeKeyEvent.keyCode == AndroidKey.KEYCODE_BACK) {
                 if (e.type == KeyEventType.KeyUp) overlay = Overlay.None
@@ -381,11 +390,23 @@ fun PlayerScreen(vm: TunerViewModel) {
                         pokeInfo()
                     }
                 } else if (isLive && !paused && !playback.timeshiftActive) {
-                    if (first) {
-                        if (vm.previousChannel != null) vm.playPrevious() else pokeInfo()
+                    val r = e.nativeKeyEvent.repeatCount
+                    if (r == 0) {
+                        rightHeld = true
+                        rightLong = false
+                    } else if (r == 1 && rightHeld && !rightLong) {
+                        rightLong = true
+                        if (vm.recentlySettled.isNotEmpty()) overlay = Overlay.Recent
+                        else vm.showNotice("Channels you watch will show here")
                     }
                 } else scrubOrSeek(30_000, e.nativeKeyEvent.repeatCount)
-            } else if (e.type == KeyEventType.KeyUp) finishScrub()
+            } else if (e.type == KeyEventType.KeyUp) {
+                if (rightHeld && !rightLong && isLive) {
+                    if (vm.previousChannel != null) vm.playPrevious() else pokeInfo()
+                }
+                rightHeld = false
+                finishScrub()
+            }
             AndroidKey.KEYCODE_MEDIA_PLAY_PAUSE, AndroidKey.KEYCODE_MEDIA_PLAY, AndroidKey.KEYCODE_MEDIA_PAUSE -> if (first) {
                 playback.togglePause()
                 pokeInfo()
@@ -813,6 +834,7 @@ fun PlayerScreen(vm: TunerViewModel) {
                     downHeld = false
                     overlay = Overlay.None
                 }
+                Overlay.Recent -> RecentStrip(vm, Modifier.align(Alignment.BottomCenter)) { overlay = Overlay.None }
                 Overlay.Options -> OptionsMenu(
                     vm = vm,
                     mode = mode,
@@ -1288,7 +1310,7 @@ private fun InfoBanner(vm: TunerViewModel, channel: Channel, modifier: Modifier,
             } else {
                 val prev = vm.previousChannel
                 Text(
-                    "◀ channels  ·  ▶ " + (prev?.name?.let { "back to $it" } ?: "previous") +
+                    "◀ channels  ·  ▶ " + (prev?.name?.let { "back to $it" } ?: "previous") + " (hold: recent)" +
                         "  ·  OK buttons  ·  hold OK menu" + (if (vm.catchupVersion(channel) != null) "  ·  ⏪ from the start" else ""),
                     color = Color(0xFF8FA3D4), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
@@ -1616,6 +1638,54 @@ private fun FavouritesStrip(vm: TunerViewModel, current: Channel?, modifier: Mod
     }
 }
 
+
+/** Hold ▶ while watching: the last few channels you settled on, newest first, and what's on them. */
+@Composable
+private fun RecentStrip(vm: TunerViewModel, modifier: Modifier, onClose: () -> Unit) {
+    val channels = remember { vm.recentlySettled }
+    val focus = remember { FocusRequester() }
+    var token by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        delay(40)
+        runCatching { focus.requestFocus() }
+    }
+    LaunchedEffect(token) {
+        delay(12_000)
+        onClose()
+    }
+    BackHandler(onBack = onClose)
+    if (channels.isEmpty()) {
+        LaunchedEffect(Unit) { onClose() }
+        return
+    }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xEE0A1030), Color(0xF704071A))))
+            .padding(start = 40.dp, end = 40.dp, top = 60.dp, bottom = 26.dp)
+            .trapFocus()
+    ) {
+        Text("Recent channels", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp, bottom = 6.dp))
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+        ) {
+            items(channels.size, key = { channels[it].id }) { i ->
+                val c = channels[i]
+                ChannelTile(
+                    vm = vm,
+                    channel = c,
+                    onClick = {
+                        vm.flipTo(c)
+                        onClose()
+                    },
+                    onFocused = { token++ },
+                    modifier = if (i == 0) Modifier.focusRequester(focus) else Modifier,
+                )
+            }
+        }
+    }
+}
 
 /** Phones: on-screen controls over the video (tap the video to show or hide them). */
 @Composable
