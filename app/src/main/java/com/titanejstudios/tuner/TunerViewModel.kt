@@ -221,6 +221,8 @@ class TunerViewModel(internal val app: Application) : AndroidViewModel(app), Rem
     internal val db = Database.get(app)
     private val repo = Repository(app, store)
     val playback = PlaybackController(app)
+    /** Casting from a phone to a TV with Chromecast built in (see VmCast). */
+    val cast = com.titanejstudios.tuner.features.CastFeature(app)
 
     /** What each channel really sent (Real 4K check), by channel name – shared with your other devices. */
     var channelQuality by mutableStateOf(com.titanejstudios.tuner.data.ChannelQuality.decode(store.channelQualityJson)); internal set

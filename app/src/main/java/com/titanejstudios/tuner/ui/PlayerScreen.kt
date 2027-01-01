@@ -78,6 +78,8 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.C
 import com.titanejstudios.tuner.FAVOURITES
 import com.titanejstudios.tuner.PlayMode
+import com.titanejstudios.tuner.castPlaying
+import com.titanejstudios.tuner.stopCasting
 import com.titanejstudios.tuner.TunerViewModel
 import com.titanejstudios.tuner.data.Channel
 import com.titanejstudios.tuner.data.Programme
@@ -409,6 +411,27 @@ fun PlayerScreen(vm: TunerViewModel) {
     // brightness and on the right for volume; double-tap a side to jump 10 seconds.
     var controls by remember { mutableStateOf(false) }
     var controlsToken by remember { mutableIntStateOf(0) }
+    // 📡 Casting (phones): the "Cast to" list, and the channel or film the TV was last sent.
+    var castPicker by remember { mutableStateOf(false) }
+    var castMode by remember { mutableStateOf<PlayMode?>(null) }
+    if (vm.isPhone) LaunchedEffect(Unit) { vm.cast.start() }
+    // Changed channel (or the next episode started) while casting: the TV follows.
+    LaunchedEffect(vm.mode, vm.cast.connectedTo) {
+        val m = vm.mode
+        if (vm.cast.connectedTo != null && castMode != null && m != null && m != castMode) {
+            kotlinx.coroutines.delay(800)
+            if (vm.castPlaying()) castMode = m
+        }
+        if (vm.cast.connectedTo == null) castMode = null
+    }
+    // Couldn't connect to the TV (no panel's showing then): say so here.
+    LaunchedEffect(vm.cast.status, vm.cast.connectedTo) {
+        val why = vm.cast.status
+        if (why != null && vm.cast.connectedTo == null && !vm.cast.connecting) {
+            vm.showNotice(why)
+            vm.cast.clearStatus()
+        }
+    }
     var gestureLabel by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(controls, controlsToken) {
         if (controls) {
@@ -516,6 +539,12 @@ fun PlayerScreen(vm: TunerViewModel) {
                         } else vm.showNotice("Link your TV first: Settings › Linked devices")
                         controls = false
                     },
+                    onCast = if (vm.cast.ready && vm.mode !is PlayMode.RecordingPlay) ({
+                        controls = false
+                        if (vm.cast.connectedTo != null) {
+                            if (vm.castPlaying()) castMode = vm.mode
+                        } else castPicker = true
+                    }) else null,
                     onSeek = { playback.seekTo(it); controlsToken++ },
                     scrubTarget = scrubTarget,
                     scrubFrame = scrubFrame,
@@ -524,6 +553,34 @@ fun PlayerScreen(vm: TunerViewModel) {
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+        }
+
+        // Casting: the phone's the remote for the TV.
+        if (vm.isPhone && !vm.inPip && vm.cast.connectedTo != null && castMode != null) {
+            CastingPanel(vm, onChannels = { overlay = Overlay.Channels }, onStop = {
+                vm.stopCasting()
+                castMode = null
+            })
+        }
+        if (castPicker) {
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                vm.cast.startLooking()
+                onDispose { vm.cast.stopLooking() }
+            }
+            val found = vm.cast.devices
+            MenuDialog(
+                title = "📡 Cast to",
+                subtitle = if (found.isEmpty()) "Looking for TVs on your Wi-Fi… (a TV with Chromecast built in, Google TV or a Chromecast)" else "Pick the TV – it plays there and this phone becomes the remote",
+                items = if (found.isEmpty()) listOf(MenuItem("Still looking…") {}) else found.map { d ->
+                    MenuItem(d.name, d.about) {
+                        if (vm.castPlaying()) {
+                            castMode = vm.mode
+                            vm.cast.pick(d)
+                        }
+                    }
+                },
+                onDismiss = { castPicker = false },
+            )
         }
 
         if (!vm.inPip) {
@@ -1627,6 +1684,8 @@ private fun PhoneControls(
     onChannels: () -> Unit,
     onMenu: () -> Unit,
     onSend: () -> Unit,
+    /** 📡 Cast to a TV with Chromecast (null: not on this device). */
+    onCast: (() -> Unit)?,
     onSeek: (Long) -> Unit,
     scrubTarget: Long?,
     scrubFrame: androidx.compose.ui.graphics.ImageBitmap?,
@@ -1664,6 +1723,10 @@ private fun PhoneControls(
             }
             if (vm.mode !is PlayMode.RecordingPlay) {
                 RoundButton("📺", 44, onSend)
+                Spacer(Modifier.width(10.dp))
+            }
+            if (onCast != null) {
+                RoundButton("📡", 44, onCast)
                 Spacer(Modifier.width(10.dp))
             }
             if (isLive) {
@@ -1823,6 +1886,65 @@ private fun DodgeBar(vm: TunerViewModel, d: TunerViewModel.AdDodge, modifier: Mo
             }
         } else {
             Text("  ·  hold OK for +1 min or stay", color = TunerColors.TextSecondary, fontSize = 13.sp)
+        }
+    }
+}
+
+/**
+ * Casting from the phone: what's on the TV, with play/pause, skipping, the position (not for live),
+ * the TV's volume, channels (live) and Stop casting, which carries on here.
+ */
+@Composable
+private fun CastingPanel(vm: TunerViewModel, onChannels: () -> Unit, onStop: () -> Unit) {
+    val cast = vm.cast
+    var dragging by remember { mutableStateOf<Long?>(null) }
+    Box(
+        Modifier.fillMaxSize().background(Color(0xF0080B14))
+            // Taps land here, not on the (paused) picture behind.
+            .pointerInput(Unit) { detectTapGestures { } },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            GlyphLabel("📡 Casting to ${cast.connectedTo ?: "the TV"}", color = TunerColors.TextSecondary, fontSize = 16.sp)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                cast.title ?: if (cast.connecting) "Connecting…" else "Sending it to the TV…",
+                color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            cast.status?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, color = TunerColors.Gold, fontSize = 14.sp)
+            }
+            Spacer(Modifier.height(22.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!cast.live) PillButton("⏪ 10 s", { cast.seekBy(-10_000L) }, compact = true)
+                PillButton(if (cast.playing) "⏸ Pause" else "▶ Play", { cast.togglePause() })
+                if (!cast.live) PillButton("⏩ 30 s", { cast.seekBy(30_000L) }, compact = true)
+            }
+            if (!cast.live && cast.durationMs > 0) {
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(clock(dragging ?: cast.positionMs), color = Color.White, fontSize = 13.sp)
+                    androidx.compose.material3.Slider(
+                        value = ((dragging ?: cast.positionMs).toFloat() / cast.durationMs).coerceIn(0f, 1f),
+                        onValueChange = { dragging = (it * cast.durationMs).toLong() },
+                        onValueChangeFinished = {
+                            dragging?.let { cast.seekTo(it) }
+                            dragging = null
+                        },
+                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                    )
+                    Text(clock(cast.durationMs), color = Color.White, fontSize = 13.sp)
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                PillButton("🔈 Quieter", { cast.volume(up = false) }, compact = true)
+                PillButton("🔊 Louder", { cast.volume(up = true) }, compact = true)
+                if (cast.live) PillButton("☰ Channels", onChannels, compact = true)
+            }
+            Spacer(Modifier.height(18.dp))
+            PillButton("✕ Stop casting", onStop)
         }
     }
 }
